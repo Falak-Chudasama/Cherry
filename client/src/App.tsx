@@ -7,12 +7,10 @@ import { Header } from './components/layout/Header';
 import { DirectionalPageTransition } from './components/layout/DirectionalPageTransition';
 import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal';
 import { TaskDrawer } from './components/features/TaskDrawer';
-import { PlanWorkbenchModal } from './components/features/PlanWorkbenchModal';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
 
 import { DayPage } from './pages/DayPage';
 import { QuarterPage } from './pages/QuarterPage';
-import { NotesPage } from './pages/NotesPage';
 
 function LoadingFallback() {
   return (
@@ -25,7 +23,7 @@ function LoadingFallback() {
 function MainAppLayout() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-  // Bind global keyboard navigation (1-3, Ctrl+Left/Right, n, t, m, ?, Esc)
+  // Bind global keyboard navigation (Ctrl+Left/Right, n, t, m, ?, Esc)
   useKeyboardNav({
     onToggleShortcutsModal: () => setShortcutsOpen((prev) => !prev),
     isShortcutsOpen: shortcutsOpen,
@@ -42,20 +40,17 @@ function MainAppLayout() {
               <Route path="/" element={<DayPage />} />
               <Route path="/day" element={<Navigate to="/" replace />} />
               <Route path="/quarter" element={<QuarterPage />} />
-              <Route path="/notes" element={<NotesPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </DirectionalPageTransition>
         </Suspense>
       </div>
 
-      {/* Global Modals & Drawers */}
       <KeyboardShortcutsModal
         isOpen={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
       <TaskDrawer />
-      <PlanWorkbenchModal />
     </div>
   );
 }

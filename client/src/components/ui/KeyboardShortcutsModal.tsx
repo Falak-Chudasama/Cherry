@@ -10,8 +10,6 @@ const SHORTCUT_GROUPS = [
   {
     title: 'Navigation',
     shortcuts: [
-      { key: '1 - 2', desc: 'Jump to view (Today, Quarter)' },
-      { key: '3', desc: 'Utility view (Notes)' },
       { key: 'Ctrl + →', desc: 'Next view' },
       { key: 'Ctrl + ←', desc: 'Previous view' },
       { key: 'Shift + ← / →', desc: 'Navigate sub-menu filters (Tier, Day, Status)' },
@@ -24,7 +22,7 @@ const SHORTCUT_GROUPS = [
       { key: 't', desc: 'Toggle Dark / Light mode' },
       { key: 'm', desc: 'Toggle Audio SFX mute' },
       { key: '?', desc: 'Show shortcuts' },
-      { key: 'Esc', desc: 'Close dialog / drawer / blur input' },
+      { key: 'Esc', desc: 'Close dialog / blur input' },
     ],
   },
 ];
@@ -41,7 +39,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
         className="w-full max-w-sm rounded-xl bg-white dark:bg-[#181816] border border-stone-200 dark:border-[#2C2C29] shadow-2xl overflow-hidden animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-stone-200 dark:border-[#2C2C29] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-stone-200 dark:border-[#2C2C29] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-cherry-500/10 border border-cherry-500/20 text-cherry-flesh">
               <Command className="h-3.5 w-3.5" />

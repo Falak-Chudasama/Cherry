@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import { api } from '../lib/api';
+import { getCurrentLocalPeriodInfo } from '../lib/calendar';
 import { playNotification, playFailed } from '../lib/sound';
 import { PeriodType, FocusState, Task } from '../types';
 
@@ -13,12 +14,7 @@ export interface TaskDrawerData {
   period_id?: string;
   period_type?: PeriodType;
   mode?: 'create' | 'edit';
-}
-
-export interface PlanModalData {
-  period_id?: string;
-  period_type?: PeriodType;
-  initialDraft?: any;
+  readOnly?: boolean;
 }
 
 export type QuickCaptureTab = 'task' | 'diet' | 'violation';
@@ -37,7 +33,6 @@ interface EcosystemContextType {
   toggleLemonDns: (enable?: boolean) => Promise<boolean>;
   completeFocusSession: () => Promise<void>;
 
-  // Preloaded Data Cache for instant page switches
   availablePeriods: string[];
   cachedDayTasks: Task[];
   setCachedDayTasks: React.Dispatch<React.SetStateAction<Task[]>>;
@@ -47,34 +42,18 @@ interface EcosystemContextType {
   isDataPreloaded: boolean;
   preloadData: (tStr?: string, qId?: string) => Promise<void>;
 
-  // Global Workspace Invalidation Revision
   workspaceRevision: number;
   bumpWorkspaceRevision: () => void;
 
-  // Task Drawer (480px slide-over for Create / Edit task)
   isTaskDrawerOpen: boolean;
   taskDrawerData?: TaskDrawerData | null;
   openTaskDrawer: (data?: TaskDrawerData | any) => void;
   closeTaskDrawer: () => void;
 
-  // Plan Workbench Modal (max-w-5xl wide modal for 7-day Quarter Plan)
-  isPlanModalOpen: boolean;
-  planModalData?: PlanModalData | null;
-  openPlanModal: (data?: PlanModalData | any) => void;
-  closePlanModal: () => void;
-
-  // Quick Capture Modal (n shortcut)
   isQuickCaptureOpen: boolean;
   quickCaptureTab: QuickCaptureTab;
   openQuickCapture: (tab?: QuickCaptureTab) => void;
   closeQuickCapture: () => void;
-
-  // Backward-compatible Composer Modal shim
-  isComposerOpen: boolean;
-  composerMode: 'task' | 'plan';
-  composerData: any;
-  openComposer: (mode: 'task' | 'plan', data?: any) => void;
-  closeComposer: () => void;
 }
 
 const EcosystemContext = createContext<EcosystemContextType | null>(null);
@@ -86,23 +65,22 @@ export const useEcosystem = () => {
 };
 
 export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [todayStr, setTodayStr] = useState<string>('2026-11-22');
-  const [activeQuarterId, setActiveQuarterId] = useState<string>('2026-11-Q4');
-  const [activePeriodType, setActivePeriodType] = useState<PeriodType>('Q4');
+  const initialPeriod = getCurrentLocalPeriodInfo();
+  const [todayStr, setTodayStr] = useState<string>(initialPeriod.todayStr);
+  const [activeQuarterId, setActiveQuarterId] = useState<string>(initialPeriod.activeQuarterId);
+  const [activePeriodType, setActivePeriodType] = useState<PeriodType>(initialPeriod.activePeriodType);
   const [junkPoints, setJunkPoints] = useState<number>(0);
   const [lemonAvailable, setLemonAvailable] = useState<boolean>(true);
   const [isFocusActive, setIsFocusActive] = useState<boolean>(false);
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(undefined);
   const [focusState, setFocusState] = useState<FocusState>({ is_focus_active: false });
 
-  // Preloaded Data Caching (stale-while-revalidate)
   const [availablePeriods, setAvailablePeriods] = useState<string[]>([]);
   const [cachedDayTasks, setCachedDayTasks] = useState<Task[]>([]);
   const [cachedPeriodTasks, setCachedPeriodTasks] = useState<Task[]>([]);
   const [cachedRoutines, setCachedRoutines] = useState<any[]>([]);
   const [isDataPreloaded, setIsDataPreloaded] = useState<boolean>(false);
 
-  // Global Workspace Invalidation
   const [workspaceRevision, setWorkspaceRevision] = useState<number>(0);
   const bumpWorkspaceRevision = () => {
     setWorkspaceRevision((prev) => prev + 1);
@@ -133,12 +111,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  // Eagerly preload data on mount and whenever revision changes
   useEffect(() => {
     preloadData(todayStr, activeQuarterId);
   }, [todayStr, activeQuarterId, workspaceRevision]);
 
-  // Task Drawer State (480px slide-over for Task Create / Edit)
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState<boolean>(false);
   const [taskDrawerData, setTaskDrawerData] = useState<TaskDrawerData | null>(null);
 
@@ -156,21 +132,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
     setTaskDrawerData(null);
   };
 
-  // Plan Workbench Modal State
-  const [isPlanModalOpen, setIsPlanModalOpen] = useState<boolean>(false);
-  const [planModalData, setPlanModalData] = useState<PlanModalData | null>(null);
-
-  const openPlanModal = (data?: PlanModalData | any) => {
-    setPlanModalData(data || { period_id: activeQuarterId, period_type: activePeriodType });
-    setIsPlanModalOpen(true);
-  };
-
-  const closePlanModal = () => {
-    setIsPlanModalOpen(false);
-    setPlanModalData(null);
-  };
-
-  // Quick Capture Modal State
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
   const [quickCaptureTab, setQuickCaptureTab] = useState<QuickCaptureTab>('task');
 
@@ -182,24 +143,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const closeQuickCapture = () => {
     setIsQuickCaptureOpen(false);
   };
-
-  // Backward compatibility shim
-  const openComposer = (mode: 'task' | 'plan', data?: any) => {
-    if (mode === 'plan') {
-      openPlanModal(data);
-    } else {
-      openTaskDrawer(data);
-    }
-  };
-
-  const closeComposer = () => {
-    closeTaskDrawer();
-    closePlanModal();
-  };
-
-  const isComposerOpen = isTaskDrawerOpen || isPlanModalOpen;
-  const composerMode = isPlanModalOpen ? 'plan' : 'task';
-  const composerData = isPlanModalOpen ? planModalData : taskDrawerData;
 
   const refreshEcosystem = async () => {
     try {
@@ -227,7 +170,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
       setIsFocusActive(fState.is_focus_active);
       setCurrentSessionId(fState.current_session_id);
 
-      const jp = await api.getDayJunkPoints(overview.today || '2026-11-22');
+      const jp = await api.getDayJunkPoints(overview.today || initialPeriod.todayStr);
       setJunkPoints(jp.accumulated_jp ?? 0);
     } catch (err) {
       console.debug('Ecosystem refresh failed', err);
@@ -290,7 +233,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
     return () => window.removeEventListener('focus', handleFocus);
   }, [workspaceRevision]);
 
-  // Scoped poller while active Focus session is running
   useEffect(() => {
     if (!isFocusActive) return;
     const interval = setInterval(() => {
@@ -331,19 +273,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         taskDrawerData,
         openTaskDrawer,
         closeTaskDrawer,
-        isPlanModalOpen,
-        planModalData,
-        openPlanModal,
-        closePlanModal,
         isQuickCaptureOpen,
         quickCaptureTab,
         openQuickCapture,
         closeQuickCapture,
-        isComposerOpen,
-        composerMode,
-        composerData,
-        openComposer,
-        closeComposer,
       }}
     >
       {children}

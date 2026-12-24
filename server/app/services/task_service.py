@@ -120,12 +120,13 @@ class TaskService:
         return task
 
     async def create_tasks_batch(self, task_items: List[Dict[str, Any]]) -> List[TaskModel]:
+        default_period_type, default_period_id = cal.get_period_for_day(cal.today_local())
         results = []
         for item in task_items:
             t = await self.create_task(
-                period_id=item.get("period_id", "2026-11-Q4"),
+                period_id=item.get("period_id", default_period_id),
                 title=item.get("title", "New Task"),
-                period_type=item.get("period_type", "Q4"),
+                period_type=item.get("period_type", default_period_type),
                 tier=item.get("tier", "Must Do"),
                 description=item.get("description", ""),
                 priority=item.get("priority"),

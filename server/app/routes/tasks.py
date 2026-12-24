@@ -40,8 +40,9 @@ class CreateTaskPayload(BaseModel):
                 values["period_id"] = pid
                 values["quarter_id"] = pid
             else:
-                values["period_id"] = "2026-11-Q4"
-                values["quarter_id"] = "2026-11-Q4"
+                _, fallback_pid = cal.get_period_for_day(cal.today_local())
+                values["period_id"] = fallback_pid
+                values["quarter_id"] = fallback_pid
 
             tier = values.get("tier")
             category = values.get("category")

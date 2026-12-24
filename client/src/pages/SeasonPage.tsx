@@ -22,9 +22,10 @@ export const SeasonPage: React.FC = () => {
   const navigate = useNavigate();
 
   // URL synced state
+  const now = new Date();
   const viewParam = searchParams.get('view') === 'verse' ? 'verse' : 'season';
-  const yearParam = searchParams.get('year') ? parseInt(searchParams.get('year')!, 10) : 2026;
-  const monthParam = searchParams.get('month') ? parseInt(searchParams.get('month')!, 10) : 11;
+  const yearParam = searchParams.get('year') ? parseInt(searchParams.get('year')!, 10) : now.getFullYear();
+  const monthParam = searchParams.get('month') ? parseInt(searchParams.get('month')!, 10) : now.getMonth() + 1;
 
   const [viewMode, setViewMode] = useState<'season' | 'verse'>(viewParam);
   const [selectedYear, setSelectedYear] = useState<number>(yearParam);

@@ -9,7 +9,6 @@ import {
   Task,
   PomodoroSession,
   FocusState,
-  PersonalNote,
   KanbanStatus,
   PeriodType,
   JunkPointSummary,
@@ -123,17 +122,6 @@ export const api = {
       method: "DELETE",
     }),
 
-  // Plans
-  commitQuarterPlan: (payload: {
-    period_id: string;
-    quarter_goal: string;
-    deliverables: any[];
-  }) => request<any>("/api/plans/quarter/commit", { method: "POST", body: JSON.stringify(payload) }),
-  getActivePlan: (quarterId: string) => request<any>(`/api/plans/quarter/${quarterId}/active`),
-  getTodoDraft: (dateStr: string) => request<any>(`/api/plans/todo/${dateStr}`),
-  finalizeTodoDraft: (dateStr: string) =>
-    request<any>(`/api/plans/todo/${dateStr}/finalize`, { method: "POST" }),
-
   // Focus & Pomodoro
   getFocusStatus: () => request<FocusState>("/api/focus/status"),
   startFocus: (dateStr: string, plannedMinutes: number = 60, taskTitle?: string) =>
@@ -195,14 +183,6 @@ export const api = {
   // Feedback & Reflection
   getDailyFeedback: (dateStr: string, regenerate: boolean = false) =>
     request<any>(`/api/feedback/day/${dateStr}?regenerate=${regenerate}`),
-
-  // Personal Notes
-  getNotes: () => request<PersonalNote[]>("/api/notes"),
-  createNote: (payload: { title: string; content: string; tags?: string[] }) =>
-    request<PersonalNote>("/api/notes", { method: "POST", body: JSON.stringify(payload) }),
-  updateNote: (noteId: string, payload: { title: string; content: string; tags?: string[] }) =>
-    request<PersonalNote>(`/api/notes/${noteId}`, { method: "PUT", body: JSON.stringify(payload) }),
-  deleteNote: (noteId: string) => request<{ success: boolean }>(`/api/notes/${noteId}`, { method: "DELETE" }),
 
   // Focus & Lemon direct controls
   completeFocus: (sessionId: string) =>

@@ -95,43 +95,6 @@ export interface Day {
   closure_completed?: boolean;
 }
 
-export interface DeliverableDraft {
-  title: string;
-  description: string;
-  priority: string;
-  subtasks: Array<{
-    title: string;
-    start_day: number;
-    end_day: number;
-    is_completed?: boolean;
-  }>;
-}
-
-export interface PlanComposerData {
-  quarter_goal: string;
-  period_id: string;
-  deliverables: DeliverableDraft[];
-}
-
-export interface TaskComposerData {
-  task_id?: string;
-  title: string;
-  description: string;
-  priority: string;
-  period_type: PeriodType;
-  period_id: string;
-  target_date?: string;
-  deadline?: string;
-  estimated_minutes?: number;
-  subtasks: Array<{
-    subtask_id?: string;
-    title: string;
-    start_day: number;
-    end_day: number;
-    is_completed?: boolean;
-  }>;
-}
-
 export interface JunkPointEntry {
   entry_id: string;
   date_str: string;
@@ -192,14 +155,6 @@ export interface FocusState {
   break_minutes?: number;
 }
 
-export interface PersonalNote {
-  note_id: string;
-  title: string;
-  content: string;
-  tags?: string[];
-  updated_at?: string;
-}
-
 export interface TodoDraftItem {
   item_id: string;
   title: string;
@@ -244,16 +199,6 @@ export interface DailyFeedbackSummary {
   verdict_rationale?: string;
   observations?: ObservationItem[];
   metrics?: DerivedMetrics;
-}
-
-export interface QuarterPlan {
-  plan_id: string;
-  quarter_id: string;
-  version: number;
-  status: "proposed" | "approved" | "superseded" | "rejected";
-  goals: any[];
-  tasks: any[];
-  rationale?: string;
 }
 
 export interface SystemHealth {

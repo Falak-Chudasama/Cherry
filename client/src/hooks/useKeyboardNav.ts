@@ -12,8 +12,7 @@ interface UseKeyboardNavOptions {
 
 /**
  * Global Keyboard Navigation Hook for Cherry.
- * - 1-3: Primary & Utility views (Today, Quarter, Notes)
- * - Ctrl+Left / Ctrl+Right: Carousel cycle tabs
+ * - Ctrl+Left / Ctrl+Right: Cycle primary tabs (Today <-> Quarter)
  * - n: Create Task
  * - t: Toggle Theme
  * - m: Toggle Audio SFX
@@ -25,13 +24,11 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
   const navigate = useNavigate();
   const { toggleTheme } = useTheme();
   const {
+    activeQuarterId,
     isTaskDrawerOpen,
     openTaskDrawer,
     closeTaskDrawer,
-    isPlanModalOpen,
-    closePlanModal,
     isQuickCaptureOpen,
-    openQuickCapture,
     closeQuickCapture,
   } = useEcosystem();
 
@@ -62,10 +59,6 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
           closeTaskDrawer();
           return;
         }
-        if (isPlanModalOpen) {
-          closePlanModal();
-          return;
-        }
         return;
       }
 
@@ -76,8 +69,15 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
         return;
       }
 
-      // Handle 'n' for Create Task in TaskDrawer
+      // Handle 'n' for Create Task in TaskDrawer (only on Today or active Quarter)
       if (e.key === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditingText) {
+        const periodIdParam = new URLSearchParams(location.search).get('period_id');
+        const isNonCurrentQuarter =
+          normalizeNavPath(location.pathname) === '/quarter' &&
+          Boolean(periodIdParam) &&
+          periodIdParam !== activeQuarterId;
+        if (isNonCurrentQuarter) return;
+
         e.preventDefault();
         if (isTaskDrawerOpen) {
           closeTaskDrawer();
@@ -101,22 +101,6 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
         return;
       }
 
-      // Handle number keys 1-3
-      if (['1', '2', '3'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditingText) {
-        const keyMap: Record<string, string> = {
-          '1': '/',
-          '2': '/quarter',
-          '3': '/notes',
-        };
-        const targetPage = keyMap[e.key];
-        if (targetPage && targetPage !== location.pathname) {
-          e.preventDefault();
-          playPageNav();
-          navigate(targetPage);
-        }
-        return;
-      }
-
       // Handle Ctrl+Arrow / Cmd+Arrow cycling
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
         const isRight = e.key === 'ArrowRight' || e.code === 'ArrowRight';
@@ -126,13 +110,16 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
 
         e.preventDefault();
         const currentPath = normalizeNavPath(location.pathname);
-        const currentIndex = PRIMARY_NAV_PAGES.indexOf(currentPath as any);
+        const currentIndex = PRIMARY_NAV_PAGES.indexOf(currentPath);
 
         let nextIndex = 0;
         if (isRight) {
           nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % PRIMARY_NAV_PAGES.length;
         } else if (isLeft) {
-          nextIndex = currentIndex === -1 ? PRIMARY_NAV_PAGES.length - 1 : (currentIndex - 1 + PRIMARY_NAV_PAGES.length) % PRIMARY_NAV_PAGES.length;
+          nextIndex =
+            currentIndex === -1
+              ? PRIMARY_NAV_PAGES.length - 1
+              : (currentIndex - 1 + PRIMARY_NAV_PAGES.length) % PRIMARY_NAV_PAGES.length;
         }
 
         const targetPath = PRIMARY_NAV_PAGES[nextIndex];
@@ -149,15 +136,15 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
     };
   }, [
     location.pathname,
+    location.search,
+    activeQuarterId,
     navigate,
     toggleTheme,
     options,
     isTaskDrawerOpen,
-    isPlanModalOpen,
     isQuickCaptureOpen,
+    openTaskDrawer,
     closeTaskDrawer,
-    closePlanModal,
-    openQuickCapture,
     closeQuickCapture,
   ]);
 }

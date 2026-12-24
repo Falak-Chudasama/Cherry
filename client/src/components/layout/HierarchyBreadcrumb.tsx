@@ -18,10 +18,13 @@ export interface HierarchyBreadcrumbProps {
   className?: string;
 }
 
+const NOW = new Date();
+const DEFAULT_MONTH_NAME = NOW.toLocaleDateString('en-US', { month: 'long' });
+
 export const HierarchyBreadcrumb: React.FC<HierarchyBreadcrumbProps> = ({
-  year = 2026,
-  month = 11,
-  monthName = 'November',
+  year = NOW.getFullYear(),
+  month = NOW.getMonth() + 1,
+  monthName = DEFAULT_MONTH_NAME,
   seasonId,
   quarterId,
   quarterNum = 4,

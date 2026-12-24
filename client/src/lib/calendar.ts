@@ -28,16 +28,51 @@ export function getPeriodTypesForMonth(year: number, month: number): PeriodType[
     : ['Q1', 'Q2', 'Q3', 'Q4'];
 }
 
+export function getCurrentLocalPeriodInfo(now: Date = new Date()): {
+  todayStr: string;
+  activeQuarterId: string;
+  activePeriodType: PeriodType;
+  year: number;
+  month: number;
+} {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  const todayStr = `${year}-${mm}-${dd}`;
+
+  let periodType: PeriodType = 'Q4';
+  if (day <= 7) periodType = 'Q1';
+  else if (day <= 14) periodType = 'Q2';
+  else if (day <= 21) periodType = 'Q3';
+  else if (day <= 28) periodType = 'Q4';
+  else periodType = 'SURPLUS';
+
+  // Active quarter tracks Q1-Q4 (matching backend get_active_quarter which maps SURPLUS -> Q4)
+  const quarterType: PeriodType = periodType === 'SURPLUS' ? 'Q4' : periodType;
+  const activeQuarterId = `${year}-${mm}-${quarterType}`;
+
+  return {
+    todayStr,
+    activeQuarterId,
+    activePeriodType: quarterType,
+    year,
+    month,
+  };
+}
+
 export function parsePeriodMeta(periodId: string): PeriodMeta {
   const match = periodId.match(PERIOD_REGEX);
   if (!match) {
+    const nowInfo = getCurrentLocalPeriodInfo();
     const isSurplus = periodId.includes('SURPLUS');
     const totalDays = isSurplus ? 3 : 7;
     return {
       periodId,
-      year: 2026,
-      month: 11,
-      monthStr: 'Nov',
+      year: nowInfo.year,
+      month: nowInfo.month,
+      monthStr: MONTH_NAMES_SHORT[nowInfo.month - 1] || 'Dec',
       type: isSurplus ? 'SURPLUS' : 'Q1',
       label: isSurplus ? 'Surplus Period' : 'Quarter 1',
       startDay: 1,

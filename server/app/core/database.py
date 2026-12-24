@@ -104,18 +104,10 @@ class DatabaseManager:
             )
             await target_db.friction_logs.create_index([("friction_id", ASCENDING)], unique=True)
 
-            # Notes
-            await target_db.personal_notes.create_index([("note_id", ASCENDING)], unique=True)
-
             # Lifecycle Jobs (Mandatory unique constraint for idempotency)
             await target_db.lifecycle_jobs.create_index([("idempotency_key", ASCENDING)], unique=True)
             await target_db.lifecycle_jobs.create_index([("calendar_date", ASCENDING)])
             await target_db.lifecycle_jobs.create_index([("status", ASCENDING)])
-
-            # Notes
-            await target_db.notes.create_index([("note_id", ASCENDING)], sparse=True)
-            await target_db.notes.create_index([("application", ASCENDING)])
-            await target_db.notes.create_index([("updated_at", -1)])
 
             # Automatic Migration from legacy collections if present
             await self._run_migrations(target_db)
@@ -131,26 +123,7 @@ class DatabaseManager:
     async def _run_migrations(self, target_db):
         """Idempotently migrate any legacy records into standard collections."""
         try:
-            # 1. Migrate legacy personal_notes -> notes
-            pnote_cursor = target_db.personal_notes.find()
-            async for doc in pnote_cursor:
-                note_id = doc.get("note_id") or str(doc.get("_id"))
-                existing = await target_db.notes.find_one({"note_id": note_id})
-                if not existing:
-                    c_at = doc.get("created_at")
-                    u_at = doc.get("updated_at")
-                    await target_db.notes.insert_one({
-                        "note_id": note_id,
-                        "title": doc.get("title", ""),
-                        "content": doc.get("content", ""),
-                        "tags": doc.get("tags", []),
-                        "metadata": doc.get("metadata", {"version": "1.0"}),
-                        "application": "cherry",
-                        "created_at": c_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(c_at, "strftime") else str(c_at or ""),
-                        "updated_at": u_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(u_at, "strftime") else str(u_at or ""),
-                    })
-
-            # 2. Migrate task statuses cleanly to 3-state Kanban model ("Not started", "In progress", "Done")
+            # Migrate task statuses cleanly to 3-state Kanban model ("Not started", "In progress", "Done")
             task_cursor = target_db.tasks.find({"status": {"$nin": ["Not started", "In progress", "Done"]}})
             async for t_doc in task_cursor:
                 old_status = str(t_doc.get("status", "")).lower()

@@ -15,6 +15,7 @@ import {
   CircleDot,
   Play,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
 import { useEcosystem } from '../../context/EcosystemContext';
 import { api } from '../../lib/api';
@@ -33,6 +34,18 @@ interface SubtaskItem {
   selected_days?: number[];
   is_completed?: boolean;
 }
+
+interface TierOption {
+  id: TaskTier;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const TIER_OPTIONS: TierOption[] = [
+  { id: 'Must Do', label: 'Must Do', icon: Flame },
+  { id: 'Should Do', label: 'Should Do', icon: Clock },
+  { id: 'Routine', label: 'Routine', icon: Repeat },
+];
 
 interface StatusOption {
   id: KanbanStatus;
@@ -63,7 +76,8 @@ export const TaskDrawer: React.FC = () => {
 
   const computeDayInPeriod = (dateStr: string): number => {
     try {
-      const day = new Date(dateStr).getDate();
+      const parts = dateStr.split('-').map(Number);
+      const day = parts.length === 3 ? parts[2] : new Date(dateStr).getDate();
       if (day <= 7) return day;
       if (day <= 14) return day - 7;
       if (day <= 21) return day - 14;
@@ -88,37 +102,58 @@ export const TaskDrawer: React.FC = () => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [activeDayPickerIdx, setActiveDayPickerIdx] = useState<number | null>(null);
   const [subtaskAnchorDay, setSubtaskAnchorDay] = useState<number | null>(null);
+
   const [shouldRender, setShouldRender] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
+
+  const effectivePeriodId =
+    periodId ||
+    existingTask?.period_id ||
+    existingTask?.quarter_id ||
+    taskDrawerData?.period_id ||
+    activeQuarterId;
+  const isReadOnly = Boolean(
+    taskDrawerData?.readOnly || (effectivePeriodId && effectivePeriodId !== activeQuarterId)
+  );
+
+  const {
+    containerRef: tierContainerRef,
+    setItemRef: setTierItemRef,
+    style: tierPillStyle,
+    isReady: isTierReady,
+  } = useSlidingIndicator(tier, [isVisible, shouldRender], shouldRender);
 
   const {
     containerRef: statusContainerRef,
     setItemRef: setStatusItemRef,
     style: statusPillStyle,
     isReady: isStatusReady,
-  } = useSlidingIndicator(status, [isVisible], isVisible);
+  } = useSlidingIndicator(status, [isVisible, shouldRender], shouldRender);
 
-  const periodMeta = parsePeriodMeta(periodId || activeQuarterId);
+  const periodMeta = parsePeriodMeta(effectivePeriodId);
   const isSurplus = periodMeta.type === 'SURPLUS' || periodType === 'SURPLUS';
-  const totalDays = periodId ? periodMeta.totalDays : isSurplus ? 3 : 7;
+  const totalDays = effectivePeriodId ? periodMeta.totalDays : isSurplus ? 3 : 7;
   const dayPills = Array.from({ length: totalDays }, (_, i) => i + 1);
 
   useEffect(() => {
     if (isTaskDrawerOpen) {
       setShouldRender(true);
+      let r2 = 0;
       const r1 = requestAnimationFrame(() => {
-        const r2 = requestAnimationFrame(() => {
+        r2 = requestAnimationFrame(() => {
           setIsVisible(true);
         });
-        return () => cancelAnimationFrame(r2);
       });
-      return () => cancelAnimationFrame(r1);
+      return () => {
+        cancelAnimationFrame(r1);
+        cancelAnimationFrame(r2);
+      };
     } else {
       setIsVisible(false);
-      const timer = setTimeout(() => {
+      const timer = window.setTimeout(() => {
         setShouldRender(false);
-      }, 280);
-      return () => clearTimeout(timer);
+      }, 260);
+      return () => window.clearTimeout(timer);
     }
   }, [isTaskDrawerOpen]);
 
@@ -213,9 +248,9 @@ export const TaskDrawer: React.FC = () => {
     if (!isVisible) return;
     playBack();
     setIsVisible(false);
-    setTimeout(() => {
+    window.setTimeout(() => {
       closeTaskDrawer();
-    }, 260);
+    }, 250);
   };
 
   useEffect(() => {
@@ -225,7 +260,7 @@ export const TaskDrawer: React.FC = () => {
         return;
       }
 
-      if (!isVisible) return;
+      if (!isVisible || isReadOnly) return;
 
       const target = e.target as HTMLElement | null;
       const isEditingText =
@@ -249,9 +284,10 @@ export const TaskDrawer: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, status]);
+  }, [isVisible, isReadOnly, status]);
 
   const handleTaskDayClick = (dayNum: number, e: React.MouseEvent) => {
+    if (isReadOnly) return;
     playScroll();
     let nextDays: number[];
 
@@ -277,6 +313,7 @@ export const TaskDrawer: React.FC = () => {
   };
 
   const handleAddSubtask = () => {
+    if (isReadOnly) return;
     playScroll();
     const defaultDays = taskDays.length > 0 ? [...taskDays] : [1];
     setSubtasks([
@@ -293,18 +330,21 @@ export const TaskDrawer: React.FC = () => {
   };
 
   const handleRemoveSubtask = (index: number) => {
+    if (isReadOnly) return;
     playScroll();
     setSubtasks(subtasks.filter((_, i) => i !== index));
     if (activeDayPickerIdx === index) setActiveDayPickerIdx(null);
   };
 
   const handleUpdateSubtaskTitle = (index: number, newTitle: string) => {
+    if (isReadOnly) return;
     const updated = [...subtasks];
     updated[index].title = newTitle;
     setSubtasks(updated);
   };
 
   const handleToggleSubtaskCompletion = (index: number) => {
+    if (isReadOnly) return;
     playScroll();
     const updated = [...subtasks];
     updated[index].is_completed = !updated[index].is_completed;
@@ -323,6 +363,7 @@ export const TaskDrawer: React.FC = () => {
 
   const handleDayPillClick = (index: number, dayNum: number, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isReadOnly) return;
     playScroll();
     const updated = [...subtasks];
     const current = updated[index];
@@ -370,6 +411,7 @@ export const TaskDrawer: React.FC = () => {
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isReadOnly) return;
     if (!title.trim()) {
       toast('error', 'Task title cannot be empty');
       return;
@@ -396,8 +438,8 @@ export const TaskDrawer: React.FC = () => {
         category,
         priority,
         status,
-        period_id: periodId,
-        quarter_id: periodId,
+        period_id: effectivePeriodId,
+        quarter_id: effectivePeriodId,
         period_type: periodType,
         target_date: todayStr,
         start_day: Math.min(...taskDays),
@@ -426,7 +468,7 @@ export const TaskDrawer: React.FC = () => {
   };
 
   const handleDelete = async () => {
-    if (!existingTask?.task_id) return;
+    if (isReadOnly || !existingTask?.task_id) return;
     setIsSubmitting(true);
     try {
       await api.deleteTask(existingTask.task_id);
@@ -445,49 +487,51 @@ export const TaskDrawer: React.FC = () => {
   if (!shouldRender) return null;
 
   return (
-    <>
+    <div
+      className={`fixed inset-0 z-50 flex items-start justify-center px-4 pt-14 sm:pt-16 pb-6 transition-colors duration-250 ${
+        isVisible ? 'bg-black/45 pointer-events-auto' : 'bg-black/0 pointer-events-none'
+      }`}
+      onClick={handleAnimatedClose}
+    >
       <div
-        className={`fixed inset-0 z-40 bg-black/50 transition-opacity duration-250 ${
-          isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        className={`island-modal w-full max-w-[490px] max-h-[calc(100vh-5rem)] bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] shadow-2xl flex flex-col overflow-hidden ${
+          isVisible ? 'island-modal-open pointer-events-auto' : 'island-modal-closed pointer-events-none'
         }`}
-        onClick={handleAnimatedClose}
-      />
-
-      <aside
-        className={`fixed inset-y-0 right-0 z-50 w-full sm:w-[480px] bg-white dark:bg-[#181816] border-l border-stone-200 dark:border-[#2C2C29] shadow-2xl flex flex-col justify-between transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
-          isVisible ? 'translate-x-0' : 'translate-x-full'
-        }`}
+        onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={mode === 'edit' ? 'Edit Task' : 'New Task'}
+        aria-label={isReadOnly ? 'Task Details' : mode === 'edit' ? 'Edit Task' : 'New Task'}
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-stone-200 dark:border-[#2C2C29] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h2 className="text-base font-bold text-stone-900 dark:text-stone-50 tracking-tight truncate">
-              {mode === 'edit' ? 'Edit Task' : 'New Task'}
+        <div className="px-5 py-3.5 border-b border-stone-200 dark:border-[#2C2C29] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-sm font-bold text-stone-900 dark:text-stone-50 tracking-tight truncate">
+              {isReadOnly ? 'Task Details' : mode === 'edit' ? 'Edit Task' : 'New Task'}
             </h2>
-            <span className="text-xs font-mono text-stone-400 dark:text-stone-500 shrink-0">
-              · {periodMeta.dateRange}
-            </span>
+            {isReadOnly && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-100 dark:bg-[#242421] text-stone-500 dark:text-stone-400 shrink-0">
+                <Lock className="h-2.5 w-2.5" />
+                <span>Read-only</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {mode === 'edit' && existingTask && (
+            {!isReadOnly && mode === 'edit' && existingTask && (
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(true)}
-                className="h-8 w-8 flex items-center justify-center rounded-lg text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
                 title="Delete Task"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             )}
             <button
               type="button"
               onClick={handleAnimatedClose}
-              className="h-8 w-8 flex items-center justify-center rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
-              title="Close Drawer (Esc)"
+              className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
+              title="Close (Esc)"
             >
               <X className="h-4 w-4" />
             </button>
@@ -500,132 +544,102 @@ export const TaskDrawer: React.FC = () => {
             e.preventDefault();
             handleSave();
           }}
-          className="flex-1 flex flex-col overflow-hidden"
+          className="flex flex-col flex-1 min-h-0 overflow-hidden"
         >
-          <div className="flex-1 overflow-y-auto overflow-x-hidden p-5 space-y-5">
-            {/* Title */}
+          <div className="no-scrollbar flex-1 overflow-y-auto overflow-x-hidden p-5 space-y-4">
+            {/* 1. Title */}
             <div className="space-y-1.5">
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                 Title
               </label>
               <input
                 type="text"
-                autoFocus
+                autoFocus={!isReadOnly}
+                disabled={isReadOnly}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="What needs to get done?"
-                className="box-input w-full h-10 px-3.5 rounded-lg text-sm font-semibold focus:outline-none focus:border-cherry-flesh transition-colors"
+                className="w-full h-10 px-3.5 rounded-lg bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2E2E2B] text-sm font-medium text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-stone-400 dark:focus:border-stone-500 transition-colors disabled:opacity-75"
               />
             </div>
 
-            {/* Tier */}
+            {/* 2. Sliding Tier Selector */}
             <div className="space-y-1.5">
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                 Tier
               </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(['Must Do', 'Should Do', 'Routine'] as const).map((t) => {
-                  const isSelected = tier === t;
-                  const Icon = t === 'Must Do' ? Flame : t === 'Should Do' ? Clock : Repeat;
-                  const activeClasses =
-                    t === 'Must Do'
-                      ? 'bg-rose-500 text-white border-transparent'
-                      : t === 'Should Do'
-                      ? 'bg-orange-500 text-white border-transparent'
-                      : 'bg-purple-600 text-white border-transparent';
+              <div
+                ref={tierContainerRef}
+                className="relative grid grid-cols-3 gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
+              >
+                <div
+                  className={`absolute top-0 left-0 rounded-full pointer-events-none ${
+                    tier === 'Must Do'
+                      ? 'bg-rose-500'
+                      : tier === 'Should Do'
+                      ? 'bg-orange-500'
+                      : 'bg-purple-600'
+                  } ${
+                    isTierReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
+                  }`}
+                  style={{
+                    transform: `translate3d(${tierPillStyle.left}px, ${tierPillStyle.top}px, 0)`,
+                    width: `${tierPillStyle.width}px`,
+                    height: `${tierPillStyle.height}px`,
+                    opacity: tierPillStyle.opacity,
+                    willChange: 'transform, width',
+                  }}
+                  aria-hidden="true"
+                />
 
-                  const inactiveClasses =
-                    'bg-stone-50 dark:bg-[#222220] text-stone-600 dark:text-stone-300 border-stone-200 dark:border-[#32322E] hover:border-stone-300 dark:hover:border-[#44443E]';
-
+                {TIER_OPTIONS.map((opt) => {
+                  const isSelected = tier === opt.id;
+                  const Icon = opt.icon;
                   return (
                     <button
-                      key={t}
+                      key={opt.id}
                       type="button"
+                      disabled={isReadOnly}
+                      ref={setTierItemRef(opt.id)}
                       onClick={() => {
                         playScroll();
-                        setTier(t);
+                        setTier(opt.id);
                       }}
-                      className={`h-9 flex items-center justify-center gap-1.5 px-3 rounded-lg border text-xs font-semibold transition-colors ${
-                        isSelected ? activeClasses : inactiveClasses
+                      className={`relative z-10 h-8 px-2.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 select-none disabled:cursor-default ${
+                        isSelected
+                          ? 'text-white'
+                          : 'text-black dark:text-stone-200 hover:text-black/75 dark:hover:text-white'
                       }`}
                     >
                       <Icon
                         className={`h-3.5 w-3.5 shrink-0 ${
-                          !isSelected
-                            ? t === 'Must Do'
-                              ? 'text-rose-500'
-                              : t === 'Should Do'
-                              ? 'text-orange-500'
-                              : 'text-purple-500'
-                            : ''
+                          isSelected
+                            ? 'text-white'
+                            : opt.id === 'Must Do'
+                            ? 'text-rose-500'
+                            : opt.id === 'Should Do'
+                            ? 'text-orange-500'
+                            : 'text-purple-500'
                         }`}
                       />
-                      <span>{t}</span>
+                      <span>{opt.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Days */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  Days
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playScroll();
-                    if (taskDays.length === totalDays) {
-                      setTaskDays([Math.min(computeDayInPeriod(todayStr), totalDays)]);
-                    } else {
-                      setTaskDays(Array.from({ length: totalDays }, (_, i) => i + 1));
-                    }
-                  }}
-                  className={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors ${
-                    taskDays.length === totalDays
-                      ? 'bg-cherry-flesh text-white'
-                      : 'bg-stone-100 dark:bg-[#242421] text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-[#2E2E2B]'
-                  }`}
-                >
-                  {taskDays.length === totalDays ? 'Single day' : 'All days'}
-                </button>
-              </div>
-
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]">
-                {dayPills.map((dayNum) => {
-                  const isSelected = taskDays.includes(dayNum);
-                  return (
-                    <button
-                      key={dayNum}
-                      type="button"
-                      onClick={(e) => handleTaskDayClick(dayNum, e)}
-                      className={`w-8 h-8 rounded-md flex items-center justify-center font-mono text-xs font-semibold transition-colors select-none ${
-                        isSelected
-                          ? 'bg-cherry-flesh text-white'
-                          : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200/70 dark:hover:bg-[#252522]'
-                      }`}
-                      title={`Tag Day ${dayNum} (Shift+click for range, Ctrl+click for multi)`}
-                    >
-                      D{dayNum}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Sliding Status Selector */}
+            {/* 3. Sliding Status Selector */}
             <div className="space-y-1.5">
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                 Status
               </label>
               <div
                 ref={statusContainerRef}
-                className="relative grid grid-cols-3 gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
+                className="relative grid grid-cols-3 gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
               >
                 <div
-                  className={`absolute top-0 left-0 rounded-md pointer-events-none ${
+                  className={`absolute top-0 left-0 rounded-full pointer-events-none ${
                     status === 'Done'
                       ? 'bg-emerald-600'
                       : status === 'In progress'
@@ -654,15 +668,16 @@ export const TaskDrawer: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
+                      disabled={isReadOnly}
                       ref={setStatusItemRef(opt.id)}
                       onClick={() => {
                         playScroll();
                         setStatus(opt.id);
                       }}
-                      className={`relative z-10 h-8 px-2.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 select-none ${
+                      className={`relative z-10 h-8 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 select-none disabled:cursor-default ${
                         isSelected
                           ? activeText
-                          : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                          : 'text-black dark:text-stone-200 hover:text-black/75 dark:hover:text-white'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -673,140 +688,209 @@ export const TaskDrawer: React.FC = () => {
               </div>
             </div>
 
-            {/* Notes */}
+            {/* 4. Schedule (Days + All days inline) */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                Schedule
+              </label>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]">
+                  {dayPills.map((dayNum) => {
+                    const isSelected = taskDays.includes(dayNum);
+                    return (
+                      <button
+                        key={dayNum}
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={(e) => handleTaskDayClick(dayNum, e)}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center font-mono text-[11px] font-semibold transition-colors select-none disabled:cursor-default ${
+                          isSelected
+                            ? 'bg-cherry-flesh text-white'
+                            : 'text-black dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#252522]'
+                        }`}
+                        title={
+                          isReadOnly
+                            ? `Day ${dayNum}`
+                            : `Tag Day ${dayNum} (Shift+click for range, Ctrl+click for multi)`
+                        }
+                      >
+                        D{dayNum}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playScroll();
+                      if (taskDays.length === totalDays) {
+                        setTaskDays([Math.min(computeDayInPeriod(todayStr), totalDays)]);
+                      } else {
+                        setTaskDays(Array.from({ length: totalDays }, (_, i) => i + 1));
+                      }
+                    }}
+                    className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
+                      taskDays.length === totalDays
+                        ? 'bg-cherry-flesh text-white border-transparent'
+                        : 'bg-white dark:bg-[#141413] text-stone-700 dark:text-stone-300 border-stone-200 dark:border-[#2C2C29] hover:bg-stone-50 dark:hover:bg-[#222220]'
+                    }`}
+                  >
+                    {taskDays.length === totalDays ? 'Single day' : 'All days'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 5. Notes */}
             <div className="space-y-1.5">
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                 Notes
               </label>
               <textarea
-                rows={3}
+                rows={2}
+                disabled={isReadOnly}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Optional context or links..."
-                className="box-input w-full p-3.5 rounded-lg text-xs focus:outline-none focus:border-cherry-flesh resize-none transition-colors leading-relaxed"
+                className="w-full p-3 rounded-lg bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2E2E2B] text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-stone-400 dark:focus:border-stone-500 resize-none transition-colors leading-relaxed disabled:opacity-75"
               />
             </div>
 
-            {/* Subtasks Checklist */}
-            <div className="space-y-3 pt-4 border-t border-stone-200 dark:border-[#2C2C29]">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-[11px] font-semibold text-stone-600 dark:text-stone-400 uppercase tracking-wider truncate">
-                  Subtasks {subtasks.length > 0 && `(${subtasks.length})`}
-                </h4>
+            {/* 6. Subtasks Checklist (no divider line above) */}
+            {(subtasks.length > 0 || !isReadOnly) && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider truncate">
+                    Subtasks {subtasks.length > 0 && `(${subtasks.length})`}
+                  </h4>
 
-                <button
-                  type="button"
-                  onClick={handleAddSubtask}
-                  className="h-7 px-2.5 rounded-md flex items-center gap-1 text-xs font-semibold text-cherry-flesh hover:bg-cherry-500/10 transition-colors shrink-0"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add subtask</span>
-                </button>
-              </div>
-
-              {subtasks.length > 0 && (
-                <div className="space-y-2">
-                  {subtasks.map((st, idx) => {
-                    const isDayPickerOpen = activeDayPickerIdx === idx;
-                    const isDone = st.is_completed;
-                    const dayLabel = getSubtaskDayLabel(st);
-                    const currentDays =
-                      st.selected_days ||
-                      Array.from({ length: st.end_day - st.start_day + 1 }, (_, i) => st.start_day + i);
-
-                    return (
-                      <div key={st.id || idx} className="box-card rounded-lg p-3 space-y-2">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSubtaskCompletion(idx)}
-                            className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition-colors shrink-0"
-                            title="Toggle subtask completion"
-                          >
-                            {isDone ? (
-                              <CheckSquare className="h-4 w-4 text-emerald-500" />
-                            ) : (
-                              <Square className="h-4 w-4" />
-                            )}
-                          </button>
-
-                          <input
-                            type="text"
-                            value={st.title}
-                            onChange={(e) => handleUpdateSubtaskTitle(idx, e.target.value)}
-                            placeholder={`Subtask ${idx + 1}...`}
-                            className={`flex-1 bg-transparent text-xs font-medium focus:outline-none placeholder:text-stone-400 dark:placeholder:text-stone-500 ${
-                              isDone
-                                ? 'line-through text-stone-400 dark:text-stone-500'
-                                : 'text-stone-900 dark:text-stone-100'
-                            }`}
-                          />
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playScroll();
-                              setActiveDayPickerIdx(isDayPickerOpen ? null : idx);
-                            }}
-                            className={`h-6 px-2 rounded-full shrink-0 flex items-center gap-1 text-[11px] font-mono font-medium transition-colors ${
-                              isDayPickerOpen
-                                ? 'bg-cherry-flesh text-white'
-                                : 'bg-stone-200/70 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400 hover:bg-stone-300/70 dark:hover:bg-[#353530]'
-                            }`}
-                          >
-                            <Calendar className="h-3 w-3 shrink-0" />
-                            <span>{dayLabel}</span>
-                            {isDayPickerOpen ? (
-                              <ChevronUp className="h-3 w-3 shrink-0" />
-                            ) : (
-                              <ChevronDown className="h-3 w-3 shrink-0" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSubtask(idx)}
-                            className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
-                            title="Remove subtask"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-
-                        {isDayPickerOpen && (
-                          <div className="pt-2 border-t border-stone-200 dark:border-[#30302C]">
-                            <div className="inline-flex items-center gap-1 flex-wrap p-1 rounded-lg bg-stone-100 dark:bg-[#141413]">
-                              {dayPills.map((dayNum) => {
-                                const isSelected = currentDays.includes(dayNum);
-                                return (
-                                  <button
-                                    key={dayNum}
-                                    type="button"
-                                    onClick={(e) => handleDayPillClick(idx, dayNum, e)}
-                                    className={`w-7 h-7 rounded-md flex items-center justify-center font-mono text-xs font-semibold transition-colors select-none ${
-                                      isSelected
-                                        ? 'bg-cherry-flesh text-white'
-                                        : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200/80 dark:hover:bg-[#252522]'
-                                    }`}
-                                  >
-                                    D{dayNum}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={handleAddSubtask}
+                      className="h-7 px-2.5 rounded-full flex items-center gap-1 text-xs font-semibold text-cherry-flesh hover:bg-cherry-500/10 transition-colors shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add subtask</span>
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
+
+                {subtasks.length > 0 && (
+                  <div className="space-y-1.5">
+                    {subtasks.map((st, idx) => {
+                      const isDayPickerOpen = !isReadOnly && activeDayPickerIdx === idx;
+                      const isDone = st.is_completed;
+                      const dayLabel = getSubtaskDayLabel(st);
+                      const currentDays =
+                        st.selected_days ||
+                        Array.from(
+                          { length: st.end_day - st.start_day + 1 },
+                          (_, i) => st.start_day + i
+                        );
+
+                      return (
+                        <div key={st.id || idx} className="box-card rounded-lg p-2.5 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isReadOnly}
+                              onClick={() => handleToggleSubtaskCompletion(idx)}
+                              className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition-colors shrink-0 disabled:cursor-default"
+                              title="Toggle subtask completion"
+                            >
+                              {isDone ? (
+                                <CheckSquare className="h-3.5 w-3.5 text-emerald-500" />
+                              ) : (
+                                <Square className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+
+                            <input
+                              type="text"
+                              disabled={isReadOnly}
+                              value={st.title}
+                              onChange={(e) => handleUpdateSubtaskTitle(idx, e.target.value)}
+                              placeholder={`Subtask ${idx + 1}...`}
+                              className={`flex-1 bg-transparent text-xs font-medium focus:outline-none placeholder:text-stone-400 dark:placeholder:text-stone-500 ${
+                                isDone
+                                  ? 'line-through text-stone-400 dark:text-stone-500'
+                                  : 'text-stone-900 dark:text-stone-100'
+                              }`}
+                            />
+
+                            <button
+                              type="button"
+                              disabled={isReadOnly}
+                              onClick={() => {
+                                playScroll();
+                                setActiveDayPickerIdx(isDayPickerOpen ? null : idx);
+                              }}
+                              className={`h-6 px-2 rounded-full shrink-0 flex items-center gap-1 text-[10px] font-mono font-medium transition-colors disabled:cursor-default ${
+                                isDayPickerOpen
+                                  ? 'bg-cherry-flesh text-white'
+                                  : 'bg-stone-200/70 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400'
+                              }`}
+                            >
+                              <Calendar className="h-3 w-3 shrink-0" />
+                              <span>{dayLabel}</span>
+                              {!isReadOnly &&
+                                (isDayPickerOpen ? (
+                                  <ChevronUp className="h-3 w-3 shrink-0" />
+                                ) : (
+                                  <ChevronDown className="h-3 w-3 shrink-0" />
+                                ))}
+                            </button>
+
+                            {!isReadOnly && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveSubtask(idx)}
+                                className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0"
+                                title="Remove subtask"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          {isDayPickerOpen && (
+                            <div className="pt-2 border-t border-stone-200 dark:border-[#30302C]">
+                              <div className="inline-flex items-center gap-1 flex-wrap p-1 rounded-full bg-stone-100 dark:bg-[#141413]">
+                                {dayPills.map((dayNum) => {
+                                  const isSelected = currentDays.includes(dayNum);
+                                  return (
+                                    <button
+                                      key={dayNum}
+                                      type="button"
+                                      onClick={(e) => handleDayPillClick(idx, dayNum, e)}
+                                      className={`w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-semibold transition-colors select-none ${
+                                        isSelected
+                                          ? 'bg-cherry-flesh text-white'
+                                          : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200/80 dark:hover:bg-[#252522]'
+                                      }`}
+                                    >
+                                      D{dayNum}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Delete Confirmation Bar */}
-          {showDeleteConfirm && (
-            <div className="px-5 py-3 border-t border-rose-500/30 bg-rose-500/10 flex items-center justify-between gap-3">
+          {!isReadOnly && showDeleteConfirm && (
+            <div className="px-5 py-2.5 border-t border-rose-500/30 bg-rose-500/10 flex items-center justify-between gap-3">
               <span className="text-xs font-semibold text-rose-700 dark:text-rose-300">
                 Delete this task permanently?
               </span>
@@ -814,7 +898,7 @@ export const TaskDrawer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowDeleteConfirm(false)}
-                  className="btn-secondary h-8 px-3"
+                  className="btn-secondary h-7 px-3"
                 >
                   Cancel
                 </button>
@@ -822,7 +906,7 @@ export const TaskDrawer: React.FC = () => {
                   type="button"
                   onClick={handleDelete}
                   disabled={isSubmitting}
-                  className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors"
+                  className="h-7 px-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors"
                 >
                   Delete
                 </button>
@@ -831,28 +915,30 @@ export const TaskDrawer: React.FC = () => {
           )}
 
           {/* Docked Footer */}
-          <div className="px-5 py-4 border-t border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#151514] flex items-center justify-end gap-2 shrink-0">
+          <div className="px-5 py-3.5 border-t border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#151514] flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={handleAnimatedClose}
-              className="btn-secondary"
+              className="btn-secondary h-8 px-3.5"
             >
-              Cancel
+              {isReadOnly ? 'Close' : 'Cancel'}
             </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="btn-primary"
-            >
-              {isSubmitting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
-              ) : (
-                <span>{mode === 'edit' ? 'Save Changes' : 'Create Task'}</span>
-              )}
-            </button>
+            {!isReadOnly && (
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="btn-primary h-8 px-4"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                ) : (
+                  <span>{mode === 'edit' ? 'Save Changes' : 'Create Task'}</span>
+                )}
+              </button>
+            )}
           </div>
         </form>
-      </aside>
-    </>
+      </div>
+    </div>
   );
 };

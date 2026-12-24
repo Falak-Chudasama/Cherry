@@ -73,7 +73,11 @@ export const DayPage: React.FC = () => {
 
   const dayMeta = useMemo(() => {
     try {
-      const d = new Date(todayStr);
+      const parts = (todayStr || '').split('-').map(Number);
+      const d =
+        parts.length === 3 && !parts.some(Number.isNaN)
+          ? new Date(parts[0], parts[1] - 1, parts[2])
+          : new Date(todayStr);
       const dayOfMonth = d.getDate();
       let dayInPeriod = 1;
       let totalDays = 7;
@@ -97,11 +101,13 @@ export const DayPage: React.FC = () => {
         periodName = 'Surplus Period';
       }
 
+      const currentYear = new Date().getFullYear();
+      const includeYear = d.getFullYear() !== currentYear;
       const formattedDate = d.toLocaleDateString('en-US', {
         weekday: 'long',
         month: 'short',
         day: 'numeric',
-        year: 'numeric',
+        ...(includeYear ? { year: 'numeric' } : {}),
       });
 
       return { formattedDate, dayInPeriod, totalDays, periodName };
@@ -473,17 +479,19 @@ export const DayPage: React.FC = () => {
 
         <div className="p-3 space-y-2.5">
           {taskList.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                playEnter();
-                openTaskDrawer({ mode: 'create', tier });
-              }}
-              className="w-full py-7 rounded-lg border border-dashed border-stone-200 dark:border-[#32322E] text-center text-xs font-medium text-stone-400 hover:text-cherry-flesh hover:border-cherry-500/40 transition-colors flex items-center justify-center gap-1.5"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add task</span>
-            </button>
+            <div className="py-5 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  playEnter();
+                  openTaskDrawer({ mode: 'create', tier });
+                }}
+                className="h-8 px-4 rounded-full border border-dashed border-stone-300 dark:border-[#363631] text-xs font-medium text-stone-500 dark:text-stone-400 hover:text-cherry-flesh hover:border-cherry-500/50 transition-colors inline-flex items-center gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add task</span>
+              </button>
+            </div>
           ) : (
             taskList.map(renderTaskCard)
           )}
@@ -602,10 +610,10 @@ export const DayPage: React.FC = () => {
       <div className="flex items-center justify-between gap-3 overflow-x-auto">
         <div
           ref={tierContainerRef}
-          className="relative inline-flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
+          className="relative inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
         >
           <div
-            className={`absolute top-0 left-0 rounded-md bg-stone-900 dark:bg-stone-100 pointer-events-none ${
+            className={`absolute top-0 left-0 rounded-full bg-cherry-flesh pointer-events-none ${
               isTierReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
             }`}
             style={{
@@ -629,10 +637,10 @@ export const DayPage: React.FC = () => {
                   playScroll();
                   setTierFilter(t);
                 }}
-                className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-200 select-none ${
+                className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold transition-colors duration-200 select-none ${
                   isSelected
-                    ? 'text-white dark:text-stone-900'
-                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                    ? 'text-white'
+                    : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'
                 }`}
               >
                 {t === 'ALL' ? 'All Tiers' : t}

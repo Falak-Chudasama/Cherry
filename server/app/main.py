@@ -20,7 +20,6 @@ from app.routes import (
     focus,
     accountability,
     feedback,
-    notes,
     lemon,
     lifecycle,
 )
@@ -84,7 +83,6 @@ app.include_router(plans.router)
 app.include_router(focus.router)
 app.include_router(accountability.router)
 app.include_router(feedback.router)
-app.include_router(notes.router)
 app.include_router(lemon.router)
 app.include_router(lifecycle.router)
 
