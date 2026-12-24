@@ -27,6 +27,7 @@ const VOLUMES: Record<SoundCategory, number> = {
 };
 
 const STORAGE_KEY_MUTED = 'cherry_sound_muted';
+const SFX_TEMPORARILY_DISABLED = true;
 
 const audioCache: Partial<Record<SoundCategory, HTMLAudioElement>> = {};
 let lastScrollTime = 0;
@@ -315,6 +316,10 @@ export function toggleSound(): boolean {
  * Play a balanced, studio-grade UI sound effect.
  */
 export function playSound(category: SoundCategory): void {
+  if (SFX_TEMPORARILY_DISABLED) {
+    return;
+  }
+
   if (typeof window === 'undefined') {
     return;
   }

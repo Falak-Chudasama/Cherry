@@ -36,7 +36,6 @@ export const PlanWorkbenchModal: React.FC = () => {
   const totalDays = isSurplus ? 3 : 7;
   const dayPills = Array.from({ length: totalDays }, (_, i) => i + 1);
 
-  // Derive start/end calendar dates from period_id e.g. "2026-11-Q4" or "2026-11-SURPLUS"
   const dateRangeDisplay = useMemo(() => {
     try {
       const parts = targetPeriodId.split('-');
@@ -52,15 +51,12 @@ export const PlanWorkbenchModal: React.FC = () => {
     return targetPeriodId;
   }, [targetPeriodId]);
 
-  // Plan draft state
   const [quarterGoal, setQuarterGoal] = useState<string>('');
   const [tasks, setTasks] = useState<DeliverableDraft[]>([]);
   const [selectedTaskIndex, setSelectedTaskIndex] = useState<number>(0);
   const [expandedTaskIndices, setExpandedTaskIndices] = useState<Set<number>>(new Set([0]));
-
   const [isCommitting, setIsCommitting] = useState<boolean>(false);
 
-  // Initialize draft when modal opens
   useEffect(() => {
     if (!isPlanModalOpen) return;
 
@@ -107,7 +103,6 @@ export const PlanWorkbenchModal: React.FC = () => {
     }
   }, [isPlanModalOpen, planModalData, targetPeriodId, targetPeriodType, totalDays]);
 
-  // Live 7-Day Load Bar calculation
   const dayLoads = useMemo(() => {
     const loads = new Array(totalDays).fill(0);
     tasks.forEach((t) => {
@@ -122,7 +117,6 @@ export const PlanWorkbenchModal: React.FC = () => {
     return loads;
   }, [tasks, totalDays]);
 
-  // Task list management
   const handleAddTask = () => {
     const newIdx = tasks.length;
     setTasks([
@@ -189,7 +183,6 @@ export const PlanWorkbenchModal: React.FC = () => {
     });
   };
 
-  // Commit Plan to Quarter
   const handleCommitPlan = async () => {
     if (!quarterGoal.trim()) {
       toast('error', 'Please enter a goal for this period');
@@ -233,50 +226,48 @@ export const PlanWorkbenchModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/50 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/55 animate-fade-in"
       onClick={closePlanModal}
     >
       <div
-        className="w-full max-w-5xl max-h-[92vh] rounded-3xl glass-panel shadow-lift border border-white/20 dark:border-white/10 flex flex-col justify-between overflow-hidden animate-scale-in"
+        className="w-full max-w-4xl max-h-[90vh] rounded-xl bg-white dark:bg-[#181816] border border-stone-200 dark:border-[#2C2C29] shadow-2xl flex flex-col justify-between overflow-hidden animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="p-5 border-b border-black/5 dark:border-white/10 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-stone-200 dark:border-[#2C2C29] flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-cherry-500/10 text-cherry-600 dark:text-cherry-300">
-              <Layers className="h-5 w-5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cherry-500/10 border border-cherry-500/20 text-cherry-flesh">
+              <Layers className="h-4 w-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-base font-bold text-stone-900 dark:text-stone-100">
-                  {isSurplus ? 'Surplus Plan' : `Quarter Plan`}
-                </h2>
-                <span className="text-2xs font-mono font-semibold px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400">
-                  {dateRangeDisplay}
-                </span>
-              </div>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-bold text-stone-900 dark:text-stone-50">
+                {isSurplus ? 'Surplus Plan' : 'Quarter Plan'}
+              </h2>
+              <span className="text-xs font-mono text-stone-400 dark:text-stone-500">
+                · {dateRangeDisplay}
+              </span>
             </div>
           </div>
 
           <button
             type="button"
             onClick={closePlanModal}
-            className="rounded-full p-2 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Live 7-Day Load Bar */}
-        <div className="px-5 py-3 bg-stone-100/60 dark:bg-stone-900/40 border-b border-black/5 dark:border-white/10 flex items-center justify-between gap-2 overflow-x-auto">
+        <div className="px-5 py-3 bg-stone-50 dark:bg-[#151514] border-b border-stone-200 dark:border-[#2C2C29] flex items-center justify-between gap-2 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
             <Calendar className="h-3.5 w-3.5 text-stone-400" />
-            <span className="text-2xs font-mono font-bold uppercase text-stone-500">
-              Day Load:
+            <span className="text-[11px] font-mono font-semibold uppercase text-stone-500">
+              Day Load
             </span>
           </div>
 
-          <div className="flex items-center gap-2 flex-1 justify-end">
+          <div className="flex items-center gap-1.5 flex-1 justify-end">
             {dayPills.map((dayNum) => {
               const count = dayLoads[dayNum - 1];
               const isOverloaded = count >= 5;
@@ -284,17 +275,17 @@ export const PlanWorkbenchModal: React.FC = () => {
               return (
                 <div
                   key={dayNum}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-3xs font-mono font-bold border transition ${
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold border transition-colors ${
                     isOverloaded
-                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-800 dark:text-amber-200'
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-200'
                       : isModerate
-                      ? 'bg-cherry-500/10 border-cherry-500/20 text-cherry-700 dark:text-cherry-300'
-                      : 'bg-stone-200/50 dark:bg-stone-800/50 border-transparent text-stone-600 dark:text-stone-400'
+                      ? 'bg-cherry-500/10 border-cherry-500/25 text-cherry-700 dark:text-cherry-300'
+                      : 'bg-white dark:bg-[#222220] border-stone-200 dark:border-[#32322E] text-stone-600 dark:text-stone-400'
                   }`}
                   title={`Day ${dayNum}: ${count} active subtasks`}
                 >
                   <span>D{dayNum}</span>
-                  <span className="opacity-60">·</span>
+                  <span className="opacity-50">·</span>
                   <span>{count}</span>
                 </div>
               );
@@ -302,11 +293,10 @@ export const PlanWorkbenchModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Scrollable Main Workbench */}
+        {/* Main Workbench */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Quarter Goal */}
           <div>
-            <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1.5">
               Quarter Goal
             </label>
             <input
@@ -314,22 +304,21 @@ export const PlanWorkbenchModal: React.FC = () => {
               value={quarterGoal}
               onChange={(e) => setQuarterGoal(e.target.value)}
               placeholder="What is the overarching mission for this 7-day period?"
-              className="w-full px-4 py-2.5 rounded-2xl glass-card text-sm font-semibold focus-ring"
+              className="box-input w-full h-10 px-3.5 rounded-lg text-sm font-semibold focus:outline-none focus:border-cherry-flesh transition-colors"
             />
           </div>
 
-          {/* Tasks & Subtasks List */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-stone-800 dark:text-stone-200">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-stone-400">
                 Deliverables ({tasks.length})
               </h3>
               <button
                 type="button"
                 onClick={handleAddTask}
-                className="flex items-center gap-1 text-2xs font-bold text-cherry-600 dark:text-cherry-300 hover:underline"
+                className="h-7 px-2.5 rounded-md flex items-center gap-1 text-xs font-semibold text-cherry-flesh border border-cherry-500/25 bg-cherry-500/10 hover:bg-cherry-500/15 transition-colors"
               >
-                <Plus className="h-3 w-3" />
+                <Plus className="h-3.5 w-3.5" />
                 <span>Add Task</span>
               </button>
             </div>
@@ -343,22 +332,21 @@ export const PlanWorkbenchModal: React.FC = () => {
                   <div
                     key={tIdx}
                     onClick={() => setSelectedTaskIndex(tIdx)}
-                    className={`rounded-2xl glass-card border transition-all p-4 space-y-3 ${
+                    className={`box-card rounded-xl border transition-colors p-4 space-y-3 ${
                       isSelected
-                        ? 'border-cherry-500/40 shadow-sm ring-1 ring-cherry-500/20'
-                        : 'border-black/5 dark:border-white/10 hover:border-black/15'
+                        ? '!border-cherry-500/50'
+                        : 'hover:border-stone-300 dark:hover:border-[#44443E]'
                     }`}
                   >
-                    {/* Task Header Row */}
-                    <div className="flex items-center gap-3">
-                      <div className="flex items-center gap-1.5 flex-1">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleTaskExpanded(tIdx);
                           }}
-                          className="p-1 rounded-lg hover:bg-stone-200/50 dark:hover:bg-stone-800/50 text-stone-400"
+                          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-stone-200/60 dark:hover:bg-[#2C2C29] text-stone-400 shrink-0"
                         >
                           {isExpanded ? (
                             <ChevronUp className="h-4 w-4" />
@@ -376,12 +364,11 @@ export const PlanWorkbenchModal: React.FC = () => {
                             setTasks(updated);
                           }}
                           placeholder={`Task ${tIdx + 1}`}
-                          className="flex-1 bg-transparent text-sm font-bold focus:outline-none text-stone-900 dark:text-stone-100"
+                          className="flex-1 bg-transparent text-sm font-semibold focus:outline-none text-stone-900 dark:text-stone-100 min-w-0"
                         />
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {/* Priority Pills */}
+                      <div className="flex items-center gap-2 shrink-0">
                         <div className="flex items-center gap-1">
                           {['P1', 'P2', 'P3'].map((p) => (
                             <button
@@ -393,10 +380,10 @@ export const PlanWorkbenchModal: React.FC = () => {
                                 updated[tIdx].priority = p;
                                 setTasks(updated);
                               }}
-                              className={`px-2 py-0.5 rounded-lg text-micro font-mono font-bold transition ${
+                              className={`h-6 px-2 rounded-full text-[11px] font-mono font-semibold transition-colors ${
                                 task.priority === p
                                   ? 'bg-cherry-flesh text-white'
-                                  : 'bg-stone-100 dark:bg-stone-800 text-stone-500'
+                                  : 'bg-stone-200/70 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400'
                               }`}
                             >
                               {p}
@@ -410,7 +397,7 @@ export const PlanWorkbenchModal: React.FC = () => {
                             e.stopPropagation();
                             handleRemoveTask(tIdx);
                           }}
-                          className="text-stone-400 hover:text-rose-500 p-1 transition"
+                          className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                           title="Remove task"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -418,9 +405,8 @@ export const PlanWorkbenchModal: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Collapsible Subtasks & Details */}
                     {isExpanded && (
-                      <div className="pt-2 border-t border-black/5 dark:border-white/10 space-y-2.5">
+                      <div className="pt-3 border-t border-stone-200 dark:border-[#2E2E2B] space-y-2.5">
                         <input
                           type="text"
                           value={task.description || ''}
@@ -430,15 +416,14 @@ export const PlanWorkbenchModal: React.FC = () => {
                             setTasks(updated);
                           }}
                           placeholder="Brief description or outcome goals..."
-                          className="w-full bg-transparent text-xs text-stone-500 focus:outline-none placeholder-stone-400"
+                          className="w-full bg-transparent text-xs text-stone-600 dark:text-stone-400 focus:outline-none placeholder-stone-400"
                         />
 
-                        {/* Subtasks */}
                         <div className="space-y-2">
                           {(task.subtasks || []).map((st, sIdx) => (
                             <div
                               key={sIdx}
-                              className="flex items-center gap-2 p-2 rounded-xl bg-stone-100/50 dark:bg-stone-900/50 text-xs"
+                              className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-lg bg-white dark:bg-[#191917] border border-stone-200 dark:border-[#2E2E2B] text-xs"
                             >
                               <input
                                 type="text"
@@ -449,10 +434,9 @@ export const PlanWorkbenchModal: React.FC = () => {
                                   setTasks(updated);
                                 }}
                                 placeholder={`Step ${sIdx + 1}`}
-                                className="flex-1 bg-transparent font-medium focus:outline-none text-stone-800 dark:text-stone-200"
+                                className="flex-1 bg-transparent font-medium focus:outline-none text-stone-800 dark:text-stone-200 min-w-[140px]"
                               />
 
-                              {/* Day Pills */}
                               <div className="flex items-center gap-1">
                                 {dayPills.map((dNum) => {
                                   const isSelected = dNum >= st.start_day && dNum <= st.end_day;
@@ -462,12 +446,12 @@ export const PlanWorkbenchModal: React.FC = () => {
                                       key={dNum}
                                       type="button"
                                       onClick={() => handleToggleDayPill(tIdx, sIdx, dNum)}
-                                      className={`h-5 min-w-[22px] px-1 rounded text-micro font-mono font-bold transition ${
+                                      className={`h-6 min-w-[26px] px-1 rounded-md text-[11px] font-mono font-semibold transition-colors ${
                                         isSelected
                                           ? isEdge
-                                            ? 'bg-cherry-flesh text-white shadow-2xs'
-                                            : 'bg-cherry-500/20 text-cherry-700 dark:text-cherry-200'
-                                          : 'bg-stone-200/50 dark:bg-stone-800 text-stone-500 hover:bg-stone-300'
+                                            ? 'bg-cherry-flesh text-white'
+                                            : 'bg-cherry-500/15 text-cherry-700 dark:text-cherry-200'
+                                          : 'bg-stone-100 dark:bg-[#222220] text-stone-500 hover:bg-stone-200/80 dark:hover:bg-[#2C2C29]'
                                       }`}
                                     >
                                       D{dNum}
@@ -479,9 +463,9 @@ export const PlanWorkbenchModal: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => handleRemoveSubtask(tIdx, sIdx)}
-                                className="text-stone-400 hover:text-rose-500 p-1"
+                                className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10"
                               >
-                                <X className="h-3 w-3" />
+                                <X className="h-3.5 w-3.5" />
                               </button>
                             </div>
                           ))}
@@ -489,9 +473,9 @@ export const PlanWorkbenchModal: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleAddSubtask(tIdx)}
-                            className="flex items-center gap-1 text-2xs font-bold text-stone-500 hover:text-cherry-600 transition pt-1"
+                            className="flex items-center gap-1 text-xs font-semibold text-stone-500 hover:text-cherry-flesh transition-colors pt-1"
                           >
-                            <Plus className="h-3 w-3" />
+                            <Plus className="h-3.5 w-3.5" />
                             <span>Add Subtask</span>
                           </button>
                         </div>
@@ -504,12 +488,12 @@ export const PlanWorkbenchModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Commit Footer */}
-        <div className="p-4 border-t border-black/5 dark:border-white/10 bg-white/40 dark:bg-black/20 flex items-center justify-end gap-2">
+        {/* Docked Footer */}
+        <div className="px-5 py-4 border-t border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#151514] flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={closePlanModal}
-            className="px-4 py-2 rounded-2xl text-xs font-semibold text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition"
+            className="btn-secondary"
           >
             Cancel
           </button>
@@ -517,9 +501,13 @@ export const PlanWorkbenchModal: React.FC = () => {
             type="button"
             onClick={handleCommitPlan}
             disabled={isCommitting || tasks.length === 0}
-            className="px-5 py-2 rounded-2xl text-xs font-bold bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-xs hover:opacity-90 disabled:opacity-40 transition flex items-center gap-1.5"
+            className="btn-primary"
           >
-            {isCommitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+            {isCommitting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            )}
             <span>Commit Plan</span>
           </button>
         </div>

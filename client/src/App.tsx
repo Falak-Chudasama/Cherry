@@ -17,7 +17,7 @@ import { NotesPage } from './pages/NotesPage';
 function LoadingFallback() {
   return (
     <div className="flex min-h-[40vh] items-center justify-center">
-      <div className="h-6 w-6 animate-spin rounded-full border-2 border-stone-300 dark:border-stone-700 border-t-cherry-flesh dark:border-t-cherry-blush" />
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-stone-300 dark:border-stone-700 border-t-cherry-flesh" />
     </div>
   );
 }
@@ -25,34 +25,28 @@ function LoadingFallback() {
 function MainAppLayout() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-  // Bind global keyboard navigation (1-2 primary, 3-4 utility, Ctrl+K, n, t, m, ?, Esc)
+  // Bind global keyboard navigation (1-3, Ctrl+Left/Right, n, t, m, ?, Esc)
   useKeyboardNav({
     onToggleShortcutsModal: () => setShortcutsOpen((prev) => !prev),
     isShortcutsOpen: shortcutsOpen,
   });
 
   return (
-    <div className="relative min-h-screen bg-[#FAF6F6] dark:bg-[#141212] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-200 overflow-x-hidden">
-      {/* Ambient light fields to enable subtle glass refraction matching Cherry palette */}
-      <div className="pointer-events-none fixed top-10 -left-32 h-[520px] w-[520px] rounded-full bg-gradient-to-br from-cherry-500/[0.06] to-transparent blur-[120px] dark:from-cherry-flesh/[0.08]" />
-      <div className="pointer-events-none fixed top-1/3 -right-32 h-[500px] w-[500px] rounded-full bg-gradient-to-bl from-cherry-leaf/[0.05] to-transparent blur-[120px] dark:from-cherry-leaf/[0.06]" />
-      <div className="pointer-events-none fixed -bottom-32 left-1/4 h-[500px] w-[500px] rounded-full bg-gradient-to-tr from-cherry-700/[0.04] to-transparent blur-[130px] dark:from-cherry-900/[0.05]" />
+    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#141413] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-200 overflow-x-hidden flex flex-col">
+      <Header onOpenShortcuts={() => setShortcutsOpen(true)} />
 
-      <div className="relative z-10 pt-16 sm:pt-20">
-        <Header />
-        <div className="min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-5rem)]">
-          <Suspense fallback={<LoadingFallback />}>
-            <DirectionalPageTransition>
-              <Routes>
-                <Route path="/" element={<DayPage />} />
-                <Route path="/day" element={<Navigate to="/" replace />} />
-                <Route path="/quarter" element={<QuarterPage />} />
-                <Route path="/notes" element={<NotesPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </DirectionalPageTransition>
-          </Suspense>
-        </div>
+      <div className="flex-1">
+        <Suspense fallback={<LoadingFallback />}>
+          <DirectionalPageTransition>
+            <Routes>
+              <Route path="/" element={<DayPage />} />
+              <Route path="/day" element={<Navigate to="/" replace />} />
+              <Route path="/quarter" element={<QuarterPage />} />
+              <Route path="/notes" element={<NotesPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </DirectionalPageTransition>
+        </Suspense>
       </div>
 
       {/* Global Modals & Drawers */}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   CheckSquare,
   Square,
@@ -12,7 +12,10 @@ import { api } from '../lib/api';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useEcosystem } from '../context/EcosystemContext';
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import { Task, KanbanStatus, TaskTier } from '../types';
+
+const TIER_FILTERS = ['ALL', 'Must Do', 'Should Do', 'Routine'] as const;
 
 export const DayPage: React.FC = () => {
   const {
@@ -28,53 +31,19 @@ export const DayPage: React.FC = () => {
   const { push: toast } = useToast();
   const [tasks, setTasks] = useState<Task[]>(() => cachedDayTasks || []);
   const [loading, setLoading] = useState(() => !cachedDayTasks || cachedDayTasks.length === 0);
-  const [tierFilter, setTierFilter] = useState<'ALL' | 'Must Do' | 'Should Do' | 'Routine'>('ALL');
+  const [tierFilter, setTierFilter] = useState<(typeof TIER_FILTERS)[number]>('ALL');
 
-  // Delayed sorting map for requirement 12 (3-second grace period)
+  const {
+    containerRef: tierContainerRef,
+    setItemRef: setTierItemRef,
+    style: tierPillStyle,
+    isReady: isTierReady,
+  } = useSlidingIndicator(tierFilter);
+
   const [delayedSortMap, setDelayedSortMap] = useState<
     Record<string, { sortStatus: KanbanStatus; expireAt: number }>
   >({});
 
-  const tierContainerRef = useRef<HTMLDivElement>(null);
-  const tierItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const [tierPillStyle, setTierPillStyle] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    opacity: number;
-  }>({ left: 0, top: 0, width: 0, height: 0, opacity: 0 });
-  const [isTierReady, setIsTierReady] = useState(false);
-
-  const updateTierPill = () => {
-    const el = tierItemRefs.current[tierFilter];
-    if (el && tierContainerRef.current) {
-      setTierPillStyle({
-        left: el.offsetLeft,
-        top: el.offsetTop,
-        width: el.offsetWidth,
-        height: el.offsetHeight,
-        opacity: 1,
-      });
-    } else {
-      setTierPillStyle((prev) => ({ ...prev, opacity: 0 }));
-    }
-  };
-
-  useEffect(() => {
-    updateTierPill();
-    const timer = setTimeout(() => {
-      setIsTierReady(true);
-      updateTierPill();
-    }, 50);
-    window.addEventListener('resize', updateTierPill);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('resize', updateTierPill);
-    };
-  }, [tierFilter]);
-
-  // Keyboard navigation for sub-menu (Shift + ArrowLeft / Shift + ArrowRight)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isTaskDrawerOpen) return;
@@ -88,16 +57,13 @@ export const DayPage: React.FC = () => {
 
       if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
         e.preventDefault();
-        const TIER_OPTIONS = ['ALL', 'Must Do', 'Should Do', 'Routine'] as const;
-        const currentIdx = TIER_OPTIONS.indexOf(tierFilter);
-        let nextIdx = currentIdx;
-        if (e.key === 'ArrowRight') {
-          nextIdx = (currentIdx + 1) % TIER_OPTIONS.length;
-        } else {
-          nextIdx = (currentIdx - 1 + TIER_OPTIONS.length) % TIER_OPTIONS.length;
-        }
+        const currentIdx = TIER_FILTERS.indexOf(tierFilter);
+        const nextIdx =
+          e.key === 'ArrowRight'
+            ? (currentIdx + 1) % TIER_FILTERS.length
+            : (currentIdx - 1 + TIER_FILTERS.length) % TIER_FILTERS.length;
         playScroll();
-        setTierFilter(TIER_OPTIONS[nextIdx]);
+        setTierFilter(TIER_FILTERS[nextIdx]);
       }
     };
 
@@ -105,7 +71,6 @@ export const DayPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [tierFilter, isTaskDrawerOpen]);
 
-  // Compute day number in quarter
   const dayMeta = useMemo(() => {
     try {
       const d = new Date(todayStr);
@@ -132,20 +97,14 @@ export const DayPage: React.FC = () => {
         periodName = 'Surplus Period';
       }
 
-      const options: Intl.DateTimeFormatOptions = {
+      const formattedDate = d.toLocaleDateString('en-US', {
         weekday: 'long',
         month: 'short',
         day: 'numeric',
         year: 'numeric',
-      };
-      const formattedDate = d.toLocaleDateString('en-US', options);
+      });
 
-      return {
-        formattedDate,
-        dayInPeriod,
-        totalDays,
-        periodName,
-      };
+      return { formattedDate, dayInPeriod, totalDays, periodName };
     } catch {
       return {
         formattedDate: todayStr,
@@ -175,7 +134,6 @@ export const DayPage: React.FC = () => {
     loadTasks(!hasCached);
   }, [todayStr, workspaceRevision]);
 
-  // Requirement 1: Only tasks that are either of that day or of all days
   const isTaskForToday = (t: Task): boolean => {
     const totalDays = dayMeta.totalDays;
     const currentDay = dayMeta.dayInPeriod;
@@ -187,7 +145,6 @@ export const DayPage: React.FC = () => {
         : [];
 
     if (days.length === 0) {
-      // Check subtasks if present
       if (t.subtasks && t.subtasks.length > 0) {
         const subDays = t.subtasks.flatMap((st) =>
           st.selected_days && st.selected_days.length > 0
@@ -200,16 +157,12 @@ export const DayPage: React.FC = () => {
           return subDays.length >= totalDays || subDays.includes(currentDay);
         }
       }
-      return true; // Untagged falls back to today
+      return true;
     }
 
-    const isAllDays = days.length >= totalDays;
-    const isThisDay = days.includes(currentDay);
-    return isAllDays || isThisDay;
+    return days.length >= totalDays || days.includes(currentDay);
   };
 
-  // Status cycle: Not started -> In progress -> Done -> Not started
-  // Requirement 12: 3-second delay on rearranging when user clicks in-progress
   const cycleTaskStatus = async (task: Task, e: React.MouseEvent) => {
     e.stopPropagation();
     playScroll();
@@ -220,7 +173,6 @@ export const DayPage: React.FC = () => {
         ? 'Done'
         : 'Not started';
 
-    // Hold sorting position for 3 seconds so the item doesn't jump from under cursor
     setDelayedSortMap((prev) => ({
       ...prev,
       [task.task_id]: {
@@ -237,7 +189,6 @@ export const DayPage: React.FC = () => {
       });
     }, 3000);
 
-    // Optimistic update
     setTasks((prev) =>
       prev.map((t) => (t.task_id === task.task_id ? { ...t, status: nextStatus } : t))
     );
@@ -255,7 +206,6 @@ export const DayPage: React.FC = () => {
     }
   };
 
-  // Toggle subtask directly from card
   const handleToggleSubtask = async (
     taskId: string,
     subtaskId: string,
@@ -276,7 +226,6 @@ export const DayPage: React.FC = () => {
     }
   };
 
-  // Delete task directly from card
   const handleDeleteTask = async (taskId: string, taskTitle: string, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
@@ -292,14 +241,12 @@ export const DayPage: React.FC = () => {
     }
   };
 
-  // Status priority for sorting: In progress (0) -> Not started (1) -> Done (2)
   const getStatusPriority = (st: KanbanStatus): number => {
     if (st === 'In progress') return 0;
     if (st === 'Not started') return 1;
-    return 2; // Done
+    return 2;
   };
 
-  // Sort tasks according to Requirement 12
   const sortTasks = (taskList: Task[]): Task[] => {
     return [...taskList].sort((a, b) => {
       const aDelay = delayedSortMap[a.task_id];
@@ -318,26 +265,31 @@ export const DayPage: React.FC = () => {
     });
   };
 
-  // Filter tasks to today only, then split into tiers
-  const todayTasks = useMemo(() => {
-    return tasks.filter(isTaskForToday);
-  }, [tasks, dayMeta.dayInPeriod, dayMeta.totalDays]);
+  const todayTasks = useMemo(() => tasks.filter(isTaskForToday), [
+    tasks,
+    dayMeta.dayInPeriod,
+    dayMeta.totalDays,
+  ]);
 
-  const routineTasks = useMemo(() => {
-    return sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'routine'));
-  }, [todayTasks, delayedSortMap]);
+  const routineTasks = useMemo(
+    () => sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'routine')),
+    [todayTasks, delayedSortMap]
+  );
 
-  const mustDoTasks = useMemo(() => {
-    return sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'must do'));
-  }, [todayTasks, delayedSortMap]);
+  const mustDoTasks = useMemo(
+    () => sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'must do')),
+    [todayTasks, delayedSortMap]
+  );
 
-  const shouldDoTasks = useMemo(() => {
-    return sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'should do'));
-  }, [todayTasks, delayedSortMap]);
+  const shouldDoTasks = useMemo(
+    () => sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'should do')),
+    [todayTasks, delayedSortMap]
+  );
 
-  const completedCount = useMemo(() => {
-    return todayTasks.filter((t) => t.status === 'Done').length;
-  }, [todayTasks]);
+  const completedCount = useMemo(
+    () => todayTasks.filter((t) => t.status === 'Done').length,
+    [todayTasks]
+  );
 
   const progressPercent = useMemo(() => {
     if (todayTasks.length === 0) return 0;
@@ -357,13 +309,12 @@ export const DayPage: React.FC = () => {
     const label = days.length === 1 ? `D${days[0]}` : `D${days[0]}–${days[days.length - 1]}`;
 
     return (
-      <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400 shrink-0 whitespace-nowrap">
+      <span className="px-2 py-0.5 rounded-full bg-stone-200/70 dark:bg-[#2C2C28] font-mono text-[10px] font-medium text-stone-600 dark:text-stone-400 shrink-0 whitespace-nowrap">
         {label}
       </span>
     );
   };
 
-  // Render a single task card
   const renderTaskCard = (task: Task) => {
     const isDone = task.status === 'Done';
     const isInProgress = task.status === 'In progress';
@@ -375,24 +326,21 @@ export const DayPage: React.FC = () => {
       <div
         key={task.task_id}
         onClick={() => openTaskDrawer({ task, mode: 'edit' })}
-        className={`glass-card rounded-2xl p-3.5 border transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer group shadow-2xs hover:shadow-md hover:border-black/20 dark:hover:border-white/20 select-none overflow-hidden ${
-          isDone
-            ? 'border-black/[0.04] dark:border-white/[0.05] opacity-70'
-            : 'border-black/[0.07] dark:border-white/[0.09]'
+        className={`box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none hover:border-stone-300 dark:hover:border-[#464640] ${
+          isDone ? 'opacity-65' : ''
         }`}
       >
         <div className="space-y-2">
-          {/* Card Top: Status Toggle, Title, Subtle Meta & Trash */}
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2.5 flex-1 min-w-0">
               <button
                 type="button"
                 onClick={(e) => cycleTaskStatus(task, e)}
-                className="mt-0.5 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition shrink-0"
+                className="mt-0.5 text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 transition-colors shrink-0"
                 title="Cycle status"
               >
                 {isDone ? (
-                  <CheckSquare className="h-4 w-4 text-emerald-500 fill-emerald-500/20" />
+                  <CheckSquare className="h-4 w-4 text-emerald-500" />
                 ) : isInProgress ? (
                   <Clock className="h-4 w-4 text-sky-500" />
                 ) : (
@@ -401,19 +349,19 @@ export const DayPage: React.FC = () => {
               </button>
 
               <h4
-                className={`text-xs font-semibold leading-snug break-words min-w-0 flex-1 ${
+                className={`text-[13px] font-semibold leading-snug break-words min-w-0 flex-1 ${
                   isDone
                     ? 'line-through text-stone-400 dark:text-stone-500'
-                    : 'text-stone-900 dark:text-white'
+                    : 'text-stone-900 dark:text-stone-100'
                 }`}
               >
                 {task.title}
               </h4>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {isInProgress && (
-                <span className="text-3xs font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-700 dark:text-sky-300">
                   In Progress
                 </span>
               )}
@@ -422,7 +370,7 @@ export const DayPage: React.FC = () => {
                 type="button"
                 onClick={(e) => handleDeleteTask(task.task_id, task.title, e)}
                 title="Delete task"
-                className="p-1 rounded-md text-stone-300 dark:text-stone-600 hover:text-rose-500 hover:bg-rose-500/10 opacity-0 group-hover:opacity-100 transition shrink-0"
+                className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -430,15 +378,15 @@ export const DayPage: React.FC = () => {
           </div>
 
           {task.description && (
-            <p className="text-2xs text-stone-500 line-clamp-2 pl-6">
+            <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 pl-6 leading-relaxed">
               {task.description}
             </p>
           )}
 
-          {/* Subtasks Checklist */}
           {subtasks.length > 0 && (
-            <div className="pt-2 border-t border-black/[0.04] dark:border-white/[0.06] space-y-1">
-              <div className="flex items-center justify-end text-3xs text-stone-400 font-mono">
+            <div className="pt-2.5 mt-2 border-t border-stone-200/80 dark:border-[#30302C] space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-stone-400 font-mono pb-0.5">
+                <span>Subtasks</span>
                 <span>
                   {doneSubtasks}/{subtasks.length}
                 </span>
@@ -456,18 +404,18 @@ export const DayPage: React.FC = () => {
                         e
                       )
                     }
-                    className="flex items-center justify-between p-1 rounded hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition text-2xs select-none"
+                    className="flex items-center justify-between px-1.5 py-1 rounded-md hover:bg-stone-200/50 dark:hover:bg-[#2B2B28] transition-colors text-xs select-none gap-2"
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       {st.is_completed ? (
-                        <CheckSquare className="h-3 w-3 text-emerald-500 shrink-0" />
+                        <CheckSquare className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
                       ) : (
-                        <Square className="h-3 w-3 text-stone-400 shrink-0" />
+                        <Square className="h-3.5 w-3.5 text-stone-400 shrink-0" />
                       )}
                       <span
                         className={`truncate ${
                           st.is_completed
-                            ? 'line-through text-stone-400'
+                            ? 'line-through text-stone-400 dark:text-stone-500'
                             : 'text-stone-700 dark:text-stone-300'
                         }`}
                       >
@@ -476,7 +424,7 @@ export const DayPage: React.FC = () => {
                     </div>
 
                     {(st.start_day !== undefined || st.end_day !== undefined) && (
-                      <span className="font-mono text-3xs text-stone-400 shrink-0 ml-2">
+                      <span className="font-mono text-[10px] text-stone-400 shrink-0">
                         D{st.start_day ?? 1}–{st.end_day ?? 7}
                       </span>
                     )}
@@ -490,27 +438,23 @@ export const DayPage: React.FC = () => {
     );
   };
 
-  // Section column component
   const renderSectionColumn = (
     title: string,
     tier: TaskTier,
     icon: React.ReactNode,
-    taskList: Task[],
-    accentBorder: string,
-    _emptyMessage: string
+    taskList: Task[]
   ) => {
     return (
-      <div className="flex flex-col rounded-3xl glass-panel border border-black/[0.06] dark:border-white/[0.08] p-4 shadow-soft space-y-3 min-w-0">
-        {/* Column Header */}
-        <div className="flex items-center justify-between pb-2 border-b border-black/[0.04] dark:border-white/[0.06]">
+      <div className="box-panel rounded-xl overflow-hidden flex flex-col min-w-0">
+        <div className="px-4 py-3 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {icon}
-            <h3 className="text-xs font-bold uppercase tracking-wider text-stone-800 dark:text-stone-200 truncate">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-800 dark:text-stone-200 truncate">
               {title}
             </h3>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="font-mono text-2xs px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-stone-600 dark:text-stone-400 font-bold">
+            <span className="font-mono text-xs font-semibold text-stone-400 dark:text-stone-500 px-1">
               {taskList.length}
             </span>
             <button
@@ -519,7 +463,7 @@ export const DayPage: React.FC = () => {
                 playEnter();
                 openTaskDrawer({ mode: 'create', tier });
               }}
-              className="p-1 rounded-full text-stone-400 hover:text-cherry-flesh hover:bg-cherry-500/10 transition"
+              className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-cherry-flesh hover:bg-cherry-500/10 transition-colors"
               title={`Add ${title} task`}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -527,8 +471,7 @@ export const DayPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Task Cards or Minimal Empty State */}
-        <div className="space-y-2.5 overflow-y-auto overflow-x-hidden pr-0.5">
+        <div className="p-3 space-y-2.5">
           {taskList.length === 0 ? (
             <button
               type="button"
@@ -536,7 +479,7 @@ export const DayPage: React.FC = () => {
                 playEnter();
                 openTaskDrawer({ mode: 'create', tier });
               }}
-              className={`w-full py-6 rounded-2xl border border-dashed ${accentBorder} text-center text-xs text-stone-400 hover:text-cherry-flesh hover:border-cherry-500/30 transition flex items-center justify-center gap-1.5`}
+              className="w-full py-7 rounded-lg border border-dashed border-stone-200 dark:border-[#32322E] text-center text-xs font-medium text-stone-400 hover:text-cherry-flesh hover:border-cherry-500/40 transition-colors flex items-center justify-center gap-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Add task</span>
@@ -549,64 +492,120 @@ export const DayPage: React.FC = () => {
     );
   };
 
+  const countDone = (list: Task[]) => list.filter((t) => t.status === 'Done').length;
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-6">
-      {/* Calm, Minimalist Day Header - 0.65 of original size, aligned on the left (Feedback 3) */}
-      <div className="w-full lg:w-[65%] glass-panel rounded-3xl p-5 sm:p-6 border border-black/[0.06] dark:border-white/[0.08] shadow-soft space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              {/* Requirement 9: Remove "of 7", keep "Quarter 4 • Day 3" */}
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs">
-                {dayMeta.periodName} • Day {dayMeta.dayInPeriod}
+    <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {/* Page Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-mono font-medium text-stone-500 dark:text-stone-400">
+            {dayMeta.periodName} · Day {dayMeta.dayInPeriod}
+          </p>
+          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-1">
+            {dayMeta.formattedDate}
+          </h1>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            playEnter();
+            openTaskDrawer({ mode: 'create' });
+          }}
+          className="focus-ring btn-primary self-start sm:self-auto"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>New Task</span>
+        </button>
+      </div>
+
+      {/* Unified Divided Summary Strip */}
+      <div className="box-panel rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-stone-200 dark:divide-[#2C2C29] overflow-hidden">
+        <div className="p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+            <span>Completion</span>
+            <span className="font-mono font-semibold text-stone-900 dark:text-stone-100">
+              {progressPercent}%
+            </span>
+          </div>
+          <div className="space-y-2">
+            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+              {completedCount}
+              <span className="text-sm font-medium text-stone-400 dark:text-stone-500">
+                {' '}
+                / {todayTasks.length}
               </span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-stone-900 dark:text-white">
-              {dayMeta.formattedDate}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                playEnter();
-                openTaskDrawer({ mode: 'create' });
-              }}
-              className="focus-ring flex items-center gap-1.5 px-4 py-2 rounded-full bg-cherry-flesh hover:bg-cherry-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition hover:scale-[1.02] active:scale-95"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New Task</span>
-            </button>
+            <div className="h-1.5 w-full bg-stone-100 dark:bg-[#282825] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-cherry-flesh rounded-full transition-all duration-300 ease-out"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Clean Progress Indicator */}
-        <div className="space-y-1.5 pt-2 border-t border-black/[0.05] dark:border-white/[0.08]">
-          <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-400">
-            <span>
-              {completedCount} of {todayTasks.length} tasks completed today
-            </span>
-            <span className="font-semibold">{progressPercent}%</span>
+        <div className="p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+            <span>Routine</span>
+            <span className="h-2 w-2 rounded-full bg-purple-500" />
           </div>
-          <div className="h-1.5 w-full bg-stone-200/80 dark:bg-stone-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-cherry-flesh transition-all duration-500 ease-out rounded-full"
-              style={{ width: `${progressPercent}%` }}
-            />
+          <div>
+            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+              {countDone(routineTasks)}
+              <span className="text-sm font-medium text-stone-400 dark:text-stone-500">
+                {' '}
+                / {routineTasks.length}
+              </span>
+            </div>
+            <p className="text-xs text-stone-400 mt-0.5">Daily adherence</p>
+          </div>
+        </div>
+
+        <div className="p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+            <span>Must Do</span>
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
+          </div>
+          <div>
+            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+              {countDone(mustDoTasks)}
+              <span className="text-sm font-medium text-stone-400 dark:text-stone-500">
+                {' '}
+                / {mustDoTasks.length}
+              </span>
+            </div>
+            <p className="text-xs text-stone-400 mt-0.5">Core priorities</p>
+          </div>
+        </div>
+
+        <div className="p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+            <span>Should Do</span>
+            <span className="h-2 w-2 rounded-full bg-orange-500" />
+          </div>
+          <div>
+            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+              {countDone(shouldDoTasks)}
+              <span className="text-sm font-medium text-stone-400 dark:text-stone-500">
+                {' '}
+                / {shouldDoTasks.length}
+              </span>
+            </div>
+            <p className="text-xs text-stone-400 mt-0.5">Secondary tasks</p>
           </div>
         </div>
       </div>
 
-      {/* Requirement 9: Tier Filter Slider slightly bigger & more comfortable */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
+      {/* Sliding Tier Filter Bar */}
+      <div className="flex items-center justify-between gap-3 overflow-x-auto">
         <div
           ref={tierContainerRef}
-          className="relative flex items-center gap-1 p-1.5 rounded-full bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08]"
+          className="relative inline-flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
         >
-          {/* Dynamic Sliding Active Indicator Pill */}
           <div
-            className={`absolute top-0 left-0 rounded-full bg-stone-900 dark:bg-stone-100 shadow-xs pointer-events-none ${
+            className={`absolute top-0 left-0 rounded-md bg-stone-900 dark:bg-stone-100 pointer-events-none ${
               isTierReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
             }`}
             style={{
@@ -619,71 +618,68 @@ export const DayPage: React.FC = () => {
             aria-hidden="true"
           />
 
-          {(['ALL', 'Must Do', 'Should Do', 'Routine'] as const).map((t) => {
+          {TIER_FILTERS.map((t) => {
             const isSelected = tierFilter === t;
             return (
               <button
                 key={t}
                 type="button"
-                ref={(el) => {
-                  tierItemRefs.current[t] = el;
-                }}
+                ref={setTierItemRef(t)}
                 onClick={() => {
                   playScroll();
                   setTierFilter(t);
                 }}
-                className={`relative z-10 px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition-colors duration-200 select-none ${
+                className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-200 select-none ${
                   isSelected
                     ? 'text-white dark:text-stone-900'
-                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
                 }`}
               >
-                {t === 'ALL' ? 'All' : t}
+                {t === 'ALL' ? 'All Tiers' : t}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Tasks Content / Grid */}
+      {/* Tasks Grid */}
       {loading ? (
-        <div className="flex min-h-[35vh] items-center justify-center">
+        <div className="flex min-h-[30vh] items-center justify-center">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-stone-300 dark:border-stone-700 border-t-cherry-flesh" />
         </div>
       ) : (
-        /* Requirement 2: Routine section, Must do and Should do sections next to each other in a grid */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
+        <div
+          className={
+            tierFilter === 'ALL'
+              ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start'
+              : 'grid grid-cols-1 max-w-2xl gap-4 items-start'
+          }
+        >
           {(tierFilter === 'ALL' || tierFilter === 'Routine') &&
             renderSectionColumn(
               'Routine',
               'Routine',
-              <Repeat className="h-4 w-4 text-purple-500 shrink-0" />,
-              routineTasks,
-              'border-purple-500/20',
-              'No routine tasks scheduled for today'
+              <Repeat className="h-3.5 w-3.5 text-purple-500 shrink-0" />,
+              routineTasks
             )}
 
           {(tierFilter === 'ALL' || tierFilter === 'Must Do') &&
             renderSectionColumn(
               'Must Do',
               'Must Do',
-              <Flame className="h-4 w-4 text-rose-500 shrink-0" />,
-              mustDoTasks,
-              'border-rose-500/20',
-              'No Must Do tasks scheduled for today'
+              <Flame className="h-3.5 w-3.5 text-rose-500 shrink-0" />,
+              mustDoTasks
             )}
 
           {(tierFilter === 'ALL' || tierFilter === 'Should Do') &&
             renderSectionColumn(
               'Should Do',
               'Should Do',
-              <Clock className="h-4 w-4 text-orange-500 shrink-0" />,
-              shouldDoTasks,
-              'border-orange-500/20',
-              'No Should Do tasks scheduled for today'
+              <Clock className="h-3.5 w-3.5 text-orange-500 shrink-0" />,
+              shouldDoTasks
             )}
         </div>
       )}
-    </div>
+    </main>
   );
 };

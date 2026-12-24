@@ -9,6 +9,7 @@ import { useEcosystem } from '../context/EcosystemContext';
 import { api } from '../lib/api';
 import { playScroll, playEnter } from '../lib/sound';
 import { HierarchyBreadcrumb } from '../components/layout/HierarchyBreadcrumb';
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -28,6 +29,13 @@ export const SeasonPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'season' | 'verse'>(viewParam);
   const [selectedYear, setSelectedYear] = useState<number>(yearParam);
   const [selectedMonth, setSelectedMonth] = useState<number>(monthParam);
+
+  const {
+    containerRef: viewContainerRef,
+    setItemRef: setViewItemRef,
+    style: viewPillStyle,
+    isReady: isViewReady,
+  } = useSlidingIndicator(viewMode);
 
   // Sync state with URL params
   useEffect(() => {
@@ -180,13 +188,30 @@ export const SeasonPage: React.FC = () => {
         {/* View Toggle + Prev/Next Controls */}
         <div className="flex items-center gap-2 self-start sm:self-center">
           {/* Segmented [ Season (Month) | Verse (Year) ] */}
-          <div className="flex items-center p-1 rounded-2xl glass-card border border-black/5 dark:border-white/10">
+          <div
+            ref={viewContainerRef}
+            className="relative flex items-center p-1 rounded-lg bg-stone-100 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
+          >
+            <div
+              className={`absolute top-0 left-0 rounded-md bg-white dark:bg-[#282825] border border-stone-200 dark:border-[#3A3A35] pointer-events-none ${
+                isViewReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
+              }`}
+              style={{
+                transform: `translate3d(${viewPillStyle.left}px, ${viewPillStyle.top}px, 0)`,
+                width: `${viewPillStyle.width}px`,
+                height: `${viewPillStyle.height}px`,
+                opacity: viewPillStyle.opacity,
+                willChange: 'transform, width',
+              }}
+              aria-hidden="true"
+            />
             <button
               type="button"
+              ref={setViewItemRef('season')}
               onClick={() => handleToggleView('season')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-200 ${
                 viewMode === 'season'
-                  ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs font-bold'
+                  ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
               }`}
             >
@@ -194,10 +219,11 @@ export const SeasonPage: React.FC = () => {
             </button>
             <button
               type="button"
+              ref={setViewItemRef('verse')}
               onClick={() => handleToggleView('verse')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-200 ${
                 viewMode === 'verse'
-                  ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs font-bold'
+                  ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
               }`}
             >
@@ -206,7 +232,7 @@ export const SeasonPage: React.FC = () => {
           </div>
 
           {/* Switcher Buttons */}
-          <div className="flex items-center p-1 rounded-2xl glass-card border border-black/5 dark:border-white/10">
+          <div className="box-panel flex items-center p-1 rounded-lg">
             <button
               type="button"
               onClick={handlePrev}
@@ -235,7 +261,7 @@ export const SeasonPage: React.FC = () => {
         <div className="space-y-6">
           {/* Season Totals Banner */}
           {seasonSummary?.totals && (
-            <div className="glass-panel rounded-2xl p-4 border border-black/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs shadow-soft">
+            <div className="box-panel rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-stone-800 dark:text-stone-200">
                   Season Total Progress:
@@ -263,12 +289,12 @@ export const SeasonPage: React.FC = () => {
                 <div
                   key={period.period_id}
                   onClick={() => handleDrillIntoQuarter(period.period_id)}
-                  className={`glass-card rounded-3xl p-5 border transition-all cursor-pointer space-y-4 hover:scale-[1.01] hover:shadow-md ${
+                  className={`box-panel rounded-xl p-4 transition-colors cursor-pointer space-y-4 ${
                     isPeriodActive
-                      ? 'border-cherry-500/50 ring-1 ring-cherry-500/30'
+                      ? '!border-cherry-500/60'
                       : isPeriodSurplus
-                      ? 'border-amber-500/30 hover:border-amber-500/50'
-                      : 'border-black/5 dark:border-white/10 hover:border-cherry-500/30'
+                      ? 'border-amber-500/35 hover:border-amber-500/60'
+                      : 'hover:border-stone-300 dark:hover:border-[#42423D]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -332,7 +358,7 @@ export const SeasonPage: React.FC = () => {
 
             {/* If 28-day February with no Surplus period, render neutral card */}
             {daysInMonth === 28 && (
-              <div className="glass-card rounded-3xl p-5 border border-dashed border-stone-300 dark:border-stone-800 text-center flex flex-col items-center justify-center space-y-2 opacity-60">
+              <div className="box-panel rounded-xl p-5 border-dashed text-center flex flex-col items-center justify-center space-y-2 opacity-60">
                 <span className="text-xs font-bold text-stone-500">No Surplus Period</span>
                 <p className="text-2xs text-stone-400">
                   February has exactly 28 days (4 fixed 7-day Quarters with zero surplus days).
@@ -348,7 +374,7 @@ export const SeasonPage: React.FC = () => {
         <div className="space-y-6">
           {/* Verse Totals Banner */}
           {verseSummary?.totals && (
-            <div className="glass-panel rounded-2xl p-4 border border-black/5 dark:border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs shadow-soft">
+            <div className="box-panel rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-stone-800 dark:text-stone-200">
                   {selectedYear} Verse Totals:
@@ -374,8 +400,8 @@ export const SeasonPage: React.FC = () => {
                 <div
                   key={m.month}
                   onClick={() => handleDrillIntoMonth(m.month)}
-                  className={`glass-card rounded-2xl p-4 border transition-all cursor-pointer space-y-3 hover:border-cherry-500/40 hover:scale-[1.01] ${
-                    isCurrentMonth ? 'border-cherry-500/50 ring-1 ring-cherry-500/20' : 'border-black/5 dark:border-white/10'
+                  className={`box-panel rounded-xl p-4 transition-colors cursor-pointer space-y-3 hover:border-stone-300 dark:hover:border-[#42423D] ${
+                    isCurrentMonth ? '!border-cherry-500/60' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between">

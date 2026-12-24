@@ -4,6 +4,7 @@ import { useEcosystem, type QuickCaptureTab } from '../../context/EcosystemConte
 import { useToast } from '../ui/ToastProvider';
 import { api } from '../../lib/api';
 import { playEnter, playFailed, playScroll } from '../../lib/sound';
+import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 
 export const QuickCaptureModal: React.FC = () => {
   const {
@@ -20,6 +21,13 @@ export const QuickCaptureModal: React.FC = () => {
 
   const { push: toast } = useToast();
   const [activeTab, setActiveTab] = useState<QuickCaptureTab>(quickCaptureTab);
+
+  const {
+    containerRef: tabContainerRef,
+    setItemRef: setTabItemRef,
+    style: tabPillStyle,
+    isReady: isTabReady,
+  } = useSlidingIndicator(activeTab, [isQuickCaptureOpen], isQuickCaptureOpen);
 
   // Sync internal activeTab with context whenever quickCaptureTab changes
   React.useEffect(() => {
@@ -141,25 +149,43 @@ export const QuickCaptureModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 animate-fade-in"
       onClick={closeQuickCapture}
     >
       <div
-        className="w-full max-w-md rounded-3xl glass-panel p-6 shadow-lift border border-white/20 dark:border-white/10 animate-scale-in"
+        className="w-full max-w-md rounded-xl bg-white dark:bg-[#181816] border border-stone-200 dark:border-[#2C2C29] p-5 shadow-2xl animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with Tabs */}
-        <div className="flex items-center justify-between pb-4 border-b border-black/5 dark:border-white/10">
-          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-stone-100 dark:bg-stone-900 border border-stone-200/50 dark:border-stone-800">
+        <div className="flex items-center justify-between pb-4 border-b border-stone-200 dark:border-[#2C2C29]">
+          <div
+            ref={tabContainerRef}
+            className="relative flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
+          >
+            <div
+              className={`absolute top-0 left-0 rounded-md bg-white dark:bg-[#262623] border border-stone-200 dark:border-[#363631] pointer-events-none ${
+                isTabReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
+              }`}
+              style={{
+                transform: `translate3d(${tabPillStyle.left}px, ${tabPillStyle.top}px, 0)`,
+                width: `${tabPillStyle.width}px`,
+                height: `${tabPillStyle.height}px`,
+                opacity: tabPillStyle.opacity,
+                willChange: 'transform, width',
+              }}
+              aria-hidden="true"
+            />
+
             <button
               type="button"
+              ref={setTabItemRef('task')}
               onClick={() => {
                 playScroll();
                 setActiveTab('task');
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-200 ${
                 activeTab === 'task'
-                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs'
+                  ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
               }`}
             >
@@ -169,13 +195,14 @@ export const QuickCaptureModal: React.FC = () => {
 
             <button
               type="button"
+              ref={setTabItemRef('diet')}
               onClick={() => {
                 playScroll();
                 setActiveTab('diet');
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-200 ${
                 activeTab === 'diet'
-                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs'
+                  ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
               }`}
             >
@@ -185,13 +212,14 @@ export const QuickCaptureModal: React.FC = () => {
 
             <button
               type="button"
+              ref={setTabItemRef('violation')}
               onClick={() => {
                 playScroll();
                 setActiveTab('violation');
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-200 ${
                 activeTab === 'violation'
-                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs'
+                  ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
               }`}
             >
@@ -203,7 +231,7 @@ export const QuickCaptureModal: React.FC = () => {
           <button
             type="button"
             onClick={closeQuickCapture}
-            className="rounded-full p-1.5 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition"
+            className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -222,7 +250,7 @@ export const QuickCaptureModal: React.FC = () => {
                 value={taskTitle}
                 onChange={(e) => setTaskTitle(e.target.value)}
                 placeholder="What needs to get done?"
-                className="w-full px-3.5 py-2.5 rounded-2xl glass-card text-sm font-medium focus-ring placeholder-stone-400 dark:placeholder-stone-600"
+                className="box-input w-full h-10 px-3.5 rounded-lg text-sm font-medium focus:outline-none focus:border-cherry-flesh"
               />
             </div>
 
@@ -311,7 +339,7 @@ export const QuickCaptureModal: React.FC = () => {
                 value={foodItem}
                 onChange={(e) => setFoodItem(e.target.value)}
                 placeholder="e.g. Samosa, Soda, Biscuit"
-                className="w-full px-3.5 py-2.5 rounded-2xl glass-card text-sm font-medium focus-ring placeholder-stone-400 dark:placeholder-stone-600"
+                className="box-input w-full h-10 px-3.5 rounded-lg text-sm font-medium focus:outline-none focus:border-cherry-flesh"
               />
             </div>
 
@@ -326,7 +354,7 @@ export const QuickCaptureModal: React.FC = () => {
                   step="0.5"
                   value={jpValue}
                   onChange={(e) => setJpValue(e.target.value)}
-                  className="w-24 px-3.5 py-2.5 rounded-2xl glass-card text-sm font-mono font-bold focus-ring text-stone-900 dark:text-stone-100"
+                  className="box-input w-24 h-10 px-3.5 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
                 />
                 <span className="text-xs text-stone-500 dark:text-stone-400">
                   Enter exact agreed JP cost for this food item.
@@ -363,7 +391,7 @@ export const QuickCaptureModal: React.FC = () => {
               <select
                 value={ruleId}
                 onChange={(e) => setRuleId(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-2xl glass-card text-xs font-medium focus-ring text-stone-900 dark:text-stone-100"
+                className="box-input w-full h-10 px-3 rounded-lg text-xs font-medium focus:outline-none focus:border-cherry-flesh"
               >
                 <option value="rule-no-games">No video games on focus days</option>
                 <option value="rule-50-jp">Exceeded 50 Junk Points limit</option>
@@ -381,7 +409,7 @@ export const QuickCaptureModal: React.FC = () => {
                 value={violationEvidence}
                 onChange={(e) => setViolationEvidence(e.target.value)}
                 placeholder="What happened? Brief honest reflection..."
-                className="w-full px-3.5 py-2.5 rounded-2xl glass-card text-xs font-medium focus-ring placeholder-stone-400 dark:placeholder-stone-600"
+                className="box-input w-full p-3 rounded-lg text-xs font-medium focus:outline-none focus:border-cherry-flesh"
               />
             </div>
 

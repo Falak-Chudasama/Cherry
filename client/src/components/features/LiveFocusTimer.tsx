@@ -110,39 +110,37 @@ export const LiveFocusTimer: React.FC = () => {
   // When IDLE: Sleek single-row bar (no 200px hogging)
   if (phase === 'idle') {
     return (
-      <div className="glass-panel rounded-2xl px-4 py-2.5 shadow-soft border border-black/5 dark:border-white/10 flex items-center justify-between gap-3 transition-all duration-300">
+      <div className="box-panel rounded-xl px-4 py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Clock className="h-4 w-4 text-stone-400" />
           <span className="text-xs font-semibold text-stone-700 dark:text-stone-300">
             60m Focus Block
           </span>
-          <span className="hidden sm:inline text-2xs text-stone-400">
-            • 10m break follows automatically
+          <span className="hidden sm:inline text-xs text-stone-400">
+            · 10m break follows automatically
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Standalone Lemon Shield Button */}
           <button
             type="button"
             onClick={handleManualDnsToggle}
             disabled={dnsToggling}
-            className={`flex items-center gap-1.5 text-2xs font-bold px-3 py-1.5 rounded-xl border transition ${
+            className={`flex items-center gap-1.5 text-xs font-semibold h-8 px-3 rounded-lg border transition-colors ${
               dnsActive
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
-                : 'glass-card text-stone-600 dark:text-stone-400 border-stone-200/80 dark:border-stone-800 hover:border-stone-400'
+                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/15'
+                : 'box-card text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-[#44443E]'
             }`}
             title="Toggle Lemon DNS Firewall"
           >
-            <Shield className={`h-3 w-3 ${dnsActive ? 'text-emerald-500 fill-emerald-500/20' : ''}`} />
+            <Shield className={`h-3.5 w-3.5 ${dnsActive ? 'text-emerald-500' : ''}`} />
             <span>Lemon Shield: {dnsActive ? 'ON' : 'OFF'}</span>
           </button>
 
-          {/* Start 60m Focus Button */}
           <button
             type="button"
             onClick={handleStart}
-            className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-cherry-flesh hover:bg-cherry-700 text-white font-bold text-xs shadow-xs transition"
+            className="btn-primary h-8 px-3"
           >
             <Play className="h-3 w-3 fill-current" />
             <span>Start 60m Focus</span>
@@ -152,31 +150,29 @@ export const LiveFocusTimer: React.FC = () => {
     );
   }
 
-  // When ACTIVE (Focus or Break): Smoothly expanded live countdown & controls
   return (
-    <div className="glass-panel rounded-2xl p-4 sm:p-5 shadow-soft border border-black/5 dark:border-white/10 space-y-3.5 animate-scale-in transition-all duration-300">
+    <div className="box-panel rounded-xl p-4 sm:p-5 space-y-3.5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
           {phase === 'break' ? (
-            <Coffee className="h-4 w-4 text-emerald-500 animate-bounce" />
+            <Coffee className="h-4 w-4 text-emerald-500" />
           ) : (
-            <Clock className="h-4 w-4 text-cherry-flesh animate-pulse" />
+            <Clock className="h-4 w-4 text-cherry-flesh" />
           )}
-          <span className="text-xs font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300">
+          <span className="text-xs font-semibold uppercase tracking-wider text-stone-700 dark:text-stone-300">
             {phase === 'break' ? 'Recovery Break (10m)' : 'Active Focus Block (60m)'}
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Lemon Shield status button */}
           <button
             type="button"
             onClick={handleManualDnsToggle}
             disabled={dnsToggling}
-            className={`flex items-center gap-1.5 text-2xs font-bold px-2.5 py-1 rounded-xl border transition ${
+            className={`flex items-center gap-1.5 text-xs font-semibold h-7 px-2.5 rounded-md border transition-colors ${
               dnsActive
                 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                : 'glass-card text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-800'
+                : 'box-card text-stone-600 dark:text-stone-300'
             }`}
           >
             <Shield className="h-3 w-3" />
@@ -184,12 +180,12 @@ export const LiveFocusTimer: React.FC = () => {
           </button>
 
           <span
-            className={`text-2xs font-mono font-bold px-2.5 py-1 rounded-full uppercase ${
+            className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md uppercase border ${
               phase === 'focus'
                 ? isPaused
-                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                  : 'bg-cherry-500/15 text-cherry-600 dark:text-cherry-300'
-                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25'
+                  : 'bg-cherry-500/10 text-cherry-600 dark:text-cherry-300 border-cherry-500/25'
+                : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25'
             }`}
           >
             {phase === 'focus' ? (isPaused ? 'PAUSED' : 'FOCUS ACTIVE') : 'BREAK ACTIVE'}
@@ -222,7 +218,7 @@ export const LiveFocusTimer: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsPaused((prev) => !prev)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-card text-xs font-semibold text-stone-700 dark:text-stone-300 border border-black/5 dark:border-white/10 hover:bg-stone-100 dark:hover:bg-stone-800 transition"
+              className="btn-secondary h-8 px-3"
             >
               {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
               <span>{isPaused ? 'Resume' : 'Pause'}</span>

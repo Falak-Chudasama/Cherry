@@ -85,7 +85,7 @@ export function CustomSelect({
         onClick={() => setIsOpen((prev) => !prev)}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className={`flex items-center justify-between gap-2 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 px-3 py-1.5 text-xs font-semibold text-stone-800 dark:text-stone-200 shadow-2xs hover:bg-stone-200/70 dark:hover:bg-stone-750 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${buttonClassName}`}
+        className={`flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] px-3 h-8 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-[#242421] transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${buttonClassName}`}
       >
         <div className="flex items-center gap-1.5 truncate min-w-0">
           {selectedOption?.icon && <span className="shrink-0">{selectedOption.icon}</span>}
@@ -98,12 +98,12 @@ export function CustomSelect({
         />
       </button>
 
-      {/* Styled Glassmorphic Dropdown Menu */}
+      {/* Dropdown Menu */}
       {isOpen && (
         <div
           role="listbox"
           tabIndex={-1}
-          className="absolute z-50 mt-1 min-w-[130px] w-full rounded-xl bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-stone-750 p-1 shadow-floating animate-scale-in"
+          className="absolute z-50 mt-1 min-w-[130px] w-full rounded-lg bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#32322E] p-1 shadow-lg animate-scale-in"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;

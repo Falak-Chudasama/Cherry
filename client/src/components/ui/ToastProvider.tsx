@@ -67,7 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={toast.id}
             role="alert"
-            className="pointer-events-auto flex items-start gap-3 rounded-2xl border border-black/[0.08] dark:border-white/[0.12] bg-white/80 dark:bg-[#181915]/80 px-4 py-3 text-sm text-stone-900 dark:text-stone-100 shadow-lift backdrop-blur-xl animate-slide-up"
+            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-stone-200 dark:border-[#32322E] bg-white dark:bg-[#1E1E1C] px-4 py-3 text-sm text-stone-900 dark:text-stone-100 shadow-lg animate-slide-up"
           >
             {iconByKind[toast.kind]}
             <span className="flex-1 text-xs font-medium leading-relaxed">{toast.message}</span>
