@@ -45,6 +45,7 @@ interface EcosystemContextType {
   completeFocusSession: () => Promise<void>;
 
   // Preloaded Data Cache for instant page switches
+  availablePeriods: string[];
   cachedDayTasks: Task[];
   setCachedDayTasks: React.Dispatch<React.SetStateAction<Task[]>>;
   cachedPeriodTasks: Task[];
@@ -113,6 +114,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   });
 
   // Preloaded Data Caching (stale-while-revalidate)
+  const [availablePeriods, setAvailablePeriods] = useState<string[]>([]);
   const [cachedDayTasks, setCachedDayTasks] = useState<Task[]>([]);
   const [cachedPeriodTasks, setCachedPeriodTasks] = useState<Task[]>([]);
   const [cachedRoutines, setCachedRoutines] = useState<any[]>([]);
@@ -128,9 +130,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
     const targetDate = tStr || todayStr;
     const targetQuarter = qId || activeQuarterId;
     try {
-      const [dayData, periodData] = await Promise.allSettled([
+      const [dayData, periodData, periodsData] = await Promise.allSettled([
         api.getDayTasks(targetDate),
         api.getPeriodTasks(targetQuarter),
+        api.getAvailablePeriods(),
       ]);
       if (dayData.status === 'fulfilled') {
         setCachedDayTasks(dayData.value.tasks || []);
@@ -138,6 +141,9 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
       }
       if (periodData.status === 'fulfilled') {
         setCachedPeriodTasks(periodData.value || []);
+      }
+      if (periodsData.status === 'fulfilled' && Array.isArray(periodsData.value?.periods)) {
+        setAvailablePeriods(periodsData.value.periods);
       }
       setIsDataPreloaded(true);
     } catch (err) {
@@ -406,6 +412,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         toggleFocus,
         toggleLemonDns,
         completeFocusSession,
+        availablePeriods,
         cachedDayTasks,
         setCachedDayTasks,
         cachedPeriodTasks,

@@ -1,0 +1,198 @@
+import type { PeriodType } from '../types';
+
+export interface PeriodMeta {
+  periodId: string;
+  year: number;
+  month: number;
+  monthStr: string;
+  type: PeriodType;
+  label: string;
+  startDay: number;
+  endDay: number;
+  totalDays: number;
+  dateRange: string;
+  days: Array<{ dayNum: number; dateLabel: string }>;
+}
+
+const MONTH_NAMES_SHORT = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+const PERIOD_REGEX = /^(\d{4})-(\d{2})-(Q[1-4]|SURPLUS)$/;
+
+export function getPeriodTypesForMonth(year: number, month: number): PeriodType[] {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  return daysInMonth > 28
+    ? ['Q1', 'Q2', 'Q3', 'Q4', 'SURPLUS']
+    : ['Q1', 'Q2', 'Q3', 'Q4'];
+}
+
+export function parsePeriodMeta(periodId: string): PeriodMeta {
+  const match = periodId.match(PERIOD_REGEX);
+  if (!match) {
+    const isSurplus = periodId.includes('SURPLUS');
+    const totalDays = isSurplus ? 3 : 7;
+    return {
+      periodId,
+      year: 2026,
+      month: 11,
+      monthStr: 'Nov',
+      type: isSurplus ? 'SURPLUS' : 'Q1',
+      label: isSurplus ? 'Surplus Period' : 'Quarter 1',
+      startDay: 1,
+      endDay: totalDays,
+      totalDays,
+      dateRange: 'Active Period',
+      days: Array.from({ length: totalDays }, (_, i) => ({
+        dayNum: i + 1,
+        dateLabel: `D${i + 1}`,
+      })),
+    };
+  }
+
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const type = match[3] as PeriodType;
+  const daysInMonth = new Date(year, month, 0).getDate();
+
+  let startDay = 1;
+  let endDay = 7;
+  let label = 'Quarter 1';
+
+  if (type === 'Q1') {
+    startDay = 1;
+    endDay = 7;
+    label = 'Quarter 1';
+  } else if (type === 'Q2') {
+    startDay = 8;
+    endDay = 14;
+    label = 'Quarter 2';
+  } else if (type === 'Q3') {
+    startDay = 15;
+    endDay = 21;
+    label = 'Quarter 3';
+  } else if (type === 'Q4') {
+    startDay = 22;
+    endDay = 28;
+    label = 'Quarter 4';
+  } else {
+    startDay = 29;
+    endDay = Math.max(29, daysInMonth);
+    label = 'Surplus Period';
+  }
+
+  const monthStr = MONTH_NAMES_SHORT[month - 1] || 'Nov';
+  const dateRange =
+    startDay === endDay
+      ? `${monthStr} ${startDay}`
+      : `${monthStr} ${startDay} – ${monthStr} ${endDay}`;
+
+  const totalDays = Math.max(1, endDay - startDay + 1);
+  const days = Array.from({ length: totalDays }, (_, i) => ({
+    dayNum: i + 1,
+    dateLabel: `D${i + 1}`,
+  }));
+
+  return {
+    periodId,
+    year,
+    month,
+    monthStr,
+    type,
+    label,
+    startDay,
+    endDay,
+    totalDays,
+    dateRange,
+    days,
+  };
+}
+
+export function getAdjacentPeriodId(periodId: string, delta: -1 | 1): string {
+  const match = periodId.match(PERIOD_REGEX);
+  if (!match) return periodId;
+
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const type = match[3] as PeriodType;
+
+  const currentTypes = getPeriodTypesForMonth(year, month);
+  const idx = currentTypes.indexOf(type);
+  const safeIdx = idx === -1 ? 0 : idx;
+
+  if (delta === 1) {
+    if (safeIdx < currentTypes.length - 1) {
+      return `${year}-${String(month).padStart(2, '0')}-${currentTypes[safeIdx + 1]}`;
+    }
+    const nextYear = month === 12 ? year + 1 : year;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    return `${nextYear}-${String(nextMonth).padStart(2, '0')}-Q1`;
+  }
+
+  if (safeIdx > 0) {
+    return `${year}-${String(month).padStart(2, '0')}-${currentTypes[safeIdx - 1]}`;
+  }
+
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevTypes = getPeriodTypesForMonth(prevYear, prevMonth);
+  const lastType = prevTypes[prevTypes.length - 1];
+  return `${prevYear}-${String(prevMonth).padStart(2, '0')}-${lastType}`;
+}
+
+const PERIOD_TYPE_ORDER: Record<PeriodType, number> = {
+  Q1: 1,
+  Q2: 2,
+  Q3: 3,
+  Q4: 4,
+  SURPLUS: 5,
+};
+
+export function comparePeriodIds(a: string, b: string): number {
+  const ma = a.match(PERIOD_REGEX);
+  const mb = b.match(PERIOD_REGEX);
+  if (!ma || !mb) return a.localeCompare(b);
+
+  const yearDiff = parseInt(ma[1], 10) - parseInt(mb[1], 10);
+  if (yearDiff !== 0) return yearDiff;
+
+  const monthDiff = parseInt(ma[2], 10) - parseInt(mb[2], 10);
+  if (monthDiff !== 0) return monthDiff;
+
+  return PERIOD_TYPE_ORDER[ma[3] as PeriodType] - PERIOD_TYPE_ORDER[mb[3] as PeriodType];
+}
+
+export function getBoundedAdjacentPeriods(
+  currentPeriodId: string,
+  availablePeriods: string[]
+): { prevPeriodId: string | null; nextPeriodId: string | null } {
+  const sorted = Array.from(
+    new Set(availablePeriods.filter((p) => PERIOD_REGEX.test(p)))
+  ).sort(comparePeriodIds);
+
+  if (sorted.length === 0) {
+    return { prevPeriodId: null, nextPeriodId: null };
+  }
+
+  const idx = sorted.indexOf(currentPeriodId);
+  if (idx !== -1) {
+    return {
+      prevPeriodId: idx > 0 ? sorted[idx - 1] : null,
+      nextPeriodId: idx < sorted.length - 1 ? sorted[idx + 1] : null,
+    };
+  }
+
+  let prevPeriodId: string | null = null;
+  let nextPeriodId: string | null = null;
+  for (const pid of sorted) {
+    const cmp = comparePeriodIds(pid, currentPeriodId);
+    if (cmp < 0) {
+      prevPeriodId = pid;
+    } else if (cmp > 0) {
+      nextPeriodId = pid;
+      break;
+    }
+  }
+  return { prevPeriodId, nextPeriodId };
+}

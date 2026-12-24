@@ -11,8 +11,11 @@ import {
   Flame,
   Repeat,
   Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { parsePeriodMeta, getBoundedAdjacentPeriods } from '../lib/calendar';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useEcosystem } from '../context/EcosystemContext';
@@ -28,6 +31,7 @@ export const QuarterPage: React.FC = () => {
   const {
     todayStr,
     activeQuarterId,
+    availablePeriods,
     openTaskDrawer,
     openPlanModal,
     isTaskDrawerOpen,
@@ -38,83 +42,29 @@ export const QuarterPage: React.FC = () => {
     setCachedPeriodTasks,
   } = useEcosystem();
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const periodIdParam = searchParams.get('period_id');
   const currentPeriodId = periodIdParam || activeQuarterId;
+  const isActiveQuarter = currentPeriodId === activeQuarterId;
 
-  const isSurplus = currentPeriodId.includes('SURPLUS');
-  const currentPeriodType: PeriodType = isSurplus
-    ? 'SURPLUS'
-    : currentPeriodId.includes('Q4')
-    ? 'Q4'
-    : currentPeriodId.includes('Q3')
-    ? 'Q3'
-    : currentPeriodId.includes('Q2')
-    ? 'Q2'
-    : 'Q1';
+  const periodMeta = useMemo(() => parsePeriodMeta(currentPeriodId), [currentPeriodId]);
+  const activeQuarterYear = useMemo(() => parsePeriodMeta(activeQuarterId).year, [activeQuarterId]);
+  const currentPeriodType: PeriodType = periodMeta.type;
 
-  const quarterNum = isSurplus ? null : parseInt(currentPeriodType.replace('Q', ''), 10);
-  const totalDays = isSurplus ? 3 : 7;
-
-  // Compute Period Meta & Date Ranges
-  const periodMeta = useMemo(() => {
-    const match = currentPeriodId.match(/^(\d{4})-(\d{2})-(Q[1-4]|SURPLUS)$/);
-    if (!match) {
-      return {
-        label: isSurplus ? 'Surplus Period' : `Quarter ${quarterNum}`,
-        dateRange: 'Active Period',
-        days: Array.from({ length: totalDays }, (_, i) => ({ dayNum: i + 1, dateLabel: `D${i + 1}` })),
-        startDay: 1,
-        monthStr: 'Nov',
-        year: 2026,
-      };
-    }
-    const year = parseInt(match[1], 10);
-    const month = parseInt(match[2], 10);
-    const type = match[3];
-    const daysInMonth = new Date(year, month, 0).getDate();
-
-    let startDay = 1;
-    let endDay = 7;
-    let label = `Quarter 1`;
-
-    if (type === 'Q1') {
-      startDay = 1;
-      endDay = 7;
-      label = `Quarter 1`;
-    } else if (type === 'Q2') {
-      startDay = 8;
-      endDay = 14;
-      label = `Quarter 2`;
-    } else if (type === 'Q3') {
-      startDay = 15;
-      endDay = 21;
-      label = `Quarter 3`;
-    } else if (type === 'Q4') {
-      startDay = 22;
-      endDay = 28;
-      label = `Quarter 4`;
-    } else if (type === 'SURPLUS') {
-      startDay = 29;
-      endDay = daysInMonth;
-      label = `Surplus Period`;
-    }
-
-    const monthNames = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    const monthStr = monthNames[month - 1];
-    const dateRange = `${monthStr} ${startDay} – ${monthStr} ${endDay}`;
-
-    const actualTotalDays = endDay - startDay + 1;
-    const days = Array.from({ length: actualTotalDays }, (_, i) => ({
-      dayNum: i + 1,
-      dateLabel: `D${i + 1}`,
-    }));
-
-    return { label, dateRange, days, startDay, endDay, month, monthStr, year };
-  }, [currentPeriodId, isSurplus, quarterNum, totalDays]);
+  const { prevPeriodId, nextPeriodId } = useMemo(
+    () => getBoundedAdjacentPeriods(currentPeriodId, availablePeriods),
+    [currentPeriodId, availablePeriods]
+  );
+  const hasPrev = Boolean(prevPeriodId);
+  const hasNext = Boolean(nextPeriodId);
+  const prevMeta = useMemo(
+    () => (prevPeriodId ? parsePeriodMeta(prevPeriodId) : null),
+    [prevPeriodId]
+  );
+  const nextMeta = useMemo(
+    () => (nextPeriodId ? parsePeriodMeta(nextPeriodId) : null),
+    [nextPeriodId]
+  );
 
   // Compute which day number represents "today" within the currently viewed period
   const todayDayNum = useMemo(() => {
@@ -135,10 +85,35 @@ export const QuarterPage: React.FC = () => {
   }, [todayStr, periodMeta]);
 
   const { push: toast } = useToast();
-  const [tasks, setTasks] = useState<Task[]>(() => cachedPeriodTasks || []);
-  const [loading, setLoading] = useState(() => !cachedPeriodTasks || cachedPeriodTasks.length === 0);
+  const periodCacheRef = useRef<Record<string, Task[]>>({});
+  const lastRevisionRef = useRef<number>(workspaceRevision);
+  const [tasks, setTasks] = useState<Task[]>(() => (isActiveQuarter ? cachedPeriodTasks || [] : []));
+  const [loading, setLoading] = useState(() =>
+    isActiveQuarter ? !cachedPeriodTasks || cachedPeriodTasks.length === 0 : true
+  );
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | 'ALL'>('ALL');
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+
+  const handleNavigateQuarter = (delta: -1 | 1) => {
+    const targetId = delta === -1 ? prevPeriodId : nextPeriodId;
+    if (!targetId) return;
+    playScroll();
+    setSelectedDayFilter('ALL');
+    setSearchParams(targetId === activeQuarterId ? {} : { period_id: targetId });
+  };
+
+  const getArrowButtonClass = (enabled: boolean) =>
+    `focus-ring flex h-7 w-7 items-center justify-center rounded-full shrink-0 transition ${
+      enabled
+        ? 'bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-stone-200 shadow-2xs active:scale-90 cursor-pointer'
+        : 'bg-stone-200 text-stone-400 dark:bg-stone-800 dark:text-stone-600 cursor-not-allowed opacity-75'
+    }`;
+
+  const handleJumpToCurrentQuarter = () => {
+    playScroll();
+    setSelectedDayFilter('ALL');
+    setSearchParams({});
+  };
 
   const dayFilterContainerRef = useRef<HTMLDivElement>(null);
   const dayFilterItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -178,7 +153,7 @@ export const QuarterPage: React.FC = () => {
       clearTimeout(timer);
       window.removeEventListener('resize', updateDayPill);
     };
-  }, [selectedDayFilter]);
+  }, [selectedDayFilter, periodMeta.days.length]);
 
   // Keyboard navigation for sub-menu day filter (Shift + ArrowLeft / Shift + ArrowRight)
   useEffect(() => {
@@ -211,24 +186,59 @@ export const QuarterPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedDayFilter, periodMeta.days, isTaskDrawerOpen, isAiDrawerOpen]);
 
-  const loadPeriodTasks = async (showLoadingSpinner = false) => {
+  const loadPeriodTasks = async (showLoadingSpinner = false, isCancelled?: () => boolean) => {
     try {
       if (showLoadingSpinner) setLoading(true);
       const data = await api.getPeriodTasks(currentPeriodId);
+      if (isCancelled?.()) return;
       const fetched = data || [];
+      periodCacheRef.current[currentPeriodId] = fetched;
       setTasks(fetched);
-      setCachedPeriodTasks(fetched);
+      if (isActiveQuarter) {
+        setCachedPeriodTasks(fetched);
+      }
     } catch (err) {
-      console.debug('Failed to load period tasks', err);
+      if (!isCancelled?.()) {
+        console.debug('Failed to load period tasks', err);
+      }
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    const hasCached = cachedPeriodTasks && cachedPeriodTasks.length > 0;
-    loadPeriodTasks(!hasCached);
-  }, [currentPeriodId, workspaceRevision]);
+    setSelectedDayFilter('ALL');
+  }, [currentPeriodId]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (lastRevisionRef.current !== workspaceRevision) {
+      periodCacheRef.current = {};
+      lastRevisionRef.current = workspaceRevision;
+    }
+
+    const cachedForPeriod =
+      periodCacheRef.current[currentPeriodId] ??
+      (isActiveQuarter && cachedPeriodTasks && cachedPeriodTasks.length > 0
+        ? cachedPeriodTasks
+        : null);
+
+    if (cachedForPeriod) {
+      setTasks(cachedForPeriod);
+      setLoading(false);
+      loadPeriodTasks(false, () => cancelled);
+    } else {
+      setTasks([]);
+      loadPeriodTasks(true, () => cancelled);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPeriodId, workspaceRevision, isActiveQuarter]);
 
   // Drag and Drop handlers
   const handleDragStart = (e: React.DragEvent, taskId: string) => {
@@ -252,13 +262,17 @@ export const QuarterPage: React.FC = () => {
     if (!task || task.status === targetStatus) return;
 
     playScroll();
+    const updateStatus = (list: Task[]) =>
+      list.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t));
+
     // Optimistic update
-    setTasks((prev) =>
-      prev.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t))
-    );
-    setCachedPeriodTasks((prev) =>
-      prev.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t))
-    );
+    setTasks(updateStatus);
+    if (periodCacheRef.current[currentPeriodId]) {
+      periodCacheRef.current[currentPeriodId] = updateStatus(periodCacheRef.current[currentPeriodId]);
+    }
+    if (isActiveQuarter) {
+      setCachedPeriodTasks(updateStatus);
+    }
 
     try {
       await api.updateTaskStatus(taskId, targetStatus);
@@ -282,8 +296,14 @@ export const QuarterPage: React.FC = () => {
     playScroll();
     try {
       const updated = await api.toggleSubtask(taskId, subtaskId, !currentVal);
-      setTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
-      setCachedPeriodTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
+      const replaceTask = (list: Task[]) => list.map((t) => (t.task_id === taskId ? updated : t));
+      setTasks(replaceTask);
+      if (periodCacheRef.current[currentPeriodId]) {
+        periodCacheRef.current[currentPeriodId] = replaceTask(periodCacheRef.current[currentPeriodId]);
+      }
+      if (isActiveQuarter) {
+        setCachedPeriodTasks(replaceTask);
+      }
       playNotification();
       bumpWorkspaceRevision();
     } catch {
@@ -297,8 +317,14 @@ export const QuarterPage: React.FC = () => {
     e.stopPropagation();
     try {
       await api.deleteTask(taskId);
-      setTasks((prev) => prev.filter((t) => t.task_id !== taskId));
-      setCachedPeriodTasks((prev) => prev.filter((t) => t.task_id !== taskId));
+      const removeTask = (list: Task[]) => list.filter((t) => t.task_id !== taskId);
+      setTasks(removeTask);
+      if (periodCacheRef.current[currentPeriodId]) {
+        periodCacheRef.current[currentPeriodId] = removeTask(periodCacheRef.current[currentPeriodId]);
+      }
+      if (isActiveQuarter) {
+        setCachedPeriodTasks(removeTask);
+      }
       playNotification();
       toast('info', `Deleted "${taskTitle}"`);
       bumpWorkspaceRevision();
@@ -348,13 +374,14 @@ export const QuarterPage: React.FC = () => {
 
   // Requirement 7: Focus on text "Nov 22 – Nov 28", and when switching to e.g. Day 2, show "Nov 23"
   const activeDateDisplay = useMemo(() => {
+    const yearSuffix = periodMeta.year !== activeQuarterYear ? `, ${periodMeta.year}` : '';
     if (selectedDayFilter === 'ALL') {
-      return periodMeta.dateRange;
+      return `${periodMeta.dateRange}${yearSuffix}`;
     }
     const dayNum = Number(selectedDayFilter);
     const targetDay = periodMeta.startDay + dayNum - 1;
-    return `${periodMeta.monthStr} ${targetDay}`;
-  }, [selectedDayFilter, periodMeta]);
+    return `${periodMeta.monthStr} ${targetDay}${yearSuffix}`;
+  }, [selectedDayFilter, periodMeta, activeQuarterYear]);
 
   const getTierBadge = (tier?: TaskTier | string) => {
     const norm = (tier || '').toLowerCase();
@@ -389,7 +416,7 @@ export const QuarterPage: React.FC = () => {
         ? Array.from({ length: task.end_day - task.start_day + 1 }, (_, i) => task.start_day! + i)
         : null);
     if (!days || days.length === 0) return null;
-    const tDays = isSurplus ? 3 : 7;
+    const tDays = periodMeta.totalDays;
     const label =
       days.length >= tDays
         ? 'All Days'
@@ -411,10 +438,51 @@ export const QuarterPage: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <div>
             {/* Requirement 7: Display focused date (Nov 22 – Nov 28 or Nov 23 on Day 2), removed 2026-11-Q4 */}
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs">
+            <div className="flex items-center gap-2 flex-wrap mb-1.5">
+              <button
+                type="button"
+                disabled={!hasPrev}
+                onClick={() => handleNavigateQuarter(-1)}
+                aria-label="Previous quarter"
+                title={
+                  prevMeta
+                    ? `Previous: ${prevMeta.label} (${prevMeta.dateRange})`
+                    : 'No previous quarter'
+                }
+                className={getArrowButtonClass(hasPrev)}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+
+              <span className="h-7 inline-flex items-center text-xs font-semibold px-3 rounded-full bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs select-none">
                 {activeDateDisplay}
               </span>
+
+              <button
+                type="button"
+                disabled={!hasNext}
+                onClick={() => handleNavigateQuarter(1)}
+                aria-label="Next quarter"
+                title={
+                  nextMeta
+                    ? `Next: ${nextMeta.label} (${nextMeta.dateRange})`
+                    : 'No next quarter'
+                }
+                className={getArrowButtonClass(hasNext)}
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+
+              {!isActiveQuarter && (
+                <button
+                  type="button"
+                  onClick={handleJumpToCurrentQuarter}
+                  className="focus-ring h-7 inline-flex items-center px-3 rounded-full text-[11px] font-semibold bg-cherry-500/10 text-cherry-600 dark:text-cherry-300 border border-cherry-500/20 hover:bg-cherry-500/20 transition active:scale-95"
+                  title="Return to active quarter"
+                >
+                  Current
+                </button>
+              )}
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-stone-900 dark:text-white">
               {periodMeta.label} Kanban
@@ -479,7 +547,7 @@ export const QuarterPage: React.FC = () => {
         >
           {/* Dynamic Sliding Active Indicator Pill */}
           <div
-            className={`absolute top-0 left-0 rounded-full shadow-xs pointer-events-none transition-colors duration-300 ${
+            className={`absolute top-0 left-0 rounded-full shadow-xs pointer-events-none ${
               selectedDayFilter === todayDayNum
                 ? 'bg-cherry-flesh shadow-cherry-500/25'
                 : 'bg-stone-900 dark:bg-stone-100'

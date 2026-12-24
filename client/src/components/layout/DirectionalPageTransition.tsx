@@ -42,6 +42,13 @@ export function DirectionalPageTransition({ children }: DirectionalPageTransitio
         setLeavingLocation(null);
         fallbackTimerRef.current = null;
       }, 300);
+    } else if (
+      location.search !== prevLocationRef.current.search ||
+      location.hash !== prevLocationRef.current.hash ||
+      location.key !== prevLocationRef.current.key
+    ) {
+      setCurrentLocation(location);
+      prevLocationRef.current = location;
     }
   }, [location]);
 

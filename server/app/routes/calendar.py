@@ -42,6 +42,12 @@ async def get_day_by_date(date_str: str):
     }
 
 
+@router.get("/periods")
+async def get_available_periods():
+    periods = await calendar_service.get_existing_periods()
+    return {"periods": periods}
+
+
 @router.get("/quarter/{quarter_id}")
 async def get_quarter(quarter_id: str):
     doc = await calendar_service.db.quarters.find_one({"quarter_id": quarter_id})

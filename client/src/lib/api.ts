@@ -47,6 +47,7 @@ export const api = {
   // Calendar
   getToday: () => request<{ day: Day; quarter: Quarter | null; season: any; verse: any }>("/api/calendar/today"),
   getDay: (dateStr: string) => request<{ day: Day; period_type: PeriodType; period_id: string }>(`/api/calendar/date/${dateStr}`),
+  getAvailablePeriods: () => request<{ periods: string[] }>("/api/calendar/periods"),
   getQuarter: (quarterId: string) => request<Quarter>(`/api/calendar/quarter/${quarterId}`),
   getSeasonSummary: (seasonId: string) => request<any>(`/api/calendar/season/${seasonId}/summary`),
   getVerseSummary: (year: number) => request<any>(`/api/calendar/verse/${year}/summary`),

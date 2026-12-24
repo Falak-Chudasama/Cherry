@@ -22,6 +22,7 @@ import { useEcosystem } from '../../context/EcosystemContext';
 import { api } from '../../lib/api';
 import { useToast } from '../ui/ToastProvider';
 import { playEnter, playBack, playNotification, playFailed, playScroll } from '../../lib/sound';
+import { parsePeriodMeta } from '../../lib/calendar';
 import { KanbanStatus, PeriodType, TaskTier } from '../../types';
 
 interface SubtaskItem {
@@ -111,8 +112,9 @@ export const TaskDrawer: React.FC = () => {
   const [shouldRender, setShouldRender] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
 
-  const isSurplus = periodId.includes('SURPLUS') || periodType === 'SURPLUS';
-  const totalDays = isSurplus ? 3 : 7;
+  const periodMeta = parsePeriodMeta(periodId || activeQuarterId);
+  const isSurplus = periodMeta.type === 'SURPLUS' || periodType === 'SURPLUS';
+  const totalDays = periodId ? periodMeta.totalDays : isSurplus ? 3 : 7;
   const dayPills = Array.from({ length: totalDays }, (_, i) => i + 1);
 
   // Mount/Unmount & smooth gradual 0.65 -> 1.0 transition orchestration
@@ -199,9 +201,10 @@ export const TaskDrawer: React.FC = () => {
       setTier((existingTask.tier as TaskTier) || 'Must Do');
       setStatus(existingTask.status || 'Not started');
       const pid = existingTask.period_id || existingTask.quarter_id || activeQuarterId;
+      const pidMeta = parsePeriodMeta(pid);
       setPeriodId(pid);
-      setPeriodType(existingTask.period_type || (pid.includes('SURPLUS') ? 'SURPLUS' : 'Q4'));
-      const tDays = pid.includes('SURPLUS') ? 3 : 7;
+      setPeriodType(existingTask.period_type || pidMeta.type);
+      const tDays = pidMeta.totalDays;
 
       // Restore task days
       if (Array.isArray(existingTask.scheduled_days) && existingTask.scheduled_days.length > 0) {
@@ -237,12 +240,13 @@ export const TaskDrawer: React.FC = () => {
       setTier((taskDrawerData?.tier as TaskTier) || 'Must Do');
       setStatus('Not started');
       const pid = taskDrawerData?.period_id || activeQuarterId;
+      const pidMeta = parsePeriodMeta(pid);
       setPeriodId(pid);
-      setPeriodType(taskDrawerData?.period_type || (pid.includes('SURPLUS') ? 'SURPLUS' : activePeriodType));
-      const tDays = (pid.includes('SURPLUS') || activePeriodType === 'SURPLUS') ? 3 : 7;
+      setPeriodType(taskDrawerData?.period_type || pidMeta.type);
+      const tDays = pidMeta.totalDays;
 
-      // By default: current day of period is selected
-      setTaskDays([Math.min(todayDayNum, tDays)]);
+      // By default: current day of period when creating in active quarter, otherwise Day 1
+      setTaskDays(pid === activeQuarterId ? [Math.min(todayDayNum, tDays)] : [1]);
 
       setSubtasks(
         taskDrawerData?.subtasks && taskDrawerData.subtasks.length > 0

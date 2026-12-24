@@ -2,6 +2,7 @@
 Calendar domain service for managing the Quarter System hierarchy:
 Verse, Season, Quarter, SurplusPeriod, and Day.
 """
+import re
 from datetime import date, datetime
 from typing import Optional, List, Tuple
 from app.core.database import get_db
@@ -158,6 +159,36 @@ class CalendarService:
     async def get_day(self, date_str: str) -> Optional[DayModel]:
         doc = await self.db.days.find_one({"date_str": date_str})
         return DayModel(**doc) if doc else None
+
+    async def get_existing_periods(self) -> List[str]:
+        """
+        Return all existing Quarter and Surplus period IDs in the database,
+        sorted chronologically. Falls back to the current active period if none exist.
+        """
+        period_pattern = re.compile(r"^(\d{4})-(\d{2})-(Q[1-4]|SURPLUS)$")
+        order_map = {"Q1": 1, "Q2": 2, "Q3": 3, "Q4": 4, "SURPLUS": 5}
+
+        quarter_ids = await self.db.quarters.distinct("quarter_id")
+        surplus_ids = await self.db.surplus_periods.distinct("surplus_id")
+        task_period_ids = await self.db.tasks.distinct("period_id")
+        task_quarter_ids = await self.db.tasks.distinct("quarter_id")
+        plan_quarter_ids = await self.db.quarter_plans.distinct("quarter_id")
+
+        candidates = set()
+        for raw_id in (*quarter_ids, *surplus_ids, *task_period_ids, *task_quarter_ids, *plan_quarter_ids):
+            if isinstance(raw_id, str) and period_pattern.match(raw_id):
+                candidates.add(raw_id)
+
+        if not candidates:
+            _, today_period_id = cal.get_period_for_day(cal.today_local())
+            candidates.add(today_period_id)
+
+        def sort_key(pid: str) -> Tuple[int, int, int]:
+            m = period_pattern.match(pid)
+            assert m is not None
+            return (int(m.group(1)), int(m.group(2)), order_map[m.group(3)])
+
+        return sorted(candidates, key=sort_key)
 
     async def close_day(self, date_str: str, is_bad: bool = False, reasons: Optional[List[str]] = None) -> bool:
         """Close a Day record deterministically."""

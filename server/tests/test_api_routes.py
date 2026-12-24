@@ -128,3 +128,29 @@ async def test_create_task_endpoints_and_payload_compatibility():
         assert r4.status_code == 200
         tasks = r4.json()
         assert any(t["title"] == "Amazon Assessment" for t in tasks)
+
+
+@pytest.mark.asyncio
+async def test_available_periods_endpoint():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Empty DB still returns current period fallback
+        r_empty = await client.get("/api/calendar/periods")
+        assert r_empty.status_code == 200
+        assert len(r_empty.json()["periods"]) == 1
+
+        # Initializing a season and creating a task in another period exposes all existing periods sorted
+        await client.get("/api/calendar/season/2026-11/summary")
+        await client.post("/api/tasks", json={"title": "Future Task", "period_id": "2026-12-Q1", "tier": "Must Do"})
+
+        r_periods = await client.get("/api/calendar/periods")
+        assert r_periods.status_code == 200
+        periods = r_periods.json()["periods"]
+        assert periods == [
+            "2026-11-Q1",
+            "2026-11-Q2",
+            "2026-11-Q3",
+            "2026-11-Q4",
+            "2026-11-SURPLUS",
+            "2026-12-Q1",
+        ]
