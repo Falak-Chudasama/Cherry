@@ -13,6 +13,7 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  RotateCcw,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { parsePeriodMeta, getBoundedAdjacentPeriods } from '../lib/calendar';
@@ -477,10 +478,11 @@ export const QuarterPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleJumpToCurrentQuarter}
-                  className="focus-ring h-7 inline-flex items-center px-3 rounded-full text-[11px] font-semibold bg-cherry-500/10 text-cherry-600 dark:text-cherry-300 border border-cherry-500/20 hover:bg-cherry-500/20 transition active:scale-95"
-                  title="Return to active quarter"
+                  className="focus-ring h-7 inline-flex items-center gap-1.5 px-3 rounded-full text-[11px] font-semibold bg-cherry-500/10 text-cherry-600 dark:text-cherry-300 border border-cherry-500/20 hover:bg-cherry-500/20 transition active:scale-95 cursor-pointer"
+                  title={`Return to active quarter (${activeQuarterId})`}
                 >
-                  Current
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Go to Current</span>
                 </button>
               )}
             </div>
