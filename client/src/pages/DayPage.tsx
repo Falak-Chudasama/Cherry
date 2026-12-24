@@ -19,7 +19,6 @@ export const DayPage: React.FC = () => {
     todayStr,
     openTaskDrawer,
     isTaskDrawerOpen,
-    isAiDrawerOpen,
     workspaceRevision,
     bumpWorkspaceRevision,
     cachedDayTasks,
@@ -78,7 +77,7 @@ export const DayPage: React.FC = () => {
   // Keyboard navigation for sub-menu (Shift + ArrowLeft / Shift + ArrowRight)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isTaskDrawerOpen || isAiDrawerOpen) return;
+      if (isTaskDrawerOpen) return;
       const target = e.target as HTMLElement | null;
       const isEditingText =
         target &&
@@ -104,7 +103,7 @@ export const DayPage: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [tierFilter, isTaskDrawerOpen, isAiDrawerOpen]);
+  }, [tierFilter, isTaskDrawerOpen]);
 
   // Compute day number in quarter
   const dayMeta = useMemo(() => {

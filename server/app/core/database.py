@@ -112,25 +112,10 @@ class DatabaseManager:
             await target_db.lifecycle_jobs.create_index([("calendar_date", ASCENDING)])
             await target_db.lifecycle_jobs.create_index([("status", ASCENDING)])
 
-            # Standard 3-Tier Context Collections (Basket Standard)
-            # A. chats (Multi-Chat Collection)
-            await target_db.chats.create_index([("session_id", ASCENDING)], unique=True)
-            await target_db.chats.create_index([("application", ASCENDING)])
-            await target_db.chats.create_index([("updated_at", -1)])
-
-            # B. notes (Persistent Knowledge Base)
+            # Notes
             await target_db.notes.create_index([("note_id", ASCENDING)], sparse=True)
             await target_db.notes.create_index([("application", ASCENDING)])
             await target_db.notes.create_index([("updated_at", -1)])
-
-            # C. commands (Behavioral Rules)
-            await target_db.commands.create_index([("command_id", ASCENDING)], unique=True, sparse=True)
-            await target_db.commands.create_index([("application", ASCENDING)])
-            await target_db.commands.create_index([("is_active", ASCENDING)])
-
-            # Executed Actions (Chat quick_action audit & approval log)
-            await target_db.executed_actions.create_index([("action_id", ASCENDING)], unique=True)
-            await target_db.executed_actions.create_index([("created_at", -1)])
 
             # Automatic Migration from legacy collections if present
             await self._run_migrations(target_db)
@@ -144,42 +129,9 @@ class DatabaseManager:
             logger.warning(f"Index initialization warning (non-fatal if offline): {e}")
 
     async def _run_migrations(self, target_db):
-        """Idempotently migrate any legacy records into the 3 standard collections."""
+        """Idempotently migrate any legacy records into standard collections."""
         try:
-            # 1. Migrate legacy conversations -> chats
-            conv_cursor = target_db.conversations.find()
-            async for doc in conv_cursor:
-                session_id = doc.get("conversation_id") or str(doc.get("_id"))
-                existing = await target_db.chats.find_one({"session_id": session_id})
-                if not existing:
-                    clean_msgs = []
-                    for m in doc.get("messages", []):
-                        created = m.get("created_at")
-                        if isinstance(created, str):
-                            c_str = created
-                        elif created:
-                            c_str = created.strftime("%Y-%m-%d %H:%M:%S")
-                        else:
-                            c_str = ""
-                        clean_msgs.append({
-                            "role": m.get("role", "user"),
-                            "content": m.get("content", ""),
-                            "card_type": m.get("card_type", "text"),
-                            "card_data": m.get("card_data"),
-                            "created_at": c_str,
-                        })
-                    c_at = doc.get("created_at")
-                    u_at = doc.get("updated_at")
-                    await target_db.chats.insert_one({
-                        "session_id": session_id,
-                        "title": doc.get("title", "New Chat"),
-                        "application": "cherry",
-                        "messages": clean_msgs,
-                        "created_at": c_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(c_at, "strftime") else str(c_at or ""),
-                        "updated_at": u_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(u_at, "strftime") else str(u_at or ""),
-                    })
-
-            # 2. Migrate legacy personal_notes -> notes
+            # 1. Migrate legacy personal_notes -> notes
             pnote_cursor = target_db.personal_notes.find()
             async for doc in pnote_cursor:
                 note_id = doc.get("note_id") or str(doc.get("_id"))
@@ -198,20 +150,7 @@ class DatabaseManager:
                         "updated_at": u_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(u_at, "strftime") else str(u_at or ""),
                     })
 
-            # 3. Seed standard command if commands collection is empty
-            cmd_count = await target_db.commands.count_documents({"application": "cherry"})
-            if cmd_count == 0:
-                now_str = ""
-                from datetime import datetime
-                now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-                await target_db.commands.insert_one({
-                    "command": "Always structure system diagnostics responses in markdown tables with latency in milliseconds.",
-                    "is_active": True,
-                    "application": "cherry",
-                    "created_at": now_str,
-                    "updated_at": now_str,
-                })
-            # 4. Migrate task statuses cleanly to 3-state Kanban model ("Not started", "In progress", "Done")
+            # 2. Migrate task statuses cleanly to 3-state Kanban model ("Not started", "In progress", "Done")
             task_cursor = target_db.tasks.find({"status": {"$nin": ["Not started", "In progress", "Done"]}})
             async for t_doc in task_cursor:
                 old_status = str(t_doc.get("status", "")).lower()

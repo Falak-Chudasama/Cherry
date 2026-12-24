@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
-  Sparkles,
   Plus,
   Trash2,
-  Undo2,
   CheckCircle2,
   Loader2,
   Calendar,
@@ -15,7 +13,7 @@ import {
 import { useEcosystem } from '../../context/EcosystemContext';
 import { api } from '../../lib/api';
 import { useToast } from '../ui/ToastProvider';
-import { playEnter, playBack, playNotification, playFailed } from '../../lib/sound';
+import { playEnter, playFailed } from '../../lib/sound';
 import { DeliverableDraft, PeriodType } from '../../types';
 
 export const PlanWorkbenchModal: React.FC = () => {
@@ -60,21 +58,12 @@ export const PlanWorkbenchModal: React.FC = () => {
   const [selectedTaskIndex, setSelectedTaskIndex] = useState<number>(0);
   const [expandedTaskIndices, setExpandedTaskIndices] = useState<Set<number>>(new Set([0]));
 
-  // AI Refinement states
-  const [aiPrompt, setAiPrompt] = useState<string>('');
-  const [aiScope, setAiScope] = useState<'selected' | 'whole'>('selected');
-  const [isAiGenerating, setIsAiGenerating] = useState<boolean>(false);
-  const [previousDraft, setPreviousDraft] = useState<any | null>(null);
-  const [modifiedTaskIndices, setModifiedTaskIndices] = useState<Set<number>>(new Set());
   const [isCommitting, setIsCommitting] = useState<boolean>(false);
 
   // Initialize draft when modal opens
   useEffect(() => {
     if (!isPlanModalOpen) return;
 
-    setPreviousDraft(null);
-    setModifiedTaskIndices(new Set());
-    setAiPrompt('');
     setSelectedTaskIndex(0);
     setExpandedTaskIndices(new Set([0]));
 
@@ -198,101 +187,6 @@ export const PlanWorkbenchModal: React.FC = () => {
       else next.add(idx);
       return next;
     });
-  };
-
-  // Scoped AI Refinement
-  const handleAiRefine = async () => {
-    if (!aiPrompt.trim()) return;
-    setIsAiGenerating(true);
-    playEnter();
-
-    // Snapshot draft before AI change
-    setPreviousDraft({
-      quarterGoal,
-      tasks: JSON.parse(JSON.stringify(tasks)),
-    });
-
-    try {
-      if (aiScope === 'selected' && tasks[selectedTaskIndex]) {
-        // Scoped to single task
-        const selectedTask = tasks[selectedTaskIndex];
-        const refined = await api.refineTaskWithAi({
-          prompt: aiPrompt,
-          current_draft: {
-            title: selectedTask.title,
-            description: selectedTask.description,
-            priority: selectedTask.priority,
-            subtasks: selectedTask.subtasks,
-            period_id: targetPeriodId,
-            period_type: targetPeriodType,
-          },
-          period_id: targetPeriodId,
-          period_type: targetPeriodType,
-        });
-
-        const updated = [...tasks];
-        updated[selectedTaskIndex] = {
-          title: refined.title || selectedTask.title,
-          description: refined.description ?? selectedTask.description,
-          priority: refined.priority || selectedTask.priority,
-          subtasks: (refined.subtasks || selectedTask.subtasks).map((st: any) => ({
-            title: st.title || 'Step',
-            start_day: st.start_day ?? 1,
-            end_day: st.end_day ?? totalDays,
-          })),
-        };
-        setTasks(updated);
-        setModifiedTaskIndices(new Set([selectedTaskIndex]));
-        toast('success', `Refined task "${updated[selectedTaskIndex].title}"`);
-      } else {
-        // Whole plan refinement pass
-        const refined = await api.refinePlanWithAi({
-          prompt: aiPrompt,
-          current_draft: {
-            quarter_goal: quarterGoal,
-            period_id: targetPeriodId,
-            deliverables: tasks,
-          },
-          period_id: targetPeriodId,
-        });
-
-        if (refined.quarter_goal) setQuarterGoal(refined.quarter_goal);
-        if (refined.deliverables && Array.isArray(refined.deliverables)) {
-          setTasks(
-            refined.deliverables.map((d: any) => ({
-              title: d.title || 'Deliverable',
-              description: d.description || '',
-              priority: d.priority || 'P2',
-              subtasks: (d.subtasks || []).map((st: any) => ({
-                title: st.title || 'Step',
-                start_day: st.start_day ?? 1,
-                end_day: st.end_day ?? totalDays,
-              })),
-            }))
-          );
-          setModifiedTaskIndices(new Set(refined.deliverables.map((_: any, i: number) => i)));
-        }
-        toast('success', 'Full plan refined with AI suggestions');
-      }
-
-      setAiPrompt('');
-      playNotification();
-    } catch (err: any) {
-      playFailed();
-      toast('error', `AI Refinement failed: ${err.message}`);
-    } finally {
-      setIsAiGenerating(false);
-    }
-  };
-
-  const handleUndoAi = () => {
-    if (!previousDraft) return;
-    setQuarterGoal(previousDraft.quarterGoal);
-    setTasks(previousDraft.tasks);
-    setPreviousDraft(null);
-    setModifiedTaskIndices(new Set());
-    playBack();
-    toast('info', 'Reverted AI changes');
   };
 
   // Commit Plan to Quarter
@@ -444,7 +338,6 @@ export const PlanWorkbenchModal: React.FC = () => {
               {tasks.map((task, tIdx) => {
                 const isSelected = selectedTaskIndex === tIdx;
                 const isExpanded = expandedTaskIndices.has(tIdx);
-                const isModified = modifiedTaskIndices.has(tIdx);
 
                 return (
                   <div
@@ -454,7 +347,7 @@ export const PlanWorkbenchModal: React.FC = () => {
                       isSelected
                         ? 'border-cherry-500/40 shadow-sm ring-1 ring-cherry-500/20'
                         : 'border-black/5 dark:border-white/10 hover:border-black/15'
-                    } ${isModified ? 'bg-cherry-500/[0.04]' : ''}`}
+                    }`}
                   >
                     {/* Task Header Row */}
                     <div className="flex items-center gap-3">
@@ -485,12 +378,6 @@ export const PlanWorkbenchModal: React.FC = () => {
                           placeholder={`Task ${tIdx + 1}`}
                           className="flex-1 bg-transparent text-sm font-bold focus:outline-none text-stone-900 dark:text-stone-100"
                         />
-
-                        {isModified && (
-                          <span className="px-2 py-0.5 rounded-full text-micro font-mono font-bold bg-cherry-500/15 text-cherry-600 dark:text-cherry-300">
-                            AI Modified
-                          </span>
-                        )}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -613,87 +500,6 @@ export const PlanWorkbenchModal: React.FC = () => {
                   </div>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Embedded AI Refinement Bar */}
-          <div className="p-4 rounded-2xl glass-panel border border-cherry-500/20 space-y-3 bg-cherry-500/[0.02]">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-cherry-flesh" />
-                <span className="text-xs font-bold text-stone-800 dark:text-stone-200">
-                  Refine with AI
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                {/* Scope Toggle */}
-                <div className="flex items-center gap-1 p-0.5 rounded-xl bg-stone-200/60 dark:bg-stone-800">
-                  <button
-                    type="button"
-                    onClick={() => setAiScope('selected')}
-                    className={`px-2.5 py-1 rounded-lg text-2xs font-semibold transition ${
-                      aiScope === 'selected'
-                        ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-white shadow-2xs'
-                        : 'text-stone-600 dark:text-stone-400'
-                    }`}
-                  >
-                    Selected
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAiScope('whole')}
-                    className={`px-2.5 py-1 rounded-lg text-2xs font-semibold transition ${
-                      aiScope === 'whole'
-                        ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-white shadow-2xs'
-                        : 'text-stone-600 dark:text-stone-400'
-                    }`}
-                  >
-                    All
-                  </button>
-                </div>
-
-                {previousDraft && (
-                  <button
-                    type="button"
-                    onClick={handleUndoAi}
-                    className="flex items-center gap-1 text-2xs font-bold text-amber-600 dark:text-amber-400 hover:underline"
-                  >
-                    <Undo2 className="h-3 w-3" />
-                    <span>Undo</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAiRefine();
-                  }
-                }}
-                placeholder={
-                  aiScope === 'selected'
-                    ? 'Break down this specific task, balance its schedule...'
-                    : 'Rebalance tasks across the 7 days, optimize for 60m blocks...'
-                }
-                disabled={isAiGenerating}
-                className="flex-1 px-3.5 py-2 rounded-xl glass-card text-xs focus-ring placeholder-stone-400 dark:placeholder-stone-600"
-              />
-              <button
-                type="button"
-                onClick={handleAiRefine}
-                disabled={!aiPrompt.trim() || isAiGenerating}
-                className="px-4 py-2 rounded-xl bg-cherry-flesh hover:bg-cherry-700 text-white font-bold text-xs shadow-xs disabled:opacity-40 transition flex items-center gap-1.5"
-              >
-                {isAiGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                <span>Refine</span>
-              </button>
             </div>
           </div>
         </div>

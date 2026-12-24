@@ -9,14 +9,12 @@ import {
   Task,
   PomodoroSession,
   FocusState,
-  ChatMessage,
   PersonalNote,
   KanbanStatus,
   PeriodType,
   JunkPointSummary,
   Rule,
   Violation,
-  Command,
 } from "../types";
 
 const BASE_URL =
@@ -125,32 +123,16 @@ export const api = {
       method: "DELETE",
     }),
 
-  // Plans & Compose
+  // Plans
   commitQuarterPlan: (payload: {
     period_id: string;
     quarter_goal: string;
     deliverables: any[];
   }) => request<any>("/api/plans/quarter/commit", { method: "POST", body: JSON.stringify(payload) }),
   getActivePlan: (quarterId: string) => request<any>(`/api/plans/quarter/${quarterId}/active`),
-  approveQuarterPlan: (planId: string, approval_notes?: string) =>
-    request<any>(`/api/plans/quarter/${planId}/approve`, {
-      method: "POST",
-      body: JSON.stringify({ approval_notes }),
-    }),
-  proposeQuarterPlan: (quarter_id: string, intent: string) =>
-    request<any>("/api/plans/quarter/propose", {
-      method: "POST",
-      body: JSON.stringify({ quarter_id, intent }),
-    }),
   getTodoDraft: (dateStr: string) => request<any>(`/api/plans/todo/${dateStr}`),
   finalizeTodoDraft: (dateStr: string) =>
     request<any>(`/api/plans/todo/${dateStr}/finalize`, { method: "POST" }),
-
-  // AI Refinement for Composer Modal
-  refinePlanWithAi: (payload: { prompt: string; current_draft?: any; period_id?: string }) =>
-    request<any>("/api/chat/composer/refine-plan", { method: "POST", body: JSON.stringify(payload) }),
-  refineTaskWithAi: (payload: { prompt: string; current_draft?: any; period_id?: string; period_type?: string }) =>
-    request<any>("/api/chat/composer/refine-task", { method: "POST", body: JSON.stringify(payload) }),
 
   // Focus & Pomodoro
   getFocusStatus: () => request<FocusState>("/api/focus/status"),
@@ -210,15 +192,6 @@ export const api = {
   spendQuarterKey: (payload: { quarter_id: string; date_str: string; reason: string; violation_id?: string }) =>
     request<any>("/api/accountability/keys/spend", { method: "POST", body: JSON.stringify(payload) }),
 
-  // Basket Commands
-  listCommands: () => request<Command[]>("/api/commands"),
-  createCommand: (payload: { name: string; content: string; is_active?: boolean }) =>
-    request<Command>("/api/commands", { method: "POST", body: JSON.stringify(payload) }),
-  updateCommand: (commandId: string, payload: { name?: string; content?: string; is_active?: boolean }) =>
-    request<Command>(`/api/commands/${commandId}`, { method: "PUT", body: JSON.stringify(payload) }),
-  deleteCommand: (commandId: string) =>
-    request<{ deleted: boolean; command_id: string }>(`/api/commands/${commandId}`, { method: "DELETE" }),
-
   // Feedback & Reflection
   getDailyFeedback: (dateStr: string, regenerate: boolean = false) =>
     request<any>(`/api/feedback/day/${dateStr}?regenerate=${regenerate}`),
@@ -230,58 +203,6 @@ export const api = {
   updateNote: (noteId: string, payload: { title: string; content: string; tags?: string[] }) =>
     request<PersonalNote>(`/api/notes/${noteId}`, { method: "PUT", body: JSON.stringify(payload) }),
   deleteNote: (noteId: string) => request<{ success: boolean }>(`/api/notes/${noteId}`, { method: "DELETE" }),
-
-  // Chat & Multi-Conversations
-  listConversations: () =>
-    request<
-      Array<{
-        conversation_id: string;
-        session_id: string;
-        title: string;
-        message_count: number;
-        preview: string;
-        updated_at: string;
-      }>
-    >("/api/chat/conversations"),
-  createConversation: (title?: string) =>
-    request<any>("/api/chat/conversations", {
-      method: "POST",
-      body: JSON.stringify({ title }),
-    }),
-  getConversationById: (conversationId: string) =>
-    request<{ conversation_id: string; title: string; messages: ChatMessage[] }>(
-      `/api/chat/conversations/${conversationId}`
-    ),
-  deleteConversation: (conversationId: string) =>
-    request<{ deleted: boolean; conversation_id: string }>(
-      `/api/chat/conversations/${conversationId}`,
-      { method: "DELETE" }
-    ),
-  renameConversation: (conversationId: string, title: string) =>
-    request<{ updated: boolean; conversation_id: string; title: string }>(
-      `/api/chat/conversations/${conversationId}`,
-      { method: "PATCH", body: JSON.stringify({ title }) }
-    ),
-  sendMessage: (content: string, conversationId?: string) =>
-    request<{ conversation_id: string; reply: ChatMessage }>("/api/chat/message", {
-      method: "POST",
-      body: JSON.stringify({ content, conversation_id: conversationId }),
-    }),
-  executeAction: (payload: { action_id: string; action_data: any; session_id?: string; message_id?: string }) =>
-    request<any>("/api/chat/actions/execute", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  rejectAction: (payload: { action_id: string; session_id?: string; message_id?: string }) =>
-    request<any>("/api/chat/actions/reject", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  updateCardState: (payload: { session_id: string; message_id: string; card_updates: Record<string, any> }) =>
-    request<{ updated: boolean }>("/api/chat/cards/state", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
 
   // Focus & Lemon direct controls
   completeFocus: (sessionId: string) =>

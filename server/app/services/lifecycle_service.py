@@ -6,7 +6,7 @@ Mandatory Engineering Guarantee:
 - Durable idempotency in MongoDB: zero duplicate closures or double transitions.
 - Executes chronological catch-up across missed days, quarters, seasons, surplus periods, and verses.
 - Disallows fabrication of historical user actions (retrospective drafts remain drafts).
-- Recovers when Lemon or Basket external services are temporarily unreachable.
+- Recovers when Lemon external service is temporarily unreachable.
 """
 import uuid
 import logging

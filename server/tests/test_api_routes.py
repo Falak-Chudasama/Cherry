@@ -52,17 +52,6 @@ async def test_calendar_today_endpoint():
 
 
 @pytest.mark.asyncio
-async def test_chat_message_endpoint():
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        r = await client.post("/api/chat/message", json={"content": "Hello Cherry!"})
-        assert r.status_code == 200
-        data = r.json()
-        assert "reply" in data
-        assert data["reply"]["role"] == "assistant"
-
-
-@pytest.mark.asyncio
 async def test_create_task_endpoints_and_payload_compatibility():
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

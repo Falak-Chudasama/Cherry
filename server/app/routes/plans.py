@@ -1,24 +1,13 @@
 """
 Quarter Planning and Daily Todo Draft routes.
-Enforces the mandatory rule: AI proposals are NOT active until explicitly approved by the user.
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from typing import List, Dict, Any
 from app.services.plan_service import plan_service
 from app.models.plan_models import TodoDraftModel
 
 router = APIRouter(prefix="/api/plans", tags=["Plans"])
-
-
-class ProposePlanPayload(BaseModel):
-    quarter_id: str
-    intent: str
-    routines: Optional[List[Dict[str, Any]]] = None
-
-
-class ApprovePlanPayload(BaseModel):
-    approval_notes: Optional[str] = None
 
 
 class CommitPlanFromComposerPayload(BaseModel):
@@ -30,7 +19,7 @@ class CommitPlanFromComposerPayload(BaseModel):
 @router.post("/quarter/commit")
 async def commit_plan_from_composer(payload: CommitPlanFromComposerPayload):
     """
-    Commit an approved plan from the Composer Modal into real tasks.
+    Commit a plan from the Quarter Plan modal into real tasks.
     Database remains untouched until this endpoint is invoked.
     """
     res = await plan_service.commit_plan_from_composer(
@@ -39,24 +28,6 @@ async def commit_plan_from_composer(payload: CommitPlanFromComposerPayload):
         deliverables=payload.deliverables,
     )
     return res
-
-
-@router.post("/quarter/propose")
-async def propose_quarter_plan(payload: ProposePlanPayload):
-    plan = await plan_service.propose_quarter_plan(
-        quarter_id=payload.quarter_id,
-        user_intent=payload.intent,
-        routine_specs=payload.routines,
-    )
-    return plan.model_dump()
-
-
-@router.post("/quarter/{plan_id}/approve")
-async def approve_quarter_plan(plan_id: str, payload: ApprovePlanPayload):
-    plan = await plan_service.approve_quarter_plan(plan_id, approval_notes=payload.approval_notes)
-    if not plan:
-        raise HTTPException(status_code=404, detail="Proposed plan not found.")
-    return plan.model_dump()
 
 
 @router.get("/quarter/{quarter_id}/active")

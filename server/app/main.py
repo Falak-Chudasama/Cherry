@@ -10,7 +10,6 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.database import db_manager
-from app.adapters.basket_adapter import basket_adapter
 from app.adapters.lemon_adapter import lemon_adapter
 from app.services.lifecycle_service import lifecycle_service
 from app.routes import (
@@ -22,9 +21,7 @@ from app.routes import (
     accountability,
     feedback,
     notes,
-    commands,
     lemon,
-    chat,
     lifecycle,
 )
 
@@ -60,7 +57,6 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Scheduler task cancelled with error: %s", e)
 
-    await basket_adapter.close()
     await lemon_adapter.close()
     db_manager.close()
 
@@ -89,9 +85,7 @@ app.include_router(focus.router)
 app.include_router(accountability.router)
 app.include_router(feedback.router)
 app.include_router(notes.router)
-app.include_router(commands.router)
 app.include_router(lemon.router)
-app.include_router(chat.router)
 app.include_router(lifecycle.router)
 
 
@@ -101,6 +95,5 @@ def hello_cherry():
         "message": "Hello from Cherry 🍒",
         "app": settings.app_name,
         "version": settings.version,
-        "primary_interface": "conversational",
         "status": "online",
     }

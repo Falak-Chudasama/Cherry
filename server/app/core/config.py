@@ -20,7 +20,6 @@ class Settings(BaseSettings):
     DATABASE_NAME: str = "cherry"
 
     # Ecosystem Integrations
-    BASKET_API_URL: str = "http://127.0.0.1:10010"
     LEMON_API_URL: str = "http://127.0.0.6:10000/api/v1"
 
     # Timezone & Lifecycle

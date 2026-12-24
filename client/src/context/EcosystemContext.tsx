@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import { api } from '../lib/api';
-import { playNotification, playFailed, playEnter } from '../lib/sound';
-import { ConversationSummary, PeriodType, FocusState, Task } from '../types';
+import { playNotification, playFailed } from '../lib/sound';
+import { PeriodType, FocusState, Task } from '../types';
 
 export interface TaskDrawerData {
   task?: any;
@@ -28,17 +28,10 @@ interface EcosystemContextType {
   activeQuarterId: string;
   activePeriodType: PeriodType;
   junkPoints: number;
-  basketAvailable: boolean;
   lemonAvailable: boolean;
   isFocusActive: boolean;
   currentSessionId?: string;
   focusState: FocusState;
-  conversations: ConversationSummary[];
-  activeConversationId: string;
-  setActiveConversationId: (id: string) => void;
-  loadConversations: () => Promise<void>;
-  createConversation: (title?: string) => Promise<string>;
-  deleteConversation: (id: string) => Promise<void>;
   refreshEcosystem: () => Promise<void>;
   toggleFocus: () => Promise<void>;
   toggleLemonDns: (enable?: boolean) => Promise<boolean>;
@@ -57,12 +50,6 @@ interface EcosystemContextType {
   // Global Workspace Invalidation Revision
   workspaceRevision: number;
   bumpWorkspaceRevision: () => void;
-
-  // AI Side Drawer (420px slide-over)
-  isAiDrawerOpen: boolean;
-  aiDrawerPrefill?: string;
-  openAiDrawer: (prefill?: string) => void;
-  closeAiDrawer: () => void;
 
   // Task Drawer (480px slide-over for Create / Edit task)
   isTaskDrawerOpen: boolean;
@@ -103,15 +90,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [activeQuarterId, setActiveQuarterId] = useState<string>('2026-11-Q4');
   const [activePeriodType, setActivePeriodType] = useState<PeriodType>('Q4');
   const [junkPoints, setJunkPoints] = useState<number>(0);
-  const [basketAvailable, setBasketAvailable] = useState<boolean>(true);
   const [lemonAvailable, setLemonAvailable] = useState<boolean>(true);
   const [isFocusActive, setIsFocusActive] = useState<boolean>(false);
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(undefined);
   const [focusState, setFocusState] = useState<FocusState>({ is_focus_active: false });
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string>(() => {
-    return localStorage.getItem('cherry_active_conversation_id') || '';
-  });
 
   // Preloaded Data Caching (stale-while-revalidate)
   const [availablePeriods, setAvailablePeriods] = useState<string[]>([]);
@@ -156,29 +138,11 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
     preloadData(todayStr, activeQuarterId);
   }, [todayStr, activeQuarterId, workspaceRevision]);
 
-  // AI Drawer State (420px slide-over)
-  const [isAiDrawerOpen, setIsAiDrawerOpen] = useState<boolean>(false);
-  const [aiDrawerPrefill, setAiDrawerPrefill] = useState<string | undefined>(undefined);
-
-  const openAiDrawer = (prefill?: string) => {
-    // Ensure only one right-side drawer occupies the screen
-    setIsTaskDrawerOpen(false);
-    setAiDrawerPrefill(prefill);
-    setIsAiDrawerOpen(true);
-  };
-
-  const closeAiDrawer = () => {
-    setIsAiDrawerOpen(false);
-    setAiDrawerPrefill(undefined);
-  };
-
   // Task Drawer State (480px slide-over for Task Create / Edit)
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState<boolean>(false);
   const [taskDrawerData, setTaskDrawerData] = useState<TaskDrawerData | null>(null);
 
   const openTaskDrawer = (data?: TaskDrawerData | any) => {
-    // Ensure only one right-side drawer occupies the screen
-    setIsAiDrawerOpen(false);
     if (data && 'task_id' in data) {
       setTaskDrawerData({ task: data, mode: 'edit', period_id: data.period_id || activeQuarterId });
     } else {
@@ -237,56 +201,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const composerMode = isPlanModalOpen ? 'plan' : 'task';
   const composerData = isPlanModalOpen ? planModalData : taskDrawerData;
 
-  const loadConversations = async () => {
-    try {
-      const list = await api.listConversations();
-      setConversations(list);
-    } catch (err) {
-      console.debug('Failed to load conversations', err);
-    }
-  };
-
-  const handleSelectConversation = (id: string) => {
-    setActiveConversationId(id);
-    if (id) {
-      localStorage.setItem('cherry_active_conversation_id', id);
-    } else {
-      localStorage.removeItem('cherry_active_conversation_id');
-    }
-  };
-
-  const createConversation = async (title?: string): Promise<string> => {
-    try {
-      const conv = await api.createConversation(title);
-      playEnter();
-      await loadConversations();
-      const newId = conv.conversation_id || conv.session_id;
-      setActiveConversationId(newId);
-      localStorage.setItem('cherry_active_conversation_id', newId);
-      return newId;
-    } catch (err) {
-      playFailed();
-      console.error('Failed to create conversation', err);
-      throw err;
-    }
-  };
-
-  const deleteConversation = async (id: string) => {
-    try {
-      await api.deleteConversation(id);
-      playNotification();
-      const updatedList = conversations.filter((c) => c.conversation_id !== id);
-      setConversations(updatedList);
-      if (activeConversationId === id) {
-        const nextId = updatedList.length > 0 ? updatedList[0].conversation_id : '';
-        handleSelectConversation(nextId);
-      }
-    } catch (err) {
-      playFailed();
-      console.error('Failed to delete conversation', err);
-    }
-  };
-
   const refreshEcosystem = async () => {
     try {
       const overview = await api.getOverview();
@@ -306,7 +220,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
           setActivePeriodType('Q1');
         }
       }
-      setBasketAvailable(overview.basket_available ?? false);
       setLemonAvailable(overview.lemon_available ?? false);
 
       const fState = await api.getFocusStatus();
@@ -365,7 +278,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const lastRefreshTime = useRef<number>(Date.now());
   useEffect(() => {
     refreshEcosystem();
-    loadConversations();
 
     const handleFocus = () => {
       if (Date.now() - lastRefreshTime.current > 30000) {
@@ -397,17 +309,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         activeQuarterId,
         activePeriodType,
         junkPoints,
-        basketAvailable,
         lemonAvailable,
         isFocusActive,
         currentSessionId,
         focusState,
-        conversations,
-        activeConversationId,
-        setActiveConversationId: handleSelectConversation,
-        loadConversations,
-        createConversation,
-        deleteConversation,
         refreshEcosystem,
         toggleFocus,
         toggleLemonDns,
@@ -422,10 +327,6 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         preloadData,
         workspaceRevision,
         bumpWorkspaceRevision,
-        isAiDrawerOpen,
-        aiDrawerPrefill,
-        openAiDrawer,
-        closeAiDrawer,
         isTaskDrawerOpen,
         taskDrawerData,
         openTaskDrawer,

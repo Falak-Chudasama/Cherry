@@ -1,13 +1,11 @@
 """
-Personal Context and Notes service.
+Personal Notes service.
 Standardized to MongoDB 'notes' collection with application='cherry'.
-Synchronizes real-time with Basket 3-Tier knowledge base (POST /context/notes/sync).
 """
 import uuid
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from app.core.database import get_db
-from app.adapters.basket_adapter import basket_adapter
 from app.models.note_models import PersonalNoteModel
 
 
@@ -33,15 +31,6 @@ class NotesService:
             application="cherry",
         )
         await self.db.notes.insert_one(note.model_dump())
-
-        # Real-time synchronization to Basket 3-Tier knowledge base
-        await basket_adapter.sync_note(
-            action="upsert",
-            note_id=note_id,
-            title=title,
-            content=content,
-            metadata=note.metadata,
-        )
 
         return note
 
@@ -90,29 +79,11 @@ class NotesService:
         res.pop("_id", None)
         note = PersonalNoteModel(**res)
 
-        # Real-time synchronization to Basket
-        await basket_adapter.sync_note(
-            action="upsert",
-            note_id=note_id,
-            title=title,
-            content=content,
-            metadata=note.metadata,
-        )
-
         return note
 
     async def delete_note(self, note_id: str) -> bool:
         res = await self.db.notes.delete_one({"note_id": note_id, "application": "cherry"})
-        if res.deleted_count > 0:
-            # Real-time delete sync to Basket
-            await basket_adapter.sync_note(
-                action="delete",
-                note_id=note_id,
-                title="",
-                content="",
-            )
-            return True
-        return False
+        return res.deleted_count > 0
 
 
 notes_service = NotesService()

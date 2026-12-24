@@ -1,7 +1,6 @@
 """
-Personal Notes and Context routes.
+Personal Notes routes.
 Standardized to MongoDB 'notes' collection with application='cherry'.
-Synchronizes real-time with Basket 3-Tier knowledge base (POST /context/notes/sync).
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel

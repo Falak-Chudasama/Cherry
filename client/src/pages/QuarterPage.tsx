@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Sparkles,
+  Layers,
   Plus,
   CheckSquare,
   Square,
@@ -36,7 +36,6 @@ export const QuarterPage: React.FC = () => {
     openTaskDrawer,
     openPlanModal,
     isTaskDrawerOpen,
-    isAiDrawerOpen,
     workspaceRevision,
     bumpWorkspaceRevision,
     cachedPeriodTasks,
@@ -159,7 +158,7 @@ export const QuarterPage: React.FC = () => {
   // Keyboard navigation for sub-menu day filter (Shift + ArrowLeft / Shift + ArrowRight)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isTaskDrawerOpen || isAiDrawerOpen) return;
+      if (isTaskDrawerOpen) return;
       const target = e.target as HTMLElement | null;
       const isEditingText =
         target &&
@@ -185,7 +184,7 @@ export const QuarterPage: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedDayFilter, periodMeta.days, isTaskDrawerOpen, isAiDrawerOpen]);
+  }, [selectedDayFilter, periodMeta.days, isTaskDrawerOpen]);
 
   const loadPeriodTasks = async (showLoadingSpinner = false, isCancelled?: () => boolean) => {
     try {
@@ -518,8 +517,8 @@ export const QuarterPage: React.FC = () => {
               }}
               className="focus-ring flex items-center gap-1.5 px-3.5 py-2 rounded-full glass-card text-stone-700 dark:text-stone-300 text-xs sm:text-sm font-medium hover:bg-black/5 dark:hover:bg-white/5 transition active:scale-95"
             >
-              <Sparkles className="h-4 w-4 text-cherry-flesh dark:text-cherry-blush" />
-              <span>AI Plan</span>
+              <Layers className="h-4 w-4 text-cherry-flesh dark:text-cherry-blush" />
+              <span>Plan</span>
             </button>
           </div>
         </div>

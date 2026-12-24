@@ -12,12 +12,9 @@ interface UseKeyboardNavOptions {
 
 /**
  * Global Keyboard Navigation Hook for Cherry.
- * Strictly adheres to Fruit Family Specification:
- * - 1-4: Primary tabs (Today, Quarter, Seasons, Notes)
- * - 5: Full Chat Workbench (/chat)
+ * - 1-3: Primary & Utility views (Today, Quarter, Notes)
  * - Ctrl+Left / Ctrl+Right: Carousel cycle tabs
- * - / or Ctrl+K: Summon 420px AI Drawer from any page
- * - n: Quick Capture Modal (+ task / diet / violation)
+ * - n: Create Task
  * - t: Toggle Theme
  * - m: Toggle Audio SFX
  * - ?: Show Keyboard Shortcuts Modal
@@ -28,9 +25,6 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
   const navigate = useNavigate();
   const { toggleTheme } = useTheme();
   const {
-    isAiDrawerOpen,
-    openAiDrawer,
-    closeAiDrawer,
     isTaskDrawerOpen,
     openTaskDrawer,
     closeTaskDrawer,
@@ -72,10 +66,6 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
           closePlanModal();
           return;
         }
-        if (isAiDrawerOpen) {
-          closeAiDrawer();
-          return;
-        }
         return;
       }
 
@@ -83,17 +73,6 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
       if ((e.key === '?' || (e.shiftKey && e.key === '/')) && !isEditingText) {
         e.preventDefault();
         options?.onToggleShortcutsModal?.();
-        return;
-      }
-
-      // Handle '/' or 'Ctrl+K' / 'Cmd+K' to toggle AI Drawer
-      if ((e.key === '/' && !isEditingText) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
-        e.preventDefault();
-        if (isAiDrawerOpen) {
-          closeAiDrawer();
-        } else {
-          openAiDrawer();
-        }
         return;
       }
 
@@ -122,13 +101,12 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
         return;
       }
 
-      // Handle number keys 1-4
-      if (['1', '2', '3', '4'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditingText) {
+      // Handle number keys 1-3
+      if (['1', '2', '3'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditingText) {
         const keyMap: Record<string, string> = {
           '1': '/',
           '2': '/quarter',
           '3': '/notes',
-          '4': '/chat',
         };
         const targetPage = keyMap[e.key];
         if (targetPage && targetPage !== location.pathname) {
@@ -136,14 +114,6 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
           playPageNav();
           navigate(targetPage);
         }
-        return;
-      }
-
-      // Handle key 5 for full chat workbench
-      if (e.key === '5' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditingText) {
-        e.preventDefault();
-        playPageNav();
-        navigate('/chat');
         return;
       }
 
@@ -182,12 +152,9 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
     navigate,
     toggleTheme,
     options,
-    isAiDrawerOpen,
     isTaskDrawerOpen,
     isPlanModalOpen,
     isQuickCaptureOpen,
-    openAiDrawer,
-    closeAiDrawer,
     closeTaskDrawer,
     closePlanModal,
     openQuickCapture,

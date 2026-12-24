@@ -47,7 +47,6 @@ async def test_scenario_b_off_before_closure_and_restarted(monkeypatch):
     monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 11, 15))
     monkeypatch.setattr("app.services.lifecycle_service.focus_service.reconcile_active_sessions_on_startup", async_none)
     monkeypatch.setattr("app.services.feedback_service.lemon_adapter.get_activity_summary", async_none)
-    monkeypatch.setattr("app.services.feedback_service.basket_adapter.chat_completion", async_none)
 
     res = await lifecycle_service.reconcile_on_startup()
     assert "2026-11-14" in res["reconciled_dates"]
@@ -67,7 +66,6 @@ async def test_scenario_c_offline_multiple_days_chronological(monkeypatch):
     monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 11, 15))
     monkeypatch.setattr("app.services.lifecycle_service.focus_service.reconcile_active_sessions_on_startup", async_none)
     monkeypatch.setattr("app.services.feedback_service.lemon_adapter.get_activity_summary", async_none)
-    monkeypatch.setattr("app.services.feedback_service.basket_adapter.chat_completion", async_none)
 
     res = await lifecycle_service.reconcile_on_startup()
     expected = ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14"]
@@ -123,7 +121,6 @@ async def test_scenario_g_lemon_unavailable_during_catchup(monkeypatch):
     """Scenario G: Lemon is unavailable: summary marked incomplete/awaiting external, never fabricates activity."""
     # Lemon returns None when offline
     monkeypatch.setattr("app.services.feedback_service.lemon_adapter.get_activity_summary", async_none)
-    monkeypatch.setattr("app.services.feedback_service.basket_adapter.chat_completion", async_none)
 
     job = await lifecycle_service.enqueue_job(
         idempotency_key="feedback:2026-11-14",
@@ -144,10 +141,8 @@ async def test_scenario_g_lemon_unavailable_during_catchup(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_scenario_h_basket_unavailable_during_catchup(monkeypatch):
-    """Scenario H: Basket unavailable: deterministic lifecycle work continues."""
-    monkeypatch.setattr("app.services.feedback_service.basket_adapter.chat_completion", async_none)
-
+async def test_scenario_h_deterministic_closure_when_external_offline(monkeypatch):
+    """Scenario H: External services unavailable: deterministic lifecycle work continues."""
     d = date(2026, 11, 14)
     await calendar_service.ensure_day_exists(d)
 

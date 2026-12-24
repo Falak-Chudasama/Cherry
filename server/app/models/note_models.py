@@ -1,9 +1,5 @@
 """
-Personal Context and Notes models for Cherry.
-Aligned with Basket 3-Tier standard:
-- application: 'cherry'
-- metadata: dict
-- timestamps formatted
+Personal Notes models for Cherry.
 """
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field

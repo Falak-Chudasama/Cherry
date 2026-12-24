@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from datetime import datetime
 
 
-EvidenceType = Literal["OBSERVED_FACT", "USER_REPORT", "AI_HYPOTHESIS"]
+EvidenceType = Literal["OBSERVED_FACT", "USER_REPORT"]
 FrictionCategory = Literal["interruption", "procrastination", "tool_issue", "fatigue", "unclear_requirements", "other"]
 
 
@@ -22,7 +22,7 @@ class FrictionLogModel(BaseModel):
 
 
 class ObservationItem(BaseModel):
-    evidence_type: EvidenceType  # OBSERVED_FACT, USER_REPORT, AI_HYPOTHESIS
+    evidence_type: EvidenceType  # OBSERVED_FACT, USER_REPORT
     category: str  # "activity", "distraction", "routine", "focus", "workload"
     statement: str
     confidence: float = 1.0  # 1.0 for facts and direct user reports; <1.0 for hypotheses
@@ -54,7 +54,6 @@ class DailyFeedbackSummaryModel(BaseModel):
     version: int = 1
     is_complete: bool = True
     lemon_data_available: bool = True
-    basket_ai_used: bool = True
     observations: List[ObservationItem] = Field(default_factory=list)
     accomplishments: List[str] = Field(default_factory=list)
     distractions_and_friction: List[str] = Field(default_factory=list)

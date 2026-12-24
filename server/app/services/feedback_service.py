@@ -9,7 +9,6 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from app.core.database import get_db
 from app.adapters.lemon_adapter import lemon_adapter
-from app.adapters.basket_adapter import basket_adapter
 from app.services.task_service import task_service
 from app.services.focus_service import focus_service
 from app.services.accountability_service import accountability_service
@@ -198,39 +197,9 @@ class FeedbackService:
                 )
             )
 
-        # AI-Generated Hypotheses
-        if missed_tasks:
-            missed_titles = [t.title for t in missed_tasks]
-            if lemon_available and lemon_data.get("context_switches", 0) > 30:
-                observations.append(
-                    ObservationItem(
-                        evidence_type="AI_HYPOTHESIS",
-                        category="workload",
-                        statement=f"Tasks ({', '.join(missed_titles)}) may have stalled due to high context switching ({lemon_data['context_switches']} switches).",
-                        confidence=0.75,
-                        evidence_source="Inferred from Lemon Context Switch Count",
-                    )
-                )
-
-        # 5. Narrative Synthesis (Basket LLM with fallback)
+        # 5. Deterministic Summary Synthesis
         accomplishments = [f"Completed: {t.title}" for t in completed_tasks]
         distractions = [f"Friction: {f.description}" for f in frictions]
-
-        ai_prompt = (
-            f"Generate a direct, evidence-based daily feedback report for {date_str}.\n"
-            f"Tasks completed: {len(completed_tasks)}/{len(approved_tasks)}.\n"
-            f"Routines adhered: {routines_adhered}.\n"
-            f"Junk Points: {junk_points} JP.\n"
-            f"Active device time: {derived.total_active_seconds / 3600.0:.1f}h.\n"
-            f"Focus time: {derived.focus_minutes_total:.0f}m.\n"
-            f"Distinguish observed facts from user reports and hypotheses."
-        )
-
-        basket_response = await basket_adapter.chat_completion(
-            messages=[{"role": "user", "content": ai_prompt}],
-            max_tokens=400,
-        )
-        basket_used = basket_response is not None
 
         # Determine concise status verdict (1-2 words strictly for the badge pill)
         if bad_day:
@@ -242,14 +211,11 @@ class FeedbackService:
         else:
             verdict_badge = "Needs Attention"
 
-        if basket_response:
-            narrative_report = basket_response.strip()
-        else:
-            status_text = "Good day" if not bad_day else "Bad day (routine missed or limit breached)"
-            narrative_report = (
-                f"{status_text}. Completed {len(completed_tasks)} tasks with {focus_minutes:.0f} min focus. "
-                f"Adherence: {'Maintained' if routines_adhered else 'Violated'}."
-            )
+        status_text = "Good day" if not bad_day else "Bad day (routine missed or limit breached)"
+        narrative_report = (
+            f"{status_text}. Completed {len(completed_tasks)} tasks with {focus_minutes:.0f} min focus. "
+            f"Adherence: {'Maintained' if routines_adhered else 'Violated'}."
+        )
 
         summary_id = str(uuid.uuid4())
         summary = DailyFeedbackSummaryModel(
@@ -258,7 +224,6 @@ class FeedbackService:
             version=version,
             is_complete=lemon_available,
             lemon_data_available=lemon_available,
-            basket_ai_used=basket_used,
             observations=observations,
             accomplishments=accomplishments,
             distractions_and_friction=distractions,

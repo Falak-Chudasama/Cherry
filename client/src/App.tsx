@@ -8,11 +8,9 @@ import { DirectionalPageTransition } from './components/layout/DirectionalPageTr
 import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal';
 import { TaskDrawer } from './components/features/TaskDrawer';
 import { PlanWorkbenchModal } from './components/features/PlanWorkbenchModal';
-import { AiDrawer } from './components/features/AiDrawer';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
 
 import { DayPage } from './pages/DayPage';
-import { ChatPage } from './pages/ChatPage';
 import { QuarterPage } from './pages/QuarterPage';
 import { NotesPage } from './pages/NotesPage';
 
@@ -50,7 +48,6 @@ function MainAppLayout() {
                 <Route path="/day" element={<Navigate to="/" replace />} />
                 <Route path="/quarter" element={<QuarterPage />} />
                 <Route path="/notes" element={<NotesPage />} />
-                <Route path="/chat" element={<ChatPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </DirectionalPageTransition>
@@ -65,7 +62,6 @@ function MainAppLayout() {
       />
       <TaskDrawer />
       <PlanWorkbenchModal />
-      <AiDrawer />
     </div>
   );
 }

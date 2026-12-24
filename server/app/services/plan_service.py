@@ -1,6 +1,5 @@
 """
 Quarter Planning, Versioning, and Daily Todo Drafting Service.
-Enforces the mandatory rule: AI proposals are NOT active until explicitly approved by the user.
 """
 import uuid
 import logging
@@ -8,7 +7,6 @@ from datetime import datetime, date
 from typing import List, Optional, Dict, Any, Tuple
 from app.core.database import get_db
 from app.core import calendar as cal
-from app.adapters.basket_adapter import basket_adapter
 from app.services.task_service import task_service
 from app.models.plan_models import (
     QuarterPlanModel,
@@ -28,155 +26,6 @@ class PlanService:
         return get_db()
 
     # --- Quarter Planning ---
-
-    async def propose_quarter_plan(
-        self,
-        quarter_id: str,
-        user_intent: str,
-        routine_specs: Optional[List[Dict[str, Any]]] = None,
-    ) -> QuarterPlanModel:
-        """
-        Synthesize a structured Quarter plan proposal using Basket LLM.
-        The plan remains in 'proposed' state until explicitly approved by the user.
-        """
-        logger.info(f"Proposing Quarter plan for {quarter_id}...")
-
-        # Gather previous quarter outcomes and backlog
-        quarter_doc = await self.db.quarters.find_one({"quarter_id": quarter_id})
-        current_version = quarter_doc.get("plan_version", 1) if quarter_doc else 1
-
-        active_routines = await task_service.get_active_routines(quarter_id)
-        routine_names = [r.title for r in active_routines]
-
-        # Use Basket to generate goals and actionable daily subtasks
-        prompt = (
-            f"You are Cherry. Create a balanced, realistic 7-day Quarter plan for Quarter {quarter_id}.\n"
-            f"User goal/intent: '{user_intent}'.\n"
-            f"Active routines to preserve: {', '.join(routine_names) if routine_names else 'None'}.\n"
-            f"Propose 2-3 priority-numbered goals, and 4-6 specific tasks categorized as MUST or SHOULD.\n"
-            f"Each task should have 1-2 small actionable subtasks.\n"
-            f"Format as readable plan with goals, categories, and workload."
-        )
-
-        llm_response = await basket_adapter.chat_completion(
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.5,
-            max_tokens=600,
-        )
-
-        # Default structured proposals
-        goals = [
-            PlanGoalProposal(priority=1, title="Deliver Core Objectives", description=user_intent[:100]),
-            PlanGoalProposal(priority=2, title="Maintain Routine Adherence", description="Zero missed routines"),
-        ]
-
-        tasks = [
-            PlanTaskProposal(
-                title=f"Sprint Kickoff: {user_intent[:40]}",
-                category="MUST",
-                goal_priority=1,
-                estimated_minutes=45,
-                subtasks=["Review backlog", "Establish milestone"],
-            ),
-            PlanTaskProposal(
-                title="Execute Daily Core Focus Session",
-                category="MUST",
-                goal_priority=2,
-                estimated_minutes=60,
-                subtasks=["Start Pomodoro", "Log outcomes"],
-            ),
-            PlanTaskProposal(
-                title="Secondary Exploration & Refinement",
-                category="SHOULD",
-                goal_priority=1,
-                estimated_minutes=30,
-                subtasks=["Review documentation", "Clean up notes"],
-            ),
-        ]
-
-        plan_id = str(uuid.uuid4())
-        plan = QuarterPlanModel(
-            plan_id=plan_id,
-            quarter_id=quarter_id,
-            version=current_version,
-            status="proposed",
-            goals=goals,
-            tasks=tasks,
-            routines=routine_specs or [],
-            rationale=llm_response or "Drafted based on user intent and active quarter backlog.",
-            created_by="assistant",
-        )
-
-        await self.db.quarter_plans.insert_one(plan.model_dump())
-        logger.info(f"Quarter plan proposal {plan_id} created.")
-        return plan
-
-    async def approve_quarter_plan(
-        self,
-        plan_id: str,
-        approval_notes: Optional[str] = None,
-    ) -> Optional[QuarterPlanModel]:
-        """
-        MANDATORY GATE: Activate a proposed Quarter plan upon explicit user approval.
-        Creates real Goal and Task records in Cherry database.
-        """
-        doc = await self.db.quarter_plans.find_one({"plan_id": plan_id})
-        if not doc:
-            return None
-
-        plan = QuarterPlanModel(**doc)
-        quarter_id = plan.quarter_id
-
-        # Supersede any currently active plan
-        await self.db.quarter_plans.update_many(
-            {"quarter_id": quarter_id, "status": "approved"},
-            {"$set": {"status": "superseded"}},
-        )
-
-        # Create the goals in database
-        priority_to_goal_id = {}
-        for g_prop in plan.goals:
-            goal = await task_service.create_goal(
-                quarter_id=quarter_id,
-                priority=g_prop.priority,
-                title=g_prop.title,
-                description=g_prop.description or "",
-            )
-            priority_to_goal_id[g_prop.priority] = goal.goal_id
-
-        # Create the tasks in database
-        quarter_doc = await self.db.quarters.find_one({"quarter_id": quarter_id})
-        start_date = quarter_doc.get("start_date") if quarter_doc else cal.format_date(cal.today_local())
-
-        for t_prop in plan.tasks:
-            tier_map = {"MUST": "Must Do", "SHOULD": "Should Do", "ROUTINE": "Routine"}
-            await task_service.create_task(
-                period_id=quarter_id,
-                title=t_prop.title,
-                period_type="SURPLUS" if "SURPLUS" in quarter_id.upper() else ("Q4" if "Q4" in quarter_id.upper() else ("Q3" if "Q3" in quarter_id.upper() else ("Q2" if "Q2" in quarter_id.upper() else "Q1"))),
-                tier=tier_map.get(t_prop.category, "Must Do"),
-                target_date=t_prop.target_date or start_date,
-                deadline=t_prop.deadline,
-                estimated_minutes=t_prop.estimated_minutes,
-                subtasks=t_prop.subtasks,
-                status="Not started",
-            )
-
-        # Mark plan approved
-        plan.status = "approved"
-        plan.approved_at = datetime.utcnow()
-        plan.approval_notes = approval_notes
-
-        await self.db.quarter_plans.replace_one({"plan_id": plan_id}, plan.model_dump())
-
-        # Update Quarter record
-        await self.db.quarters.update_one(
-            {"quarter_id": quarter_id},
-            {"$set": {"active_plan_id": plan_id, "plan_version": plan.version}},
-        )
-
-        logger.info(f"Quarter plan {plan_id} approved and materialized.")
-        return plan
 
     async def get_active_plan(self, quarter_id: str) -> Optional[QuarterPlanModel]:
         doc = await self.db.quarter_plans.find_one({"quarter_id": quarter_id, "status": "approved"})

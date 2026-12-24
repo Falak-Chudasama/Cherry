@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
-  Sparkles,
   Plus,
   Trash2,
-  Undo2,
   Loader2,
   CheckSquare,
   Square,
@@ -100,11 +98,6 @@ export const TaskDrawer: React.FC = () => {
   }>({ left: 0, top: 0, width: 0, height: 0, opacity: 0 });
   const [isStatusReady, setIsStatusReady] = useState(false);
 
-  // AI refinement states
-  const [showAiRefine, setShowAiRefine] = useState(false);
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [isAiGenerating, setIsAiGenerating] = useState(false);
-  const [previousDraft, setPreviousDraft] = useState<any | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [activeDayPickerIdx, setActiveDayPickerIdx] = useState<number | null>(null);
@@ -177,9 +170,6 @@ export const TaskDrawer: React.FC = () => {
     if (!isTaskDrawerOpen) return;
 
     setShowDeleteConfirm(false);
-    setShowAiRefine(false);
-    setPreviousDraft(null);
-    setAiPrompt('');
     setActiveDayPickerIdx(null);
     setSubtaskAnchorDay(null);
     setTaskAnchorDay(null);
@@ -432,76 +422,6 @@ export const TaskDrawer: React.FC = () => {
       return `D${days[0]}–${days[days.length - 1]}`;
     }
     return `D${days.join(', ')}`;
-  };
-
-  // AI Refinement
-  const handleAiRefine = async () => {
-    if (!aiPrompt.trim()) return;
-    setIsAiGenerating(true);
-    playEnter();
-
-    setPreviousDraft({
-      title,
-      description,
-      tier,
-      subtasks: JSON.parse(JSON.stringify(subtasks)),
-    });
-
-    try {
-      const refined = await api.refineTaskWithAi({
-        prompt: aiPrompt,
-        current_draft: {
-          title,
-          description,
-          tier,
-          subtasks,
-          period_id: periodId,
-          period_type: periodType,
-        },
-        period_id: periodId,
-        period_type: periodType,
-      });
-
-      if (refined.title) setTitle(refined.title);
-      if (refined.description) setDescription(refined.description);
-      if (refined.subtasks && Array.isArray(refined.subtasks)) {
-        setSubtasks(
-          refined.subtasks.map((st: any, i: number) => {
-            const start = st.start_day ?? 1;
-            const end = st.end_day ?? totalDays;
-            const days = Array.from({ length: end - start + 1 }, (_, k) => start + k);
-            return {
-              id: st.subtask_id || `st-${i}`,
-              title: st.title || '',
-              start_day: start,
-              end_day: end,
-              selected_days: days,
-              is_completed: false,
-            };
-          })
-        );
-      }
-      toast('success', 'Subtasks generated with AI');
-      setAiPrompt('');
-      setShowAiRefine(false);
-      playNotification();
-    } catch (err: any) {
-      playFailed();
-      toast('error', `AI Refinement failed: ${err.message}`);
-    } finally {
-      setIsAiGenerating(false);
-    }
-  };
-
-  const handleUndoAi = () => {
-    if (!previousDraft) return;
-    setTitle(previousDraft.title);
-    setDescription(previousDraft.description);
-    setTier(previousDraft.tier || 'Must Do');
-    setSubtasks(previousDraft.subtasks);
-    setPreviousDraft(null);
-    playBack();
-    toast('info', 'Reverted AI changes');
   };
 
   // Save / Update Task
@@ -945,67 +865,6 @@ export const TaskDrawer: React.FC = () => {
                     </div>
                   );
                 })}
-              </div>
-            )}
-          </div>
-
-          {/* 7. AI Assistant Helper */}
-          <div className="pt-3 border-t border-black/[0.05] dark:border-white/[0.08] space-y-2">
-            {!showAiRefine ? (
-              <button
-                type="button"
-                onClick={() => {
-                  playScroll();
-                  setShowAiRefine(true);
-                }}
-                className="whitespace-nowrap flex items-center gap-1.5 text-xs font-medium text-stone-500 hover:text-cherry-flesh dark:hover:text-cherry-blush transition py-1"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-cherry-flesh shrink-0" />
-                <span>Break down with AI</span>
-              </button>
-            ) : (
-              <div className="p-3.5 rounded-2xl bg-white dark:bg-stone-900/80 border border-cherry-500/20 space-y-2.5 animate-scale-in">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-cherry-flesh shrink-0" />
-                    <span>AI Subtask Generator</span>
-                  </span>
-                  {previousDraft && (
-                    <button
-                      type="button"
-                      onClick={handleUndoAi}
-                      className="whitespace-nowrap text-xs text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1"
-                    >
-                      <Undo2 className="h-3 w-3" />
-                      <span>Undo</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={aiPrompt}
-                    onChange={(e) => setAiPrompt(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAiRefine();
-                      }
-                    }}
-                    placeholder="e.g. Split into research, draft, review..."
-                    disabled={isAiGenerating}
-                    className="flex-1 px-3.5 py-2 rounded-xl bg-stone-100 dark:bg-stone-800 text-xs focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAiRefine}
-                    disabled={!aiPrompt.trim() || isAiGenerating}
-                    className="whitespace-nowrap px-4 py-2 rounded-xl bg-cherry-flesh hover:bg-cherry-700 text-white font-semibold text-xs disabled:opacity-40 transition shrink-0"
-                  >
-                    {isAiGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Generate'}
-                  </button>
-                </div>
               </div>
             )}
           </div>

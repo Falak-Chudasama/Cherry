@@ -26,11 +26,7 @@ async def test_zero_raw_lemon_persistence(monkeypatch):
     async def mock_lemon_summary(d):
         return raw_lemon
 
-    async def mock_ai_none(*args, **kwargs):
-        return None
-
     monkeypatch.setattr("app.services.feedback_service.lemon_adapter.get_activity_summary", mock_lemon_summary)
-    monkeypatch.setattr("app.services.feedback_service.basket_adapter.chat_completion", mock_ai_none)
 
     summary = await feedback_service.generate_daily_feedback("2026-11-15")
 

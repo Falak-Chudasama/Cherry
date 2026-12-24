@@ -3,12 +3,11 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Moon,
   Sun,
-  Sparkles,
   BookOpen,
 } from 'lucide-react';
 import { useTheme } from '../ui/ThemeProvider';
 import { useEcosystem } from '../../context/EcosystemContext';
-import { playEnter, playPageNav } from '../../lib/sound';
+import { playPageNav } from '../../lib/sound';
 import { NAV_ROUTES } from '../../lib/routes';
 
 export function Header() {
@@ -17,7 +16,6 @@ export function Header() {
   const navigate = useNavigate();
   const {
     activePeriodType,
-    openAiDrawer,
   } = useEcosystem();
 
   const navContainerRef = useRef<HTMLDivElement>(null);
@@ -148,13 +146,13 @@ export function Header() {
             </div>
           </nav>
 
-          {/* Global Utility Cluster: Basket Notes, + New Task, Ask AI, Theme Toggle */}
+          {/* Global Utility Cluster: Notes & Theme Toggle */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Basket Notes & Commands Utility Link */}
+            {/* Notes Utility Link */}
             <NavLink
               to="/notes"
               onClick={() => playPageNav()}
-              title="Basket Notes & Commands"
+              title="Notes"
               className={({ isActive }) =>
                 `focus-ring flex h-8 w-8 items-center justify-center rounded-full transition ${
                   isActive
@@ -165,24 +163,6 @@ export function Header() {
             >
               <BookOpen className="h-4 w-4" />
             </NavLink>
-
-            {/* Ask AI Button */}
-            <button
-              type="button"
-              onClick={() => {
-                playEnter();
-                openAiDrawer();
-              }}
-              className={`focus-ring flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                location.pathname === '/chat'
-                  ? 'bg-cherry-500/15 text-cherry-700 dark:text-cherry-300 border-cherry-500/35'
-                  : 'bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 border-stone-200 dark:border-stone-700'
-              }`}
-              title="Ask Cherry AI (/ or Ctrl+K)"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-cherry-flesh dark:text-cherry-blush" />
-              <span>AI</span>
-            </button>
 
             <div className="h-4 w-px bg-stone-200 dark:bg-stone-700 mx-0.5" aria-hidden="true" />
 
@@ -262,17 +242,6 @@ export function Header() {
           >
             <BookOpen className="h-4 w-4" />
           </NavLink>
-          <button
-            type="button"
-            onClick={() => {
-              playEnter();
-              openAiDrawer();
-            }}
-            className="p-1.5 rounded-full text-stone-600 dark:text-stone-300"
-            aria-label="Ask AI"
-          >
-            <Sparkles className="h-4 w-4 text-cherry-flesh" />
-          </button>
           <button
             type="button"
             onClick={toggleTheme}

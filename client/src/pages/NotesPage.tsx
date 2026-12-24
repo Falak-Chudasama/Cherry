@@ -3,8 +3,6 @@ import {
   Plus,
   Trash2,
   BookOpen,
-  ToggleLeft,
-  ToggleRight,
   Search,
   Check,
   X,
@@ -15,13 +13,11 @@ import { api } from '../lib/api';
 import { playEnter, playNotification, playFailed, playBack, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useEcosystem } from '../context/EcosystemContext';
-import { PersonalNote, Command } from '../types';
+import { PersonalNote } from '../types';
 import { MarkdownRenderer } from '../components/ui/MarkdownRenderer';
 
 export const NotesPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'notes' | 'commands'>('notes');
   const [notes, setNotes] = useState<PersonalNote[]>([]);
-  const [commands, setCommands] = useState<Command[]>([]);
 
   // Search & Filtering
   const [searchQuery, setSearchQuery] = useState('');
@@ -37,17 +33,11 @@ export const NotesPage: React.FC = () => {
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
   const [isSavingNote, setIsSavingNote] = useState(false);
 
-  // Command form
-  const [cmdName, setCmdName] = useState('');
-  const [cmdContent, setCmdContent] = useState('');
-  const [isSavingCmd, setIsSavingCmd] = useState(false);
-
   const { push: toast } = useToast();
   const { workspaceRevision, bumpWorkspaceRevision } = useEcosystem();
 
   useEffect(() => {
     loadNotes();
-    loadCommands();
   }, [workspaceRevision]);
 
   const loadNotes = async () => {
@@ -56,15 +46,6 @@ export const NotesPage: React.FC = () => {
       setNotes(data || []);
     } catch (err) {
       console.debug('Failed to load notes', err);
-    }
-  };
-
-  const loadCommands = async () => {
-    try {
-      const data = await api.listCommands();
-      setCommands(data || []);
-    } catch (err) {
-      console.debug('Failed to load commands', err);
     }
   };
 
@@ -114,14 +95,14 @@ export const NotesPage: React.FC = () => {
           content: drawerContent.trim(),
           tags,
         });
-        toast('success', 'Note updated and synced with Basket.');
+        toast('success', 'Note updated.');
       } else {
         await api.createNote({
           title: drawerTitle.trim(),
           content: drawerContent.trim(),
           tags,
         });
-        toast('success', 'Note saved and synced with Basket.');
+        toast('success', 'Note saved.');
       }
 
       playNotification();
@@ -150,79 +131,6 @@ export const NotesPage: React.FC = () => {
     }
   };
 
-  const handleCreateCommand = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cmdName.trim() || !cmdContent.trim() || isSavingCmd) return;
-
-    setIsSavingCmd(true);
-    playEnter();
-    try {
-      await api.createCommand({
-        name: cmdName.trim(),
-        content: cmdContent.trim(),
-        is_active: true,
-      });
-      setCmdName('');
-      setCmdContent('');
-      playNotification();
-      toast('success', 'Standing command created and synced to Basket!');
-      bumpWorkspaceRevision();
-    } catch {
-      playFailed();
-      toast('error', 'Failed to save command.');
-    } finally {
-      setIsSavingCmd(false);
-    }
-  };
-
-  const handleToggleCommand = async (cmd: Command) => {
-    playEnter();
-    try {
-      await api.updateCommand(cmd.command_id, {
-        is_active: !cmd.is_active,
-      });
-      playNotification();
-      bumpWorkspaceRevision();
-    } catch {
-      playFailed();
-      toast('error', 'Failed to toggle command.');
-    }
-  };
-
-  const handleDeleteCommand = async (commandId: string) => {
-    playBack();
-    try {
-      await api.deleteCommand(commandId);
-      toast('info', 'Command deleted from Basket.');
-      bumpWorkspaceRevision();
-    } catch {
-      playFailed();
-      toast('error', 'Failed to delete command.');
-    }
-  };
-
-  // Keyboard navigation for sub-menu [Notes | Commands]
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (isNoteDrawerOpen) return;
-      const target = e.target as HTMLElement | null;
-      const isEditingText =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable);
-      if (isEditingText) return;
-
-      if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-        e.preventDefault();
-        playScroll();
-        setActiveTab((prev) => (prev === 'notes' ? 'commands' : 'notes'));
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isNoteDrawerOpen]);
-
   // Derive unique tags
   const allTags = Array.from(new Set(notes.flatMap((n) => n.tags || [])));
 
@@ -240,48 +148,15 @@ export const NotesPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
-      {/* Header and Top Segmented Toggle */}
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-black/5 dark:border-white/10 pb-4">
         <h1 className="font-display text-2xl font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
-          Notes
+          Notes ({notes.length})
         </h1>
-
-        {/* Tab Toggle */}
-        <div className="flex items-center p-1 rounded-2xl glass-card border border-black/5 dark:border-white/10 self-start sm:self-center">
-          <button
-            type="button"
-            onClick={() => {
-              playScroll();
-              setActiveTab('notes');
-            }}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
-              activeTab === 'notes'
-                ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs font-bold'
-                : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
-            }`}
-          >
-            Notes ({notes.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playScroll();
-              setActiveTab('commands');
-            }}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
-              activeTab === 'commands'
-                ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 shadow-2xs font-bold'
-                : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
-            }`}
-          >
-            Commands ({commands.length})
-          </button>
-        </div>
       </div>
 
-      {/* TAB 1: NOTES (FULL WIDTH) */}
-      {activeTab === 'notes' && (
-        <div className="space-y-6">
+      {/* NOTES (FULL WIDTH) */}
+      <div className="space-y-6">
           {/* Search, Filter Pills & + New Note Button Row */}
           <div className="glass-panel p-4 rounded-2xl border border-black/5 dark:border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-soft">
             <div className="relative flex-1">
@@ -405,104 +280,6 @@ export const NotesPage: React.FC = () => {
             </div>
           )}
         </div>
-      )}
-
-      {/* TAB 2: STANDING COMMANDS */}
-      {activeTab === 'commands' && (
-        <div className="space-y-6">
-          {/* Add Command Form */}
-          <div className="glass-card rounded-2xl p-4 sm:p-5 border border-black/5 dark:border-white/10 space-y-3 shadow-soft">
-            <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 uppercase tracking-wider">
-              New Command
-            </h3>
-            <form onSubmit={handleCreateCommand} className="space-y-2.5">
-              <input
-                type="text"
-                value={cmdName}
-                onChange={(e) => setCmdName(e.target.value)}
-                placeholder="Command Name / Identifier (e.g. Markdown Output Format)..."
-                className="w-full px-3.5 py-2 rounded-xl glass-card text-xs focus-ring"
-              />
-              <textarea
-                rows={2}
-                value={cmdContent}
-                onChange={(e) => setCmdContent(e.target.value)}
-                placeholder="Instruction for Cherry AI (e.g. Always structure diagnostics responses in markdown tables)..."
-                className="w-full px-3.5 py-2 rounded-xl glass-card text-xs focus-ring"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={!cmdName.trim() || !cmdContent.trim() || isSavingCmd}
-                  className="px-4 py-2 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-bold disabled:opacity-40 transition shadow-xs"
-                >
-                  {isSavingCmd ? 'Saving...' : 'Add Command'}
-                </button>
-              </div>
-            </form>
-          </div>
-
-          {/* Commands List */}
-          <div className="space-y-3">
-            {commands.length === 0 ? (
-              <div className="text-center py-12 glass-card rounded-2xl p-6 text-xs text-stone-400">
-                No standing commands configured.
-              </div>
-            ) : (
-              commands.map((cmd) => (
-                <div
-                  key={cmd.command_id}
-                  className="glass-card rounded-2xl p-4 border border-black/5 dark:border-white/10 flex items-start justify-between gap-4 shadow-soft"
-                >
-                  <div className="space-y-1 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-stone-900 dark:text-stone-100">
-                        {cmd.name || 'Standing Instruction'}
-                      </span>
-                      <span
-                        className={`text-micro font-mono font-bold px-2 py-0.5 rounded-full uppercase ${
-                          cmd.is_active
-                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                            : 'bg-stone-200 dark:bg-stone-800 text-stone-500'
-                        }`}
-                      >
-                        {cmd.is_active ? 'Active' : 'Disabled'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-stone-600 dark:text-stone-400 font-mono">
-                      {cmd.content}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleCommand(cmd)}
-                      className="p-1 text-stone-500 hover:text-stone-900 dark:hover:text-white transition"
-                      title={cmd.is_active ? 'Disable command' : 'Enable command'}
-                    >
-                      {cmd.is_active ? (
-                        <ToggleRight className="h-5 w-5 text-emerald-500" />
-                      ) : (
-                        <ToggleLeft className="h-5 w-5 text-stone-400" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCommand(cmd.command_id)}
-                      className="p-1 text-stone-400 hover:text-rose-500 transition"
-                      title="Delete command"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Slide-Over Note Editor Drawer */}
       {isNoteDrawerOpen && (

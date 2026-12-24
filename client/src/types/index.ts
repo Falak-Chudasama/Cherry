@@ -3,21 +3,6 @@ export type TaskCategory = "ROUTINE" | "MUST" | "SHOULD";
 export type TaskTier = "Must Do" | "Should Do" | "Routine";
 export type PeriodType = "Q1" | "Q2" | "Q3" | "Q4" | "SURPLUS";
 
-export type CardType =
-  | "text"
-  | "task_list_card"
-  | "plan_composer"
-  | "task_composer"
-  | "query_result"
-  | "action_confirm"
-  | "action_result"
-  | "quarter_plan_proposal"
-  | "todo_draft"
-  | "focus_control"
-  | "feedback_report"
-  | "quarantine_control"
-  | "accountability_status";
-
 export interface Subtask {
   subtask_id: string;
   task_id?: string;
@@ -185,34 +170,6 @@ export interface Violation {
   timestamp: string;
 }
 
-export interface Command {
-  command_id: string;
-  application: string;
-  name: string;
-  content: string;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ChatMessage {
-  message_id?: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  card_type?: CardType;
-  card_data?: any;
-  created_at?: string;
-}
-
-export interface ConversationSummary {
-  conversation_id: string;
-  session_id?: string;
-  title: string;
-  message_count?: number;
-  preview?: string;
-  updated_at: string;
-}
-
 export interface PomodoroSession {
   session_id: string;
   date_str: string;
@@ -302,7 +259,6 @@ export interface QuarterPlan {
 export interface SystemHealth {
   status: string;
   mongodb: boolean;
-  basket: boolean;
   lemon: boolean;
   timestamp: string;
 }
