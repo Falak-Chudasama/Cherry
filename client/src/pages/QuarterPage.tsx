@@ -13,12 +13,12 @@ import {
   ChevronLeft,
   ChevronRight,
   RotateCcw,
-  Lock,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { parsePeriodMeta, getBoundedAdjacentPeriods } from '../lib/calendar';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
+import { useTheme } from '../components/ui/ThemeProvider';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import { Task, KanbanStatus, TaskTier, PeriodType } from '../types';
@@ -84,6 +84,7 @@ export const QuarterPage: React.FC = () => {
   }, [todayStr, periodMeta]);
 
   const { push: toast } = useToast();
+  const { isDark } = useTheme();
   const periodCacheRef = useRef<Record<string, Task[]>>({});
   const lastRevisionRef = useRef<number>(workspaceRevision);
   const lastPeriodRef = useRef<string>(currentPeriodId);
@@ -99,12 +100,29 @@ export const QuarterPage: React.FC = () => {
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<KanbanStatus | null>(null);
 
+  const dayColors = useMemo(() => {
+    const defaultPillHex = isDark ? '#F5F5F4' : '#1C1917';
+    const map: Record<string, string> = { ALL: defaultPillHex };
+    for (const d of periodMeta.days) {
+      map[String(d.dayNum)] = todayDayNum === d.dayNum ? '#FF5252' : defaultPillHex;
+    }
+    return map;
+  }, [periodMeta.days, todayDayNum, isDark]);
+
   const {
     containerRef: dayFilterContainerRef,
     setItemRef: setDayFilterItemRef,
-    style: dayPillStyle,
-    isReady: isDayPillReady,
-  } = useSlidingIndicator(String(selectedDayFilter), [periodMeta.days.length, currentPeriodId]);
+    pillStyle: dayPillStyle,
+    activeDisplayKey: dayDisplayKey,
+    getItemTextStyle: getDayTextStyle,
+  } = useSlidingIndicator(String(selectedDayFilter), {
+    deps: [periodMeta.days.length, currentPeriodId],
+    itemColors: dayColors,
+    onSelect: (key) => {
+      playScroll();
+      handleSelectDayFilter(key === 'ALL' ? 'ALL' : Number(key));
+    },
+  });
 
   const handleSelectDayFilter = (val: number | 'ALL') => {
     hasUserSelectedDayRef.current = true;
@@ -473,21 +491,15 @@ export const QuarterPage: React.FC = () => {
             </button>
 
             {!isActiveQuarter && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleJumpToCurrentQuarter}
-                  className="focus-ring h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold bg-cherry-500/10 text-cherry-700 dark:text-cherry-300 border border-cherry-500/25 hover:bg-cherry-500/15 transition-colors cursor-pointer"
-                  title={`Return to active quarter (${activeQuarterId})`}
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Go to Current</span>
-                </button>
-                <span className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-medium text-stone-500 dark:text-stone-400 bg-stone-100 dark:bg-[#222220]">
-                  <Lock className="h-3 w-3" />
-                  <span>Read-only</span>
-                </span>
-              </>
+              <button
+                type="button"
+                onClick={handleJumpToCurrentQuarter}
+                className="focus-ring h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold bg-cherry-500/10 text-cherry-700 dark:text-cherry-300 border border-cherry-500/25 hover:bg-cherry-500/15 transition-colors cursor-pointer"
+                title={`Return to active quarter (${activeQuarterId})`}
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Go to Current</span>
+              </button>
             )}
           </div>
 
@@ -590,32 +602,21 @@ export const QuarterPage: React.FC = () => {
           className="relative inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
         >
           <div
-            className={`absolute top-0 left-0 rounded-full pointer-events-none ${
-              selectedDayFilter === todayDayNum
-                ? 'bg-cherry-flesh'
-                : 'bg-stone-900 dark:bg-stone-100'
-            } ${
-              isDayPillReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-            }`}
-            style={{
-              transform: `translate3d(${dayPillStyle.left}px, ${dayPillStyle.top}px, 0)`,
-              width: `${dayPillStyle.width}px`,
-              height: `${dayPillStyle.height}px`,
-              opacity: dayPillStyle.opacity,
-              willChange: 'transform, width',
-            }}
+            className="absolute top-0 left-0 rounded-full pointer-events-none"
+            style={dayPillStyle}
             aria-hidden="true"
           />
 
           <button
             type="button"
             ref={setDayFilterItemRef('ALL')}
+            style={getDayTextStyle('ALL', isDark ? '#1C1917' : '#FFFFFF', isDark ? '#F5F5F4' : '#000000')}
             onClick={() => {
               playScroll();
               handleSelectDayFilter('ALL');
             }}
-            className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold transition-colors duration-200 select-none ${
-              selectedDayFilter === 'ALL'
+            className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold transition-colors duration-300 ease-out select-none ${
+              dayDisplayKey === 'ALL'
                 ? 'text-white dark:text-stone-900'
                 : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'
             }`}
@@ -624,18 +625,21 @@ export const QuarterPage: React.FC = () => {
           </button>
 
           {periodMeta.days.map((d) => {
-            const isSelected = selectedDayFilter === d.dayNum;
+            const key = String(d.dayNum);
+            const isSelected = dayDisplayKey === key;
             const isToday = todayDayNum === d.dayNum;
+            const activeHex = isToday ? '#FFFFFF' : isDark ? '#1C1917' : '#FFFFFF';
             return (
               <button
                 key={d.dayNum}
                 type="button"
-                ref={setDayFilterItemRef(String(d.dayNum))}
+                ref={setDayFilterItemRef(key)}
+                style={getDayTextStyle(key, activeHex, isDark ? '#F5F5F4' : '#000000')}
                 onClick={() => {
                   playScroll();
                   handleSelectDayFilter(d.dayNum);
                 }}
-                className={`relative z-10 h-7 px-3 rounded-full text-xs font-semibold font-mono transition-colors duration-200 select-none ${
+                className={`relative z-10 h-7 px-3 rounded-full text-xs font-semibold font-mono transition-colors duration-300 ease-out select-none ${
                   isSelected
                     ? isToday
                       ? 'text-white'

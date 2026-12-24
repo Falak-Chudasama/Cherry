@@ -11,11 +11,12 @@ import {
 import { api } from '../lib/api';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
+import { useTheme } from '../components/ui/ThemeProvider';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
 import { Task, KanbanStatus, TaskTier } from '../types';
 
-const TIER_FILTERS = ['ALL', 'Must Do', 'Should Do', 'Routine'] as const;
+const TIER_FILTERS = ['ALL', 'Routine', 'Must Do', 'Should Do'] as const;
 
 export const DayPage: React.FC = () => {
   const {
@@ -29,6 +30,7 @@ export const DayPage: React.FC = () => {
   } = useEcosystem();
 
   const { push: toast } = useToast();
+  const { isDark } = useTheme();
   const [tasks, setTasks] = useState<Task[]>(() => cachedDayTasks || []);
   const [loading, setLoading] = useState(() => !cachedDayTasks || cachedDayTasks.length === 0);
   const [tierFilter, setTierFilter] = useState<(typeof TIER_FILTERS)[number]>('ALL');
@@ -36,9 +38,21 @@ export const DayPage: React.FC = () => {
   const {
     containerRef: tierContainerRef,
     setItemRef: setTierItemRef,
-    style: tierPillStyle,
-    isReady: isTierReady,
-  } = useSlidingIndicator(tierFilter);
+    pillStyle: tierPillStyle,
+    activeDisplayKey: tierDisplayKey,
+    getItemTextStyle: getTierTextStyle,
+  } = useSlidingIndicator(tierFilter, {
+    itemColors: {
+      ALL: '#FF5252',
+      Routine: '#9333EA',
+      'Must Do': '#F43F5E',
+      'Should Do': '#F97316',
+    },
+    onSelect: (key) => {
+      playScroll();
+      setTierFilter(key as (typeof TIER_FILTERS)[number]);
+    },
+  });
 
   const [delayedSortMap, setDelayedSortMap] = useState<
     Record<string, { sortStatus: KanbanStatus; expireAt: number }>
@@ -613,37 +627,30 @@ export const DayPage: React.FC = () => {
           className="relative inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
         >
           <div
-            className={`absolute top-0 left-0 rounded-full bg-cherry-flesh pointer-events-none ${
-              isTierReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-            }`}
-            style={{
-              transform: `translate3d(${tierPillStyle.left}px, ${tierPillStyle.top}px, 0)`,
-              width: `${tierPillStyle.width}px`,
-              height: `${tierPillStyle.height}px`,
-              opacity: tierPillStyle.opacity,
-              willChange: 'transform, width',
-            }}
+            className="absolute top-0 left-0 rounded-full pointer-events-none"
+            style={tierPillStyle}
             aria-hidden="true"
           />
 
           {TIER_FILTERS.map((t) => {
-            const isSelected = tierFilter === t;
+            const isSelected = tierDisplayKey === t;
             return (
               <button
                 key={t}
                 type="button"
                 ref={setTierItemRef(t)}
+                style={getTierTextStyle(t, '#FFFFFF', isDark ? '#F5F5F4' : '#000000')}
                 onClick={() => {
                   playScroll();
                   setTierFilter(t);
                 }}
-                className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold transition-colors duration-200 select-none ${
+                className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold transition-colors duration-300 ease-out select-none ${
                   isSelected
                     ? 'text-white'
                     : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'
                 }`}
               >
-                {t === 'ALL' ? 'All Tiers' : t}
+                {t === 'ALL' ? 'All' : t}
               </button>
             );
           })}

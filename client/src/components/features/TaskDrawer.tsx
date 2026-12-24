@@ -15,11 +15,11 @@ import {
   CircleDot,
   Play,
   CheckCircle2,
-  Lock,
 } from 'lucide-react';
 import { useEcosystem } from '../../context/EcosystemContext';
 import { api } from '../../lib/api';
 import { useToast } from '../ui/ToastProvider';
+import { useTheme } from '../ui/ThemeProvider';
 import { playEnter, playBack, playNotification, playFailed, playScroll } from '../../lib/sound';
 import { parsePeriodMeta } from '../../lib/calendar';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
@@ -38,13 +38,13 @@ interface SubtaskItem {
 interface TierOption {
   id: TaskTier;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 }
 
 const TIER_OPTIONS: TierOption[] = [
+  { id: 'Routine', label: 'Routine', icon: Repeat },
   { id: 'Must Do', label: 'Must Do', icon: Flame },
   { id: 'Should Do', label: 'Should Do', icon: Clock },
-  { id: 'Routine', label: 'Routine', icon: Repeat },
 ];
 
 interface StatusOption {
@@ -70,6 +70,7 @@ export const TaskDrawer: React.FC = () => {
   } = useEcosystem();
 
   const { push: toast } = useToast();
+  const { isDark } = useTheme();
 
   const mode = taskDrawerData?.mode || (taskDrawerData?.task?.task_id ? 'edit' : 'create');
   const existingTask = taskDrawerData?.task;
@@ -119,16 +120,44 @@ export const TaskDrawer: React.FC = () => {
   const {
     containerRef: tierContainerRef,
     setItemRef: setTierItemRef,
-    style: tierPillStyle,
-    isReady: isTierReady,
-  } = useSlidingIndicator(tier, [isVisible, shouldRender], shouldRender);
+    pillStyle: tierPillStyle,
+    activeDisplayKey: tierDisplayKey,
+    getItemTextStyle: getTierTextStyle,
+  } = useSlidingIndicator(tier, {
+    deps: [isVisible, shouldRender],
+    enabled: shouldRender,
+    disabled: isReadOnly,
+    itemColors: {
+      Routine: '#9333EA',
+      'Must Do': '#F43F5E',
+      'Should Do': '#F97316',
+    },
+    onSelect: (key) => {
+      playScroll();
+      setTier(key as TaskTier);
+    },
+  });
 
   const {
     containerRef: statusContainerRef,
     setItemRef: setStatusItemRef,
-    style: statusPillStyle,
-    isReady: isStatusReady,
-  } = useSlidingIndicator(status, [isVisible, shouldRender], shouldRender);
+    pillStyle: statusPillStyle,
+    activeDisplayKey: statusDisplayKey,
+    getItemTextStyle: getStatusTextStyle,
+  } = useSlidingIndicator(status, {
+    deps: [isVisible, shouldRender],
+    enabled: shouldRender,
+    disabled: isReadOnly,
+    itemColors: {
+      'Not started': isDark ? '#F5F5F4' : '#1C1917',
+      'In progress': '#0284C7',
+      Done: '#059669',
+    },
+    onSelect: (key) => {
+      playScroll();
+      setStatus(key as KanbanStatus);
+    },
+  });
 
   const periodMeta = parsePeriodMeta(effectivePeriodId);
   const isSurplus = periodMeta.type === 'SURPLUS' || periodType === 'SURPLUS';
@@ -508,12 +537,6 @@ export const TaskDrawer: React.FC = () => {
             <h2 className="text-sm font-bold text-stone-900 dark:text-stone-50 tracking-tight truncate">
               {isReadOnly ? 'Task Details' : mode === 'edit' ? 'Edit Task' : 'New Task'}
             </h2>
-            {isReadOnly && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-100 dark:bg-[#242421] text-stone-500 dark:text-stone-400 shrink-0">
-                <Lock className="h-2.5 w-2.5" />
-                <span>Read-only</span>
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -573,46 +596,40 @@ export const TaskDrawer: React.FC = () => {
                 className="relative grid grid-cols-3 gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
               >
                 <div
-                  className={`absolute top-0 left-0 rounded-full pointer-events-none ${
-                    tier === 'Must Do'
-                      ? 'bg-rose-500'
-                      : tier === 'Should Do'
-                      ? 'bg-orange-500'
-                      : 'bg-purple-600'
-                  } ${
-                    isTierReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-                  }`}
-                  style={{
-                    transform: `translate3d(${tierPillStyle.left}px, ${tierPillStyle.top}px, 0)`,
-                    width: `${tierPillStyle.width}px`,
-                    height: `${tierPillStyle.height}px`,
-                    opacity: tierPillStyle.opacity,
-                    willChange: 'transform, width',
-                  }}
+                  className="absolute top-0 left-0 rounded-full pointer-events-none"
+                  style={tierPillStyle}
                   aria-hidden="true"
                 />
 
                 {TIER_OPTIONS.map((opt) => {
-                  const isSelected = tier === opt.id;
+                  const isSelected = tierDisplayKey === opt.id;
                   const Icon = opt.icon;
+                  const unselectedIconHex =
+                    opt.id === 'Must Do'
+                      ? '#F43F5E'
+                      : opt.id === 'Should Do'
+                      ? '#F97316'
+                      : '#A855F7';
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       disabled={isReadOnly}
                       ref={setTierItemRef(opt.id)}
+                      style={getTierTextStyle(opt.id, '#FFFFFF', isDark ? '#E7E5E4' : '#000000')}
                       onClick={() => {
                         playScroll();
                         setTier(opt.id);
                       }}
-                      className={`relative z-10 h-8 px-2.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 select-none disabled:cursor-default ${
+                      className={`relative z-10 h-8 px-2.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-300 ease-out select-none disabled:cursor-default ${
                         isSelected
                           ? 'text-white'
                           : 'text-black dark:text-stone-200 hover:text-black/75 dark:hover:text-white'
                       }`}
                     >
                       <Icon
-                        className={`h-3.5 w-3.5 shrink-0 ${
+                        style={getTierTextStyle(opt.id, '#FFFFFF', unselectedIconHex)}
+                        className={`h-3.5 w-3.5 shrink-0 transition-colors duration-300 ease-out ${
                           isSelected
                             ? 'text-white'
                             : opt.id === 'Must Do'
@@ -639,30 +656,18 @@ export const TaskDrawer: React.FC = () => {
                 className="relative grid grid-cols-3 gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
               >
                 <div
-                  className={`absolute top-0 left-0 rounded-full pointer-events-none ${
-                    status === 'Done'
-                      ? 'bg-emerald-600'
-                      : status === 'In progress'
-                      ? 'bg-sky-600'
-                      : 'bg-stone-900 dark:bg-stone-100'
-                  } ${
-                    isStatusReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-                  }`}
-                  style={{
-                    transform: `translate3d(${statusPillStyle.left}px, ${statusPillStyle.top}px, 0)`,
-                    width: `${statusPillStyle.width}px`,
-                    height: `${statusPillStyle.height}px`,
-                    opacity: statusPillStyle.opacity,
-                    willChange: 'transform, width',
-                  }}
+                  className="absolute top-0 left-0 rounded-full pointer-events-none"
+                  style={statusPillStyle}
                   aria-hidden="true"
                 />
 
                 {STATUS_OPTIONS.map((opt) => {
-                  const isSelected = status === opt.id;
+                  const isSelected = statusDisplayKey === opt.id;
                   const Icon = opt.icon;
                   const activeText =
                     opt.id === 'Not started' ? 'text-white dark:text-stone-900' : 'text-white';
+                  const activeHex =
+                    opt.id === 'Not started' && isDark ? '#1C1917' : '#FFFFFF';
 
                   return (
                     <button
@@ -670,11 +675,12 @@ export const TaskDrawer: React.FC = () => {
                       type="button"
                       disabled={isReadOnly}
                       ref={setStatusItemRef(opt.id)}
+                      style={getStatusTextStyle(opt.id, activeHex, isDark ? '#E7E5E4' : '#000000')}
                       onClick={() => {
                         playScroll();
                         setStatus(opt.id);
                       }}
-                      className={`relative z-10 h-8 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 select-none disabled:cursor-default ${
+                      className={`relative z-10 h-8 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-300 ease-out select-none disabled:cursor-default ${
                         isSelected
                           ? activeText
                           : 'text-black dark:text-stone-200 hover:text-black/75 dark:hover:text-white'

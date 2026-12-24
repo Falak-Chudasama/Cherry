@@ -18,9 +18,19 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
 
   const activePath = normalizeNavPath(location.pathname);
 
-  const { containerRef, setItemRef, style, isReady } = useSlidingIndicator(activePath, [
-    activePeriodType,
-  ]);
+  const {
+    containerRef,
+    setItemRef,
+    pillStyle,
+    activeDisplayKey,
+    getItemTextStyle,
+  } = useSlidingIndicator(activePath, {
+    deps: [activePeriodType],
+    onSelect: (to) => {
+      playPageNav();
+      navigate(to);
+    },
+  });
 
   return (
     <header className="sticky top-0 z-30 h-14 w-full bg-white dark:bg-[#161615] border-b border-stone-200 dark:border-[#2C2C29]">
@@ -53,29 +63,23 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
           aria-label="Primary Navigation"
         >
           <div
-            className={`absolute top-0 left-0 rounded-full bg-cherry-flesh pointer-events-none ${
-              isReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-            }`}
-            style={{
-              transform: `translate3d(${style.left}px, ${style.top}px, 0)`,
-              width: `${style.width}px`,
-              height: `${style.height}px`,
-              opacity: style.opacity,
-              willChange: 'transform, width',
-            }}
+            className="absolute top-0 left-0 rounded-full bg-cherry-flesh pointer-events-none"
+            style={pillStyle}
             aria-hidden="true"
           />
 
           {NAV_ROUTES.map(({ to, label, icon: Icon }) => {
             const displayLabel =
               to === '/quarter' && activePeriodType === 'SURPLUS' ? 'Surplus' : label;
-            const isRouteActive = activePath === to;
+            const isRouteActive = activeDisplayKey === to;
 
             return (
               <NavLink
                 key={to}
                 to={to}
+                draggable={false}
                 ref={setItemRef(to)}
+                style={getItemTextStyle(to, '#FFFFFF', isDark ? '#F5F5F4' : '#000000')}
                 onClick={(e) => {
                   playPageNav();
                   if (to === '/quarter' && location.search) {
@@ -83,7 +87,7 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
                     navigate('/quarter');
                   }
                 }}
-                className={`relative z-10 focus-ring flex h-7 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-200 ${
+                className={`relative z-10 focus-ring flex h-7 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-300 ease-out ${
                   isRouteActive
                     ? 'text-white'
                     : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'

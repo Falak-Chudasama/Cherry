@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, CheckSquare, Utensils, AlertTriangle, ArrowRight } from 'lucide-react';
 import { useEcosystem, type QuickCaptureTab } from '../../context/EcosystemContext';
 import { useToast } from '../ui/ToastProvider';
+import { useTheme } from '../ui/ThemeProvider';
 import { api } from '../../lib/api';
 import { playEnter, playFailed, playScroll } from '../../lib/sound';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
@@ -20,14 +21,23 @@ export const QuickCaptureModal: React.FC = () => {
   } = useEcosystem();
 
   const { push: toast } = useToast();
+  const { isDark } = useTheme();
   const [activeTab, setActiveTab] = useState<QuickCaptureTab>(quickCaptureTab);
 
   const {
     containerRef: tabContainerRef,
     setItemRef: setTabItemRef,
-    style: tabPillStyle,
-    isReady: isTabReady,
-  } = useSlidingIndicator(activeTab, [isQuickCaptureOpen], isQuickCaptureOpen);
+    pillStyle: tabPillStyle,
+    activeDisplayKey: tabDisplayKey,
+    getItemTextStyle: getTabTextStyle,
+  } = useSlidingIndicator(activeTab, {
+    deps: [isQuickCaptureOpen],
+    enabled: isQuickCaptureOpen,
+    onSelect: (key) => {
+      playScroll();
+      setActiveTab(key as QuickCaptureTab);
+    },
+  });
 
   // Sync internal activeTab with context whenever quickCaptureTab changes
   React.useEffect(() => {
@@ -163,28 +173,21 @@ export const QuickCaptureModal: React.FC = () => {
             className="relative flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
           >
             <div
-              className={`absolute top-0 left-0 rounded-md bg-white dark:bg-[#262623] border border-stone-200 dark:border-[#363631] pointer-events-none ${
-                isTabReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-              }`}
-              style={{
-                transform: `translate3d(${tabPillStyle.left}px, ${tabPillStyle.top}px, 0)`,
-                width: `${tabPillStyle.width}px`,
-                height: `${tabPillStyle.height}px`,
-                opacity: tabPillStyle.opacity,
-                willChange: 'transform, width',
-              }}
+              className="absolute top-0 left-0 rounded-md bg-white dark:bg-[#262623] border border-stone-200 dark:border-[#363631] pointer-events-none"
+              style={tabPillStyle}
               aria-hidden="true"
             />
 
             <button
               type="button"
               ref={setTabItemRef('task')}
+              style={getTabTextStyle('task', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
               onClick={() => {
                 playScroll();
                 setActiveTab('task');
               }}
-              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-200 ${
-                activeTab === 'task'
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+                tabDisplayKey === 'task'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
               }`}
@@ -196,12 +199,13 @@ export const QuickCaptureModal: React.FC = () => {
             <button
               type="button"
               ref={setTabItemRef('diet')}
+              style={getTabTextStyle('diet', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
               onClick={() => {
                 playScroll();
                 setActiveTab('diet');
               }}
-              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-200 ${
-                activeTab === 'diet'
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+                tabDisplayKey === 'diet'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
               }`}
@@ -213,12 +217,13 @@ export const QuickCaptureModal: React.FC = () => {
             <button
               type="button"
               ref={setTabItemRef('violation')}
+              style={getTabTextStyle('violation', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
               onClick={() => {
                 playScroll();
                 setActiveTab('violation');
               }}
-              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-200 ${
-                activeTab === 'violation'
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+                tabDisplayKey === 'violation'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
               }`}

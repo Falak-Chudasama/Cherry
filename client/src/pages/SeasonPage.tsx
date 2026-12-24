@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import { playScroll, playEnter } from '../lib/sound';
 import { HierarchyBreadcrumb } from '../components/layout/HierarchyBreadcrumb';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
+import { useTheme } from '../components/ui/ThemeProvider';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -31,12 +32,16 @@ export const SeasonPage: React.FC = () => {
   const [selectedYear, setSelectedYear] = useState<number>(yearParam);
   const [selectedMonth, setSelectedMonth] = useState<number>(monthParam);
 
+  const { isDark } = useTheme();
   const {
     containerRef: viewContainerRef,
     setItemRef: setViewItemRef,
-    style: viewPillStyle,
-    isReady: isViewReady,
-  } = useSlidingIndicator(viewMode);
+    pillStyle: viewPillStyle,
+    activeDisplayKey: viewDisplayKey,
+    getItemTextStyle: getViewTextStyle,
+  } = useSlidingIndicator(viewMode, {
+    onSelect: (key) => handleToggleView(key as 'season' | 'verse'),
+  });
 
   // Sync state with URL params
   useEffect(() => {
@@ -194,24 +199,17 @@ export const SeasonPage: React.FC = () => {
             className="relative flex items-center p-1 rounded-lg bg-stone-100 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
           >
             <div
-              className={`absolute top-0 left-0 rounded-md bg-white dark:bg-[#282825] border border-stone-200 dark:border-[#3A3A35] pointer-events-none ${
-                isViewReady ? 'transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]' : ''
-              }`}
-              style={{
-                transform: `translate3d(${viewPillStyle.left}px, ${viewPillStyle.top}px, 0)`,
-                width: `${viewPillStyle.width}px`,
-                height: `${viewPillStyle.height}px`,
-                opacity: viewPillStyle.opacity,
-                willChange: 'transform, width',
-              }}
+              className="absolute top-0 left-0 rounded-md bg-white dark:bg-[#282825] border border-stone-200 dark:border-[#3A3A35] pointer-events-none"
+              style={viewPillStyle}
               aria-hidden="true"
             />
             <button
               type="button"
               ref={setViewItemRef('season')}
+              style={getViewTextStyle('season', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
               onClick={() => handleToggleView('season')}
-              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-200 ${
-                viewMode === 'season'
+              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+                viewDisplayKey === 'season'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
               }`}
@@ -221,9 +219,10 @@ export const SeasonPage: React.FC = () => {
             <button
               type="button"
               ref={setViewItemRef('verse')}
+              style={getViewTextStyle('verse', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
               onClick={() => handleToggleView('verse')}
-              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-200 ${
-                viewMode === 'verse'
+              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+                viewDisplayKey === 'verse'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
               }`}
