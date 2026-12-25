@@ -4,7 +4,7 @@ Hierarchy: Day -> Quarter -> Season -> Verse
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from app.core import calendar as cal
 from app.services.calendar_service import calendar_service
 
@@ -14,6 +14,8 @@ router = APIRouter(prefix="/api/calendar", tags=["Calendar"])
 class UpdatePeriodNotesPayload(BaseModel):
     notes: Optional[str] = None
     summary_notes: Optional[str] = None
+    notice_items: Optional[List[Dict[str, Any]]] = None
+    insight_items: Optional[List[Dict[str, Any]]] = None
 
 
 @router.get("/today")
@@ -296,6 +298,8 @@ async def update_period_notes(period_id: str, payload: UpdatePeriodNotesPayload)
             period_id=period_id,
             notes=payload.notes,
             summary_notes=payload.summary_notes,
+            notice_items=payload.notice_items,
+            insight_items=payload.insight_items,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

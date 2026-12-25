@@ -44,23 +44,51 @@ from app.models.task_models import TaskModel, RoutineOccurrenceModel
 logger = logging.getLogger(__name__)
 
 # Tier-scaled percentages (fraction of scale_max)
-MUST_DONE_FRAC = 0.015
-MUST_MISS_FRAC = 0.025
-SHOULD_DONE_FRAC = 0.025
-SHOULD_MISS_FRAC = 0.010
+# Gains diminish as you climb; penalties & decay escalate as you climb.
+MUST_DONE_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.0100,
+    "Reckless": 0.0080,
+    "Soldier": 0.0060,
+    "Professional": 0.0040,
+}
+MUST_MISS_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.0060,
+    "Reckless": 0.0120,
+    "Soldier": 0.0200,
+    "Professional": 0.0300,
+}
+SHOULD_DONE_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.0150,
+    "Reckless": 0.0115,
+    "Soldier": 0.0085,
+    "Professional": 0.0060,
+}
+SHOULD_MISS_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.0030,
+    "Reckless": 0.0060,
+    "Soldier": 0.0100,
+    "Professional": 0.0150,
+}
+
+ROUTINE_ALL_DONE_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.0050,
+    "Reckless": 0.0035,
+    "Soldier": 0.0025,
+    "Professional": 0.0020,
+}
 
 ROUTINE_MISS_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.005,
-    "Reckless": 0.010,
-    "Soldier": 0.015,
-    "Professional": 0.020,
+    "Rogue": 0.0050,
+    "Reckless": 0.0100,
+    "Soldier": 0.0150,
+    "Professional": 0.0250,
 }
 
 NO_LOGIN_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.020,
-    "Reckless": 0.030,
-    "Soldier": 0.040,
-    "Professional": 0.050,
+    "Rogue": 0.0150,
+    "Reckless": 0.0300,
+    "Soldier": 0.0400,
+    "Professional": 0.0600,
 }
 
 QUARTERLY_DECAY_FRAC: Dict[TierName, float] = {
@@ -70,10 +98,20 @@ QUARTERLY_DECAY_FRAC: Dict[TierName, float] = {
     "Professional": 0.100,
 }
 
-ROUTINE_ALL_DONE_FRAC = 0.010
+QK_ZERO_VIOLATION_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.020,
+    "Reckless": 0.040,
+    "Soldier": 0.060,
+    "Professional": 0.100,
+}
 
-QK_ZERO_VIOLATION_FRAC = 0.050
-QK_UNUSED_BONUS_FRAC = 0.025
+# Unused Quarter Key rewards scale higher at lower tiers to aid recovery.
+QK_UNUSED_BONUS_FRAC: Dict[TierName, float] = {
+    "Rogue": 0.035,
+    "Reckless": 0.030,
+    "Soldier": 0.025,
+    "Professional": 0.020,
+}
 
 SEASONAL_RESET_TARGET_FRAC: Dict[TierName, float] = {
     "Professional": 0.70,  # Middle of Soldier (60-80)
@@ -81,6 +119,8 @@ SEASONAL_RESET_TARGET_FRAC: Dict[TierName, float] = {
     "Reckless": 0.15,      # Middle of Rogue (0-30)
 }
 ROGUE_SEASONAL_DECAY_FRAC = 0.070
+
+PERIOD_CLOSE_EVENT_TYPES = {"quarterly_decay", "seasonal_reset", "qk_bonus"}
 
 
 def clamp_rating(rating: float, scale_min: float = 0.0, scale_max: float = 100.0) -> float:
@@ -315,12 +355,14 @@ class RatingService:
         d = cal.parse_date(target_str)
         season_id = cal.get_season_for_day(d)
         _, scale_max = await self._get_season_scale(season_id)
+        profile = await self.get_or_init_profile(epoch_date=target_str)
+        cur_tier = get_tier_for_rating(profile.current_rating, scale_max)
 
         if "must" in tier_l:
-            base_gain = round(MUST_DONE_FRAC * scale_max, 2)
+            base_gain = round(MUST_DONE_FRAC[cur_tier] * scale_max, 2)
             label = "Must Do"
         else:
-            base_gain = round(SHOULD_DONE_FRAC * scale_max, 2)
+            base_gain = round(SHOULD_DONE_FRAC[cur_tier] * scale_max, 2)
             label = "Should Do"
 
         if not was_done and is_done:
@@ -405,7 +447,10 @@ class RatingService:
         has_active_bonus = last_ev is not None and last_ev.get("event_type") == "routine_all_done"
 
         _, scale_max = await self._get_season_scale(season_id)
-        bonus_amt = round(ROUTINE_ALL_DONE_FRAC * scale_max, 2)
+        profile = await self.get_or_init_profile(epoch_date=date_str)
+        cur_tier = get_tier_for_rating(profile.current_rating, scale_max)
+        bonus_frac = ROUTINE_ALL_DONE_FRAC[cur_tier]
+        bonus_amt = round(bonus_frac * scale_max, 2)
 
         if all_done and not has_active_bonus:
             return await self._apply_delta(
@@ -414,20 +459,21 @@ class RatingService:
                 season_id=season_id,
                 event_type="routine_all_done",
                 raw_delta=bonus_amt,
-                description=f"All {routine_total} routine task(s) completed (+1%)",
+                description=f"All {routine_total} routine task(s) completed (+{bonus_frac * 100:g}%)",
                 source_id=source_id,
                 is_overnight=is_overnight,
             )
 
         if not all_done and has_active_bonus:
             revert_amt = float(last_ev["delta"]) if last_ev and last_ev.get("delta", 0) > 0 else bonus_amt
+            revert_pct = round((revert_amt / scale_max) * 100.0, 2) if scale_max > 0 else 0.0
             return await self._apply_delta(
                 date_str=date_str,
                 period_id=period_id,
                 season_id=season_id,
                 event_type="routine_all_uncomplete",
                 raw_delta=-revert_amt,
-                description=f"Reverted all-routines daily bonus (-1%)",
+                description=f"Reverted all-routines daily bonus (-{revert_pct:g}%)",
                 source_id=source_id,
                 is_overnight=is_overnight,
             )
@@ -445,7 +491,9 @@ class RatingService:
         d = cal.parse_date(date_str)
         season_id = cal.get_season_for_day(d)
         _, scale_max = await self._get_season_scale(season_id)
-        penalty = round(QK_ZERO_VIOLATION_FRAC * scale_max, 2)
+        profile = await self.get_or_init_profile(epoch_date=date_str)
+        cur_tier = get_tier_for_rating(profile.current_rating, scale_max)
+        penalty = round(QK_ZERO_VIOLATION_FRAC[cur_tier] * scale_max, 2)
         event_type: RatingEventType = "jp_overage_no_qk" if is_jp_overage else "violation_no_qk"
 
         return await self._apply_delta(
@@ -454,7 +502,7 @@ class RatingService:
             season_id=season_id,
             event_type=event_type,
             raw_delta=-penalty,
-            description=f"0 QK penalty ({reason})",
+            description=f"0 QK penalty ({cur_tier}: {reason})",
             source_id=violation_id,
             is_overnight=False,
         )
@@ -591,12 +639,14 @@ class RatingService:
 
         # 3. Expired Must Do / Should Do tasks
         for t in expired_tasks:
+            cur_profile = await self.get_or_init_profile()
+            cur_tier = get_tier_for_rating(cur_profile.current_rating, scale_max)
             tier_l = (t.tier or "Must Do").lower()
             if "must" in tier_l:
-                loss = round(MUST_MISS_FRAC * scale_max, 2)
+                loss = round(MUST_MISS_FRAC[cur_tier] * scale_max, 2)
                 label = "Must Do"
             else:
-                loss = round(SHOULD_MISS_FRAC * scale_max, 2)
+                loss = round(SHOULD_MISS_FRAC[cur_tier] * scale_max, 2)
                 label = "Should Do"
             await self._apply_delta(
                 date_str=target_str,
@@ -711,17 +761,20 @@ class RatingService:
             )
             events_added += 1
 
-        # 2. Unused QK Bonus (+2.5% per unused QK)
+        # 2. Unused QK Bonus (higher reward at lower tiers: Pro 2.0%, Soldier 2.5%, Reckless 3.0%, Rogue 3.5%)
         if remaining_keys > 0:
-            bonus = round(QK_UNUSED_BONUS_FRAC * remaining_keys * scale_max, 2)
-            pct_label = f"{remaining_keys * 2.5:g}"
+            prof_bonus = await self.get_or_init_profile()
+            bonus_tier = get_tier_for_rating(prof_bonus.current_rating, scale_max)
+            per_key_frac = QK_UNUSED_BONUS_FRAC[bonus_tier]
+            bonus = round(per_key_frac * remaining_keys * scale_max, 2)
+            pct_label = f"{remaining_keys * per_key_frac * 100:g}"
             await self._apply_delta(
                 date_str=target_str,
                 period_id=period_id,
                 season_id=season_id,
                 event_type="qk_bonus",
                 raw_delta=bonus,
-                description=f"{remaining_keys} unused Quarter Key(s) bonus (+{pct_label}%)",
+                description=f"{remaining_keys} unused Quarter Key(s) bonus ({bonus_tier}: +{pct_label}%)",
                 source_id=period_id,
                 is_overnight=True,
             )
@@ -884,19 +937,58 @@ class RatingService:
         query: Dict[str, Any] = {}
         if year is not None:
             query["date_str"] = {"$regex": f"^{year:04d}-"}
+
+        # Aggregate daily net point gains/losses (excluding period-close transitions)
+        daily_net: Dict[str, float] = {}
+        daily_period_delta: Dict[str, float] = {}
+        daily_last_ev: Dict[str, Dict[str, Any]] = {}
+        ev_cursor = self.db.rating_events.find(query).sort([("date_str", 1), ("created_at", 1), ("_id", 1)])
+        async for ev in ev_cursor:
+            d_str = ev["date_str"]
+            delta = float(ev.get("delta", 0.0))
+            if ev.get("event_type") in PERIOD_CLOSE_EVENT_TYPES:
+                daily_period_delta[d_str] = round(daily_period_delta.get(d_str, 0.0) + delta, 2)
+            else:
+                daily_net[d_str] = round(daily_net.get(d_str, 0.0) + delta, 2)
+                daily_last_ev[d_str] = ev
+
+        results_by_date: Dict[str, Dict[str, Any]] = {}
         cursor = self.db.daily_rating_snapshots.find(query).sort("date_str", 1)
-        return [
-            {
-                "date_str": doc["date_str"],
+        async for doc in cursor:
+            d_str = doc["date_str"]
+            results_by_date[d_str] = {
+                "date_str": d_str,
                 "period_id": doc["period_id"],
                 "end_rating": doc["end_rating"],
                 "end_percent": doc["end_percent"],
                 "end_tier": doc["end_tier"],
+                "net_delta": round(daily_net.get(d_str, 0.0), 2),
+                "period_delta": round(daily_period_delta.get(d_str, 0.0), 2),
                 "app_opened": doc.get("app_opened", False),
                 "is_bad_day": doc.get("is_bad_day", False),
+                "is_settled": True,
             }
-            async for doc in cursor
-        ]
+
+        # Include live (unsettled) days that already have daily rating activity (e.g. today)
+        for d_str, last_ev in daily_last_ev.items():
+            if d_str not in results_by_date:
+                season_id = last_ev.get("season_id") or cal.get_season_for_day(cal.parse_date(d_str))
+                _, scale_max = await self._get_season_scale(season_id)
+                end_r = float(last_ev.get("rating_after", 0.0))
+                results_by_date[d_str] = {
+                    "date_str": d_str,
+                    "period_id": last_ev.get("period_id", ""),
+                    "end_rating": end_r,
+                    "end_percent": compute_percent(end_r, scale_max),
+                    "end_tier": last_ev.get("tier_after") or get_tier_for_rating(end_r, scale_max),
+                    "net_delta": round(daily_net.get(d_str, 0.0), 2),
+                    "period_delta": round(daily_period_delta.get(d_str, 0.0), 2),
+                    "app_opened": True,
+                    "is_bad_day": False,
+                    "is_settled": False,
+                }
+
+        return [results_by_date[k] for k in sorted(results_by_date.keys())]
 
     # --- Delayed Recompute (for backlogged offline sync data) ---
 

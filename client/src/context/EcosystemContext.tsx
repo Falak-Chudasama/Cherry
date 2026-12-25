@@ -28,7 +28,7 @@ export interface TaskDrawerData {
   readOnly?: boolean;
 }
 
-export type QuickCaptureTab = 'task' | 'diet' | 'violation';
+export type QuickCaptureTab = 'diet' | 'violation';
 
 export interface HudActiveItem {
   id: string;
@@ -234,10 +234,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
-  const [quickCaptureTab, setQuickCaptureTab] = useState<QuickCaptureTab>('task');
+  const [quickCaptureTab, setQuickCaptureTab] = useState<QuickCaptureTab>('diet');
 
   const openQuickCapture = (tab?: QuickCaptureTab) => {
-    setQuickCaptureTab(tab || 'task');
+    setQuickCaptureTab(tab || 'diet');
     setIsQuickCaptureOpen(true);
   };
 

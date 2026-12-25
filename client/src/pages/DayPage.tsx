@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   CheckSquare,
   Square,
@@ -14,16 +15,17 @@ import {
   KeyRound,
   Check,
   X,
+  Pin,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { isTaskExpiredForToday } from '../lib/calendar';
-import { readCache, cacheKeys } from '../lib/cache';
+import { isTaskExpiredForToday, getTaskDaysLeftBadge } from '../lib/calendar';
+import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useTheme } from '../components/ui/ThemeProvider';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
-import { Task, KanbanStatus, TaskTier } from '../types';
+import { Task, KanbanStatus, TaskTier, PeriodListItem, PeriodSummary } from '../types';
 
 const TIER_FILTERS = ['ALL', 'Routine', 'Must Do', 'Should Do'] as const;
 
@@ -36,6 +38,7 @@ const KANBAN_COLUMNS: Array<{ status: KanbanStatus; label: string }> = [
 export const DayPage: React.FC = () => {
   const {
     todayStr,
+    activeQuarterId,
     openTaskDrawer,
     openQuickCapture,
     isTaskDrawerOpen,
@@ -47,6 +50,30 @@ export const DayPage: React.FC = () => {
     junkPointLimit,
     periodAccountability,
   } = useEcosystem();
+
+  const [periodNotices, setPeriodNotices] = useState<PeriodListItem[]>(() => {
+    const cached = readCache<PeriodSummary>(cacheKeys.periodSummary(activeQuarterId));
+    return cached?.notice_items || [];
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const cached = readCache<PeriodSummary>(cacheKeys.periodSummary(activeQuarterId));
+    if (cached?.notice_items) {
+      setPeriodNotices(cached.notice_items);
+    }
+    api
+      .getPeriodSummary(activeQuarterId)
+      .then((sum) => {
+        if (cancelled) return;
+        writeCache(cacheKeys.periodSummary(activeQuarterId), sum);
+        setPeriodNotices(sum.notice_items || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeQuarterId, workspaceRevision]);
 
   const { push: toast } = useToast();
   const { isDark } = useTheme();
@@ -80,6 +107,8 @@ export const DayPage: React.FC = () => {
   >({});
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<KanbanStatus | null>(null);
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
+  const [dragOverPosition, setDragOverPosition] = useState<'before' | 'after' | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -208,7 +237,11 @@ export const DayPage: React.FC = () => {
     return days.length >= totalDays || days.includes(currentDay);
   };
 
-  const cycleTaskStatus = async (task: Task, e: React.MouseEvent) => {
+  const cycleTaskStatus = async (
+    task: Task,
+    e: React.MouseEvent,
+    directComplete = false
+  ) => {
     e.stopPropagation();
 
     if (task.status === 'Done') {
@@ -221,8 +254,11 @@ export const DayPage: React.FC = () => {
       return;
     }
 
-    const nextStatus: KanbanStatus =
-      task.status === 'Not started' ? 'In progress' : 'Done';
+    const nextStatus: KanbanStatus = directComplete
+      ? 'Done'
+      : task.status === 'Not started'
+      ? 'In progress'
+      : 'Done';
 
     if (
       nextStatus === 'Done' &&
@@ -333,6 +369,10 @@ export const DayPage: React.FC = () => {
       const prioB = getStatusPriority(bEffectiveStatus);
 
       if (prioA !== prioB) return prioA - prioB;
+      const orderDiff = (a.order_index ?? 0) - (b.order_index ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+      const createdDiff = (a.created_at || '').localeCompare(b.created_at || '');
+      if (createdDiff !== 0) return createdDiff;
       return (a.title || '').localeCompare(b.title || '');
     });
   };
@@ -370,13 +410,143 @@ export const DayPage: React.FC = () => {
     return todayTasks;
   }, [tierFilter, routineTasks, mustDoTasks, shouldDoTasks, todayTasks]);
 
+  const clearDragState = () => {
+    setDraggingTaskId(null);
+    setDragOverStatus(null);
+    setDragOverTaskId(null);
+    setDragOverPosition(null);
+  };
+
   const handleKanbanDragStart = (e: React.DragEvent, taskId: string) => {
     e.dataTransfer.setData('text/plain', taskId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggingTaskId(taskId);
   };
 
+  const handleCardDragOver = (
+    e: React.DragEvent,
+    targetTask: Task,
+    mode: 'tier' | 'kanban'
+  ) => {
+    const draggedId = draggingTaskId;
+    if (!draggedId || draggedId === targetTask.task_id) {
+      if (dragOverTaskId) {
+        setDragOverTaskId(null);
+        setDragOverPosition(null);
+      }
+      return;
+    }
+    const draggedTask = tasks.find((t) => t.task_id === draggedId);
+    if (!draggedTask) return;
+
+    const sameStatus = draggedTask.status === targetTask.status;
+    const sameTier =
+      (draggedTask.tier || '').toLowerCase() === (targetTask.tier || '').toLowerCase();
+
+    if (mode === 'tier') {
+      // Keep In progress, Not started, and Done grouped separately
+      if (!sameTier || !sameStatus) {
+        if (dragOverTaskId) {
+          setDragOverTaskId(null);
+          setDragOverPosition(null);
+        }
+        return;
+      }
+    } else if (!sameStatus) {
+      // Cross-column drag in Kanban view: let column drop zone handle status change
+      if (dragOverTaskId) {
+        setDragOverTaskId(null);
+        setDragOverPosition(null);
+      }
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const pos: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (dragOverTaskId !== targetTask.task_id) setDragOverTaskId(targetTask.task_id);
+    if (dragOverPosition !== pos) setDragOverPosition(pos);
+    if (dragOverStatus !== null) setDragOverStatus(null);
+  };
+
+  const persistReorder = async (orderedIds: string[]) => {
+    const indexMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+    const applyOrder = (list: Task[]) =>
+      list.map((t) =>
+        indexMap.has(t.task_id) ? { ...t, order_index: indexMap.get(t.task_id)! } : t
+      );
+    setTasks(applyOrder);
+    setCachedDayTasks(applyOrder);
+    try {
+      await api.reorderTasks(orderedIds);
+    } catch {
+      playFailed();
+      toast('error', 'Failed to save task order.');
+      loadTasks();
+    }
+  };
+
+  const handleCardDrop = async (
+    e: React.DragEvent,
+    targetTask: Task,
+    listTasks: Task[],
+    mode: 'tier' | 'kanban'
+  ) => {
+    const draggedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+    const pos: 'before' | 'after' =
+      dragOverTaskId === targetTask.task_id && dragOverPosition
+        ? dragOverPosition
+        : 'after';
+    clearDragState();
+
+    if (!draggedId || draggedId === targetTask.task_id) return;
+    const draggedTask = tasks.find((t) => t.task_id === draggedId);
+    if (!draggedTask) return;
+
+    const sameStatus = draggedTask.status === targetTask.status;
+    const sameTier =
+      (draggedTask.tier || '').toLowerCase() === (targetTask.tier || '').toLowerCase();
+
+    if (mode === 'tier' && (!sameTier || !sameStatus)) {
+      return;
+    }
+    if (mode === 'kanban' && !sameStatus) {
+      await handleKanbanDrop(e, targetTask.status);
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Reorder strictly within the matching status group while keeping status order intact
+    const groupOrder: KanbanStatus[] = ['In progress', 'Not started', 'Done'];
+    const rebuilt: Task[] = [];
+    for (const st of groupOrder) {
+      const bucket = listTasks.filter((t) => t.status === st);
+      if (st === targetTask.status) {
+        const withoutDragged = bucket.filter((t) => t.task_id !== draggedId);
+        const targetIdx = withoutDragged.findIndex((t) => t.task_id === targetTask.task_id);
+        if (targetIdx === -1) {
+          rebuilt.push(...bucket);
+          continue;
+        }
+        const insertIdx = pos === 'before' ? targetIdx : targetIdx + 1;
+        withoutDragged.splice(insertIdx, 0, draggedTask);
+        rebuilt.push(...withoutDragged);
+      } else {
+        rebuilt.push(...bucket);
+      }
+    }
+
+    playScroll();
+    await persistReorder(rebuilt.map((t) => t.task_id));
+  };
+
   const handleKanbanDragOver = (e: React.DragEvent, status: KanbanStatus) => {
+    const draggedTask = draggingTaskId ? tasks.find((t) => t.task_id === draggingTaskId) : null;
+    if (draggedTask && draggedTask.status === 'Done' && status !== 'Done') return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverStatus !== status) setDragOverStatus(status);
@@ -385,8 +555,7 @@ export const DayPage: React.FC = () => {
   const handleKanbanDrop = async (e: React.DragEvent, targetStatus: KanbanStatus) => {
     e.preventDefault();
     const taskId = e.dataTransfer.getData('text/plain') || draggingTaskId;
-    setDraggingTaskId(null);
-    setDragOverStatus(null);
+    clearDragState();
     if (!taskId) return;
 
     const task = tasks.find((t) => t.task_id === taskId);
@@ -436,25 +605,24 @@ export const DayPage: React.FC = () => {
   };
 
   const getTaskDaysBadge = (task: Task) => {
-    const days =
-      task.scheduled_days ||
-      (task.start_day !== undefined && task.end_day !== undefined
-        ? Array.from({ length: task.end_day - task.start_day + 1 }, (_, i) => task.start_day! + i)
-        : null);
-    if (!days || days.length === 0) return null;
-    const isSurplus = (task.period_id || '').includes('SURPLUS');
-    const tDays = isSurplus ? 3 : 7;
-    if (days.length >= tDays) return null;
-    const label = days.length === 1 ? `D${days[0]}` : `D${days[0]}–${days[days.length - 1]}`;
+    const info = getTaskDaysLeftBadge(task, todayStr);
+    if (!info) return null;
+
+    const toneClass =
+      info.tone === 'overdue' || info.tone === 'urgent'
+        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+        : 'bg-stone-100 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400';
 
     return (
-      <span className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-[#2C2C28] tabular-nums text-[11px] font-medium text-stone-600 dark:text-stone-400 shrink-0 whitespace-nowrap">
-        {label}
+      <span
+        className={`px-2 py-0.5 rounded-md tabular-nums text-[11px] font-medium shrink-0 whitespace-nowrap ${toneClass}`}
+      >
+        {info.label}
       </span>
     );
   };
 
-  const renderTaskCard = (task: Task, draggable = false) => {
+  const renderTaskCard = (task: Task, listTasks: Task[], mode: 'tier' | 'kanban') => {
     const isDone = task.status === 'Done';
     const isInProgress = task.status === 'In progress';
     const isShouldLocked =
@@ -463,32 +631,35 @@ export const DayPage: React.FC = () => {
     const subtasks = task.subtasks || [];
     const doneSubtasks = subtasks.filter((s) => s.is_completed).length;
     const daysBadge = getTaskDaysBadge(task);
+    const isDragging = draggingTaskId === task.task_id;
+    const dropPos = dragOverTaskId === task.task_id ? dragOverPosition : null;
 
     return (
       <div
         key={task.task_id}
-        draggable={draggable && !isDone}
-        onDragStart={draggable && !isDone ? (e) => handleKanbanDragStart(e, task.task_id) : undefined}
-        onDragEnd={
-          draggable && !isDone
-            ? () => {
-                setDraggingTaskId(null);
-                setDragOverStatus(null);
-              }
-            : undefined
-        }
+        draggable
+        onDragStart={(e) => handleKanbanDragStart(e, task.task_id)}
+        onDragOver={(e) => handleCardDragOver(e, task, mode)}
+        onDrop={(e) => handleCardDrop(e, task, listTasks, mode)}
+        onDragEnd={clearDragState}
         onClick={() => openTaskDrawer({ task, mode: 'edit' })}
-        className={`box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none hover:border-stone-300 dark:hover:border-[#464640] ${
+        className={`relative box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none hover:border-stone-300 dark:hover:border-[#464640] ${
           isDone ? 'opacity-65' : ''
-        }`}
+        } ${isDragging ? 'opacity-40' : ''}`}
       >
+        {dropPos === 'before' && (
+          <div className="absolute -top-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+        )}
+        {dropPos === 'after' && (
+          <div className="absolute -bottom-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+        )}
         <div className="space-y-2">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2.5 flex-1 min-w-0">
               <button
                 type="button"
                 disabled={isDone}
-                onClick={(e) => cycleTaskStatus(task, e)}
+                onClick={(e) => cycleTaskStatus(task, e, mode === 'tier')}
                 className={`mt-0.5 transition-colors shrink-0 ${
                   isDone
                     ? 'cursor-default'
@@ -499,6 +670,8 @@ export const DayPage: React.FC = () => {
                     ? 'Completed (locked)'
                     : isShouldLocked
                     ? "Finish today's Must Do tasks before completing Should Do"
+                    : mode === 'tier'
+                    ? 'Mark Done'
                     : 'Cycle status'
                 }
               >
@@ -670,7 +843,7 @@ export const DayPage: React.FC = () => {
               </button>
             </div>
           ) : (
-            taskList.map((task) => renderTaskCard(task, false))
+            taskList.map((task) => renderTaskCard(task, taskList, 'tier'))
           )}
         </div>
       </div>
@@ -742,6 +915,36 @@ export const DayPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Pinned Quarter Notices (only rendered when at least one note exists) */}
+      {periodNotices.length > 0 && (
+        <section className="w-fit max-w-full sm:max-w-md rounded-xl border border-stone-200 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1B1B19] px-5 py-3.5 space-y-2 group">
+          <div className="flex items-center justify-between gap-8">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+              <Pin className="h-3 w-3 text-cherry-flesh shrink-0" />
+              <span>Notes</span>
+            </div>
+            <Link
+              to="/quarter#period-notes"
+              onClick={() => playScroll()}
+              className="text-[11px] font-medium text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 opacity-60 group-hover:opacity-100 transition-opacity shrink-0"
+            >
+              Edit
+            </Link>
+          </div>
+          <ul className="space-y-1.5">
+            {periodNotices.map((n) => (
+              <li
+                key={n.id}
+                className="flex items-start gap-2 text-xs text-stone-800 dark:text-stone-200 leading-relaxed"
+              >
+                <span className="mt-[7px] h-1 w-1 rounded-full bg-stone-400 dark:bg-stone-500 shrink-0" />
+                <span className="break-words min-w-0">{n.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Sliding Tier Filter Bar (+ Must-First hint when active) */}
       <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
         <div
@@ -781,7 +984,7 @@ export const DayPage: React.FC = () => {
         {hasIncompleteMustToday && shouldDoTasks.length > 0 && (
           <span className="rounded-full h-7 px-3 bg-orange-500/10 border border-orange-500/20 inline-flex items-center gap-1.5 text-[11px] font-medium text-orange-600 dark:text-orange-400">
             <Lock className="h-3 w-3 shrink-0" />
-            <span>Finish Must Do tasks to unlock Should Do</span>
+            <span>Must Do first</span>
           </span>
         )}
       </div>
@@ -862,7 +1065,7 @@ export const DayPage: React.FC = () => {
                       Empty
                     </div>
                   ) : (
-                    colTasks.map((task) => renderTaskCard(task, true))
+                    colTasks.map((task) => renderTaskCard(task, colTasks, 'kanban'))
                   )}
                 </div>
               </div>

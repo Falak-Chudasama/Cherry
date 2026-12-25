@@ -231,27 +231,24 @@ export function getBoundedAdjacentPeriods(
   return { prevPeriodId, nextPeriodId };
 }
 
-export function isTaskExpiredForToday(
-  task: {
-    period_id?: string;
-    quarter_id?: string;
-    target_date?: string;
-    scheduled_days?: number[];
+export function getTaskLastDateStr(task: {
+  period_id?: string;
+  quarter_id?: string;
+  target_date?: string;
+  scheduled_days?: number[];
+  start_day?: number;
+  end_day?: number;
+  subtasks?: Array<{
     start_day?: number;
     end_day?: number;
-    subtasks?: Array<{
-      start_day?: number;
-      end_day?: number;
-      scheduled_days?: number[];
-      selected_days?: number[];
-    }>;
-  },
-  todayStr: string
-): boolean {
+    scheduled_days?: number[];
+    selected_days?: number[];
+  }>;
+}): string | null {
   const pid = task.period_id || task.quarter_id;
-  if (!pid) return false;
+  if (!pid) return task.target_date || null;
   const match = pid.match(PERIOD_REGEX);
-  if (!match) return false;
+  if (!match) return task.target_date || null;
 
   const meta = parsePeriodMeta(pid);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -277,10 +274,71 @@ export function isTaskExpiredForToday(
     }
   }
 
-  const lastDateStr =
-    maxDayNum !== null
-      ? dayNumToDateStr(maxDayNum)
-      : task.target_date || dayNumToDateStr(meta.totalDays);
+  return maxDayNum !== null
+    ? dayNumToDateStr(maxDayNum)
+    : task.target_date || dayNumToDateStr(meta.totalDays);
+}
 
+export function diffCalendarDays(fromDateStr: string, toDateStr: string): number {
+  const parseUtc = (s: string) => {
+    const [y, m, d] = s.split('-').map((n) => parseInt(n, 10));
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.round((parseUtc(toDateStr) - parseUtc(fromDateStr)) / 86_400_000);
+}
+
+export function getTaskDaysLeftBadge(
+  task: {
+    status?: string;
+    tier?: string;
+    period_id?: string;
+    quarter_id?: string;
+    target_date?: string;
+    scheduled_days?: number[];
+    start_day?: number;
+    end_day?: number;
+    subtasks?: Array<{
+      start_day?: number;
+      end_day?: number;
+      scheduled_days?: number[];
+      selected_days?: number[];
+    }>;
+  },
+  todayStr: string
+): { label: string; tone: 'overdue' | 'urgent' | 'soon' | 'normal' } | null {
+  if (task.status === 'Done') return null;
+  if ((task.tier || '').toLowerCase().includes('routine')) return null;
+  const lastDateStr = getTaskLastDateStr(task);
+  if (!lastDateStr || !todayStr) return null;
+
+  const diff = diffCalendarDays(todayStr, lastDateStr);
+  if (diff < 0) {
+    const abs = Math.abs(diff);
+    return { label: abs === 1 ? '1 day late' : `${abs} days late`, tone: 'overdue' };
+  }
+  if (diff === 0) return { label: 'Due today', tone: 'urgent' };
+  if (diff === 1) return { label: '1 day left', tone: 'urgent' };
+  return { label: `${diff} days left`, tone: 'normal' };
+}
+
+export function isTaskExpiredForToday(
+  task: {
+    period_id?: string;
+    quarter_id?: string;
+    target_date?: string;
+    scheduled_days?: number[];
+    start_day?: number;
+    end_day?: number;
+    subtasks?: Array<{
+      start_day?: number;
+      end_day?: number;
+      scheduled_days?: number[];
+      selected_days?: number[];
+    }>;
+  },
+  todayStr: string
+): boolean {
+  const lastDateStr = getTaskLastDateStr(task);
+  if (!lastDateStr) return false;
   return lastDateStr < todayStr;
 }

@@ -62,23 +62,23 @@ async def test_rating_task_gains_must_first_and_anticheat(monkeypatch):
         r_locked = await client.put(f"/api/tasks/{should_t.task_id}/status", json={"status": "Done"})
         assert r_locked.status_code == 400
 
-        # 3. Complete Must Do (+1.5 -> 61.5)
+        # 3. Complete Must Do (+0.60 at Soldier -> 60.6)
         r_must = await client.put(f"/api/tasks/{must_t.task_id}/status", json={"status": "Done"})
         assert r_must.status_code == 200
         prof1 = await rating_service.get_or_init_profile()
-        assert prof1.current_rating == 61.5
+        assert prof1.current_rating == 60.6
 
-        # 4. Now Should Do unlocks (+2.5 -> 64.0)
+        # 4. Now Should Do unlocks (+0.85 at Soldier -> 61.45)
         r_should = await client.put(f"/api/tasks/{should_t.task_id}/status", json={"status": "Done"})
         assert r_should.status_code == 200
         prof2 = await rating_service.get_or_init_profile()
-        assert prof2.current_rating == 64.0
+        assert prof2.current_rating == 61.45
 
         # 5. Once Done, task stays Done (reopening blocked to prevent point farming)
         r_undo = await client.put(f"/api/tasks/{must_t.task_id}/status", json={"status": "In progress"})
         assert r_undo.status_code == 400
         prof3 = await rating_service.get_or_init_profile()
-        assert prof3.current_rating == 64.0
+        assert prof3.current_rating == 61.45
 
 
 @pytest.mark.asyncio
@@ -120,21 +120,23 @@ async def test_jp_formula_per_quarter_and_qk_shield(monkeypatch):
     await calendar_service.ensure_season_exists(2026, 12)
     await rating_service.get_or_init_profile(epoch_date="2026-12-01")  # 60.0
 
-    # Configure custom settings while in Q1: capped max 5 QK works, invalid 6 rejected
+    # QK counts are locked (3 Quarter / 1 Surplus); attempting to change them raises ValueError
+    with pytest.raises(ValueError):
+        await settings_service.update_settings(quarter_initial_keys=5)
     with pytest.raises(ValueError):
         await settings_service.update_settings(quarter_initial_keys=6)
+    with pytest.raises(ValueError):
+        await settings_service.update_settings(surplus_initial_keys=2)
 
     await settings_service.update_settings(
         quarter_jp_limit=30.0,
-        quarter_initial_keys=5,
         surplus_jp_limit=15.0,
-        surplus_initial_keys=2,
     )
-    # Q1 (active) must retain initial 50 JP & 3 QK; Q2 (future) gets 30 JP & 5 QK
+    # Q1 (active) must retain initial 50 JP & 3 QK; Q2 (future) gets 30 JP & fixed 3 QK
     q1_doc = await calendar_service.db.quarters.find_one({"quarter_id": "2026-12-Q1"})
     q2_doc = await calendar_service.db.quarters.find_one({"quarter_id": "2026-12-Q2"})
     assert q1_doc["jp_limit"] == 50.0 and q1_doc["remaining_keys"] == 3
-    assert q2_doc["jp_limit"] == 30.0 and q2_doc["remaining_keys"] == 5
+    assert q2_doc["jp_limit"] == 30.0 and q2_doc["remaining_keys"] == 3
 
     # Day 1: (8 + 2) * 3 = 30 JP (within 50 limit)
     e1, s1 = await accountability_service.add_junk_point_entry(
@@ -170,9 +172,10 @@ async def test_jp_formula_per_quarter_and_qk_shield(monkeypatch):
     assert await accountability_service.get_quarter_keys_balance("2026-12-Q1") == 0
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
-    # Now QK == 0: next violation (and next JP entry over limit) each eat -5% (-5.0)
+    # Now QK == 0: violation at Soldier eats -6.0 -> 54.0 (Reckless);
+    # next JP overage entry at Reckless eats -4.0 -> 50.0
     await accountability_service.record_violation("no_games", "2026-12-06", "2026-12-Q1", "Played game 3")
-    assert (await rating_service.get_or_init_profile()).current_rating == 55.0
+    assert (await rating_service.get_or_init_profile()).current_rating == 54.0
 
     await accountability_service.add_junk_point_entry(
         date_str="2026-12-06",
@@ -241,16 +244,16 @@ async def test_rogue_seasonal_decay_7_percent():
     await rating_service.get_or_init_profile(epoch_date="2026-02-28")
     await rating_service.db.profile_state.update_one(
         {"profile_id": "default"},
-        {"$set": {"current_rating": 20.0, "current_tier": "Rogue", "current_percent": 20.0}},
+        {"$set": {"current_rating": 15.0, "current_tier": "Rogue", "current_percent": 15.0}},
     )
     await calendar_service.ensure_season_exists(2026, 2)  # 28-day Feb (no Surplus)
     await rating_service.record_app_open("2026-02-28", "web")
     snap = await rating_service.settle_day(date(2026, 2, 28))
-    # Feb 28 Q4 ends with 3 unused QKs (+7.5 -> 27.5, still Rogue, NO weekly decay at season end)
-    assert snap.end_rating == 27.5
-    # Seasonal reset for Rogue: constant -7% -> 27.5 - 7 = 20.5
+    # Feb 28 Q4 ends with 3 unused QKs at Rogue (3 * +3.5 = +10.5 -> 25.5, still Rogue, NO weekly decay at season end)
+    assert snap.end_rating == 25.5
+    # Seasonal reset for Rogue: constant -7% -> 25.5 - 7 = 18.5
     post_reset = await rating_service.get_or_init_profile()
-    assert post_reset.current_rating == 20.5
+    assert post_reset.current_rating == 18.5
     assert post_reset.current_tier == "Rogue"
 
 
@@ -271,27 +274,27 @@ async def test_routine_all_done_daily_bonus_and_revert(monkeypatch):
     await task_service.update_task_status(r1.task_id, "Done")
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
-    # 2 of 2 done -> +1.0% bonus (61.0)
+    # 2 of 2 done -> +0.25% Soldier bonus (60.25)
     await task_service.update_task_status(r2.task_id, "Done")
-    assert (await rating_service.get_or_init_profile()).current_rating == 61.0
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.25
 
-    # Uncheck 1 -> reverts -1.0% (60.0)
+    # Uncheck 1 -> reverts -0.25% (60.0)
     await task_service.update_task_status(r2.task_id, "Not started")
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
-    # Re-complete -> +1.0% again (61.0)
+    # Re-complete -> +0.25% again (60.25)
     await task_service.update_task_status(r2.task_id, "Done")
-    assert (await rating_service.get_or_init_profile()).current_rating == 61.0
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.25
 
-    # Adding a 3rd undone routine today reverts -1.0% (60.0)
+    # Adding a 3rd undone routine today reverts -0.25% (60.0)
     r3 = await task_service.create_task(
         period_id="2026-12-Q4", period_type="Q4", title="Stretch", tier="Routine", scheduled_days=[3]
     )
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
-    # Deleting that 3rd undone routine restores +1.0% (61.0)
+    # Deleting that 3rd undone routine restores +0.25% (60.25)
     await task_service.delete_task(r3.task_id)
-    assert (await rating_service.get_or_init_profile()).current_rating == 61.0
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.25
 
 
 @pytest.mark.asyncio
@@ -342,12 +345,15 @@ async def test_settings_rating_and_summary_http_endpoints(monkeypatch):
         assert r_prof.status_code == 200
         assert r_prof.json()["current_tier"] == "Soldier"
 
-        # Settings validation (cap 5 QK) & update
+        # Settings validation (QK locked at 3 / 1) & JP limit update
         r_bad = await client.put("/api/settings", json={"quarter_initial_keys": 6})
         assert r_bad.status_code == 400
-        r_cfg = await client.put("/api/settings", json={"quarter_jp_limit": 40, "quarter_initial_keys": 4})
+        r_bad4 = await client.put("/api/settings", json={"quarter_initial_keys": 4})
+        assert r_bad4.status_code == 400
+        r_cfg = await client.put("/api/settings", json={"quarter_jp_limit": 40})
         assert r_cfg.status_code == 200
-        assert r_cfg.json()["quarter_initial_keys"] == 4
+        assert r_cfg.json()["quarter_jp_limit"] == 40
+        assert r_cfg.json()["quarter_initial_keys"] == 3
 
         # Manual rules CRUD
         r_rule = await client.post("/api/settings/rules", json={"name": "No Movies", "description": "No movies on weekdays"})
@@ -368,14 +374,23 @@ async def test_settings_rating_and_summary_http_endpoints(monkeypatch):
 
         r_notes = await client.put(
             "/api/calendar/period/2026-12-Q4/notes",
-            json={"notes": "Q4 field notes", "summary_notes": "Q4 review"},
+            json={
+                "notes": "Q4 field notes",
+                "summary_notes": "Q4 review",
+                "notice_items": [{"id": "n1", "text": "Sleep before 11 PM"}],
+                "insight_items": [{"id": "i1", "text": "Mornings are highest output"}],
+            },
         )
         assert r_notes.status_code == 200
         assert r_notes.json()["notes"] == "Q4 field notes"
         assert r_notes.json()["jp_total"] == 17.0
+        assert [n["text"] for n in r_notes.json()["notice_items"]] == ["Sleep before 11 PM"]
+        assert [i["text"] for i in r_notes.json()["insight_items"]] == ["Mornings are highest output"]
 
         r_hist = await client.get("/api/rating/history")
         assert r_hist.status_code == 200
         r_heat = await client.get("/api/rating/heatmap?year=2026")
         assert r_heat.status_code == 200
+        for item in r_heat.json():
+            assert "net_delta" in item and "period_delta" in item
 

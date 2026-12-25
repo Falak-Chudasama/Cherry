@@ -40,30 +40,46 @@ interface HeatmapEntry {
   end_rating: number;
   end_percent: number;
   end_tier: TierName;
+  net_delta: number;
+  period_delta?: number;
   app_opened: boolean;
   is_bad_day: boolean;
+  is_settled?: boolean;
 }
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+function formatSigned(val: number): string {
+  const rounded = Math.round(val * 100) / 100;
+  if (rounded > 0) return `+${rounded}`;
+  if (rounded < 0) return `${rounded}`;
+  return '0';
+}
+
 /**
- * Interpolate Red (#EF4444) -> Amber (#F59E0B) -> Green (#22C55E) for 0..100%.
+ * Diverging color scale centered at 0 net gain:
+ * negative -> red shades, 0 -> neutral gray, positive -> green shades.
  */
-function interpolateRedToGreen(percent: number): string {
-  const p = Math.max(0, Math.min(100, percent));
-  let r1: number, g1: number, b1: number, r2: number, g2: number, b2: number, t: number;
-  if (p <= 50) {
-    t = p / 50;
-    [r1, g1, b1] = [239, 68, 68];
-    [r2, g2, b2] = [245, 158, 11];
-  } else {
-    t = (p - 50) / 50;
-    [r1, g1, b1] = [245, 158, 11];
-    [r2, g2, b2] = [34, 197, 94];
+function getNetGainColor(netDelta: number, isDark: boolean): string {
+  const d = Number(netDelta) || 0;
+  const maxAbs = 5.0;
+  if (Math.abs(d) < 0.005) {
+    return isDark ? '#44443F' : '#CFCFC9';
   }
-  const r = Math.round(r1 + (r2 - r1) * t);
-  const g = Math.round(g1 + (g2 - g1) * t);
-  const b = Math.round(b1 + (b2 - b1) * t);
+  const intensity = Math.min(1, Math.max(0.18, Math.abs(d) / maxAbs));
+  if (d > 0) {
+    const [r0, g0, b0] = isDark ? [45, 74, 54] : [187, 247, 208];
+    const [r1, g1, b1] = [34, 197, 94];
+    const r = Math.round(r0 + (r1 - r0) * intensity);
+    const g = Math.round(g0 + (g1 - g0) * intensity);
+    const b = Math.round(b0 + (b1 - b0) * intensity);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+  const [r0, g0, b0] = isDark ? [84, 43, 45] : [254, 202, 202];
+  const [r1, g1, b1] = [239, 68, 68];
+  const r = Math.round(r0 + (r1 - r0) * intensity);
+  const g = Math.round(g0 + (g1 - g0) * intensity);
+  const b = Math.round(b0 + (b1 - b0) * intensity);
   return `rgb(${r}, ${g}, ${b})`;
 }
 
@@ -256,7 +272,7 @@ export const ProfilePage: React.FC = () => {
       }
     }
     return {
-      settledDays: heatmapData.length,
+      settledDays: heatmapData.filter((d) => d.is_settled !== false).length,
       activeDays,
       maxStreak,
     };
@@ -333,15 +349,10 @@ export const ProfilePage: React.FC = () => {
       <section className="box-panel rounded-xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-cherry-flesh" />
-            <div>
-              <h2 className="text-sm font-bold text-stone-900 dark:text-stone-50">
-                Rating progress (%)
-              </h2>
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                Percentage standing recorded at each {graphMode === 'quarters' ? 'Quarter' : 'Season'} close
-              </p>
-            </div>
+            <TrendingUp className="h-3.5 w-3.5 text-cherry-flesh" />
+            <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+              Rating progress
+            </h2>
           </div>
 
           <div
@@ -396,9 +407,7 @@ export const ProfilePage: React.FC = () => {
                 </span>
               </>
             ) : (
-              <span className="text-stone-400 dark:text-stone-500">
-                Hover a point to inspect score
-              </span>
+              <span />
             )}
           </div>
 
@@ -494,13 +503,13 @@ export const ProfilePage: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-emerald-500" />
-              <h2 className="text-sm font-bold text-stone-900 dark:text-stone-50">
-                Daily discipline heatmap
+              <Calendar className="h-3.5 w-3.5 text-emerald-500" />
+              <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+                Discipline heatmap
               </h2>
             </div>
-            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 tabular-nums">
-              Settled days: {heatStats.settledDays} · Active logins: {heatStats.activeDays} · Best streak: {heatStats.maxStreak}
+            <p className="text-[11px] text-stone-400 dark:text-stone-500 mt-0.5 tabular-nums">
+              {heatStats.settledDays} settled · {heatStats.activeDays} active · {heatStats.maxStreak} best streak
             </p>
           </div>
 
@@ -538,16 +547,20 @@ export const ProfilePage: React.FC = () => {
                 </span>
                 <span>
                   {hoveredDay.period_id
-                    ? `${hoveredDay.end_percent}% · ${hoveredDay.end_tier}${
-                        hoveredDay.is_bad_day ? ' · Bad day' : ''
-                      }${!hoveredDay.app_opened ? ' · No login' : ''}`
-                    : 'Not settled'}
+                    ? `${formatSigned(hoveredDay.net_delta)} net${
+                        hoveredDay.is_settled === false ? ' · Live' : ''
+                      }${
+                        hoveredDay.period_delta
+                          ? ` · Period close ${formatSigned(hoveredDay.period_delta)}`
+                          : ''
+                      }${hoveredDay.is_bad_day ? ' · Bad day' : ''}${
+                        !hoveredDay.app_opened && hoveredDay.is_settled !== false ? ' · No login' : ''
+                      }`
+                    : 'No activity'}
                 </span>
               </>
             ) : (
-              <span className="text-stone-400 dark:text-stone-500">
-                Hover any settled day square to inspect score
-              </span>
+              <span />
             )}
           </div>
 
@@ -562,7 +575,7 @@ export const ProfilePage: React.FC = () => {
                           return <div key={dIdx} className="h-3 w-3 rounded-[2px] bg-transparent" />;
                         }
                         const bg = cell.entry
-                          ? interpolateRedToGreen(cell.entry.end_percent)
+                          ? getNetGainColor(cell.entry.net_delta, isDark)
                           : emptySquareColor;
                         return (
                           <div
@@ -575,8 +588,11 @@ export const ProfilePage: React.FC = () => {
                                   end_rating: 0,
                                   end_percent: 0,
                                   end_tier: 'Rogue',
+                                  net_delta: 0,
+                                  period_delta: 0,
                                   app_opened: false,
                                   is_bad_day: false,
+                                  is_settled: false,
                                 }
                               )
                             }
@@ -585,8 +601,10 @@ export const ProfilePage: React.FC = () => {
                             style={{ backgroundColor: bg }}
                             title={
                               cell.entry
-                                ? `${cell.dateStr}: ${cell.entry.end_percent}% (${cell.entry.end_tier})`
-                                : `${cell.dateStr}: Not settled`
+                                ? `${cell.dateStr}: ${formatSigned(cell.entry.net_delta)} net${
+                                    cell.entry.is_settled === false ? ' (Live)' : ''
+                                  }`
+                                : `${cell.dateStr}: No activity`
                             }
                           />
                         );
@@ -603,10 +621,10 @@ export const ProfilePage: React.FC = () => {
 
       {/* Recent Rating Events Ledger */}
       <section className="box-panel rounded-xl overflow-hidden">
-        <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center gap-2">
+        <div className="px-4 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center gap-2">
           <Flame className="h-3.5 w-3.5 text-cherry-flesh" />
-          <h2 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200">
-            Recent rating ledger
+          <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+            Activity ledger
           </h2>
         </div>
 
@@ -616,7 +634,7 @@ export const ProfilePage: React.FC = () => {
           </div>
         ) : events.length === 0 ? (
           <div className="p-6 text-xs text-stone-400 text-center">
-            No rating changes recorded yet — complete tasks or settle a day to build history.
+            No events yet.
           </div>
         ) : (
           <div className="divide-y divide-stone-200/70 dark:divide-[#2C2C29] max-h-80 overflow-y-auto">

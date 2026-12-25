@@ -52,7 +52,15 @@ export const api = {
   getAvailablePeriods: () => request<{ periods: string[] }>("/api/calendar/periods"),
   getQuarter: (quarterId: string) => request<Quarter>(`/api/calendar/quarter/${quarterId}`),
   getPeriodSummary: (periodId: string) => request<PeriodSummary>(`/api/calendar/period/${periodId}/summary`),
-  updatePeriodNotes: (periodId: string, payload: { notes?: string; summary_notes?: string }) =>
+  updatePeriodNotes: (
+    periodId: string,
+    payload: {
+      notes?: string;
+      summary_notes?: string;
+      notice_items?: Array<{ id: string; text: string; created_at?: string }>;
+      insight_items?: Array<{ id: string; text: string; created_at?: string }>;
+    }
+  ) =>
     request<PeriodSummary>(`/api/calendar/period/${periodId}/notes`, {
       method: "PUT",
       body: JSON.stringify(payload),
@@ -102,6 +110,11 @@ export const api = {
     request<{ deleted: boolean; task_id: string }>(`/api/tasks/${taskId}`, { method: "DELETE" }),
   updateTaskStatus: (taskId: string, status: KanbanStatus) =>
     request<Task>(`/api/tasks/${taskId}/status`, { method: "PUT", body: JSON.stringify({ status }) }),
+  reorderTasks: (taskIds: string[]) =>
+    request<{ updated_count: number }>("/api/tasks/reorder", {
+      method: "POST",
+      body: JSON.stringify({ task_ids: taskIds }),
+    }),
   toggleSubtask: (taskId: string, subtaskId: string, is_completed: boolean) =>
     request<Task>(`/api/tasks/${taskId}/subtask/${subtaskId}`, {
       method: "PUT",

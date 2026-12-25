@@ -146,3 +146,33 @@ async def test_routine_scheduling_and_exact_all_skipped_rule():
     # One was completed, so ALL were NOT skipped!
     assert all_skipped_now is False
     assert completed_now >= 1
+
+
+@pytest.mark.asyncio
+async def test_task_reorder_persistence():
+    import httpx
+    from app.main import app
+
+    await calendar_service.ensure_quarter_exists(2026, 12, 4)
+    t1 = await task_service.create_task("2026-12-Q4", "First", "Q4", scheduled_days=[4])
+    t2 = await task_service.create_task("2026-12-Q4", "Second", "Q4", scheduled_days=[4])
+    t3 = await task_service.create_task("2026-12-Q4", "Third", "Q4", scheduled_days=[4])
+
+    assert [t1.order_index, t2.order_index, t3.order_index] == [0, 1, 2]
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.post(
+            "/api/tasks/reorder",
+            json={"task_ids": [t3.task_id, t1.task_id, t2.task_id]},
+        )
+        assert r.status_code == 200
+        assert r.json()["updated_count"] == 3
+
+        r_period = await client.get("/api/tasks/period/2026-12-Q4")
+        assert r_period.status_code == 200
+        assert [t["title"] for t in r_period.json()] == ["Third", "First", "Second"]
+
+        r_day = await client.get("/api/tasks/day/2026-12-25")
+        assert r_day.status_code == 200
+        assert [t["title"] for t in r_day.json()["tasks"]] == ["Third", "First", "Second"]

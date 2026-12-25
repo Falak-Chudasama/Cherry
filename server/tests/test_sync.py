@@ -53,17 +53,17 @@ async def test_sync_idempotent_retry_and_crash_recovery(monkeypatch):
         ],
     )
 
-    # First call applies once (+1.5 from 60.0 -> 61.5)
+    # First call applies once (+0.60 at Soldier from 60.0 -> 60.6)
     res1 = await sync_service.process_sync(req)
     assert res1.results[0].status == "applied"
     prof1 = await rating_service.get_or_init_profile()
-    assert prof1.current_rating == 61.5
+    assert prof1.current_rating == 60.6
 
     # Exact retry returns duplicate and does NOT double-award rating
     res2 = await sync_service.process_sync(req)
     assert res2.results[0].status == "duplicate"
     prof2 = await rating_service.get_or_init_profile()
-    assert prof2.current_rating == 61.5
+    assert prof2.current_rating == 60.6
     assert await db_manager.db.tasks.count_documents({"task_id": "task-offline-1"}) == 1
 
     # Simulate crash between writing entity and recording sync_ops entry
@@ -71,7 +71,7 @@ async def test_sync_idempotent_retry_and_crash_recovery(monkeypatch):
     res3 = await sync_service.process_sync(req)
     assert res3.results[0].status == "applied"
     assert await db_manager.db.tasks.count_documents({"task_id": "task-offline-1"}) == 1
-    assert (await rating_service.get_or_init_profile()).current_rating == 61.5
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.6
 
 
 async def test_sync_field_level_lww_and_delete_wins(monkeypatch):
@@ -199,9 +199,9 @@ async def test_sync_delayed_recompute_removes_false_penalties(monkeypatch):
     await rating_service.settle_day(date(2026, 12, 21))
 
     # Dec 20: 60.0 -> no_login (-4.0, Soldier) = 56.0 -> routine_missed (-1.0, Reckless) = 55.0
-    # Dec 21 (Q3 close): quarterly decay (-5.0, Reckless) = 50.0 + 3 unused QKs (+7.5) = 57.5
+    # Dec 21 (Q3 close): quarterly decay (-5.0, Reckless) = 50.0 + 3 unused QKs (Reckless: 3 * 3.0 = +9.0) = 59.0
     prof_before = await rating_service.get_or_init_profile()
-    assert prof_before.current_rating == 57.5
+    assert prof_before.current_rating == 59.0
     snap20_before = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-20"})
     assert snap20_before["app_opened"] is False
     assert snap20_before["is_bad_day"] is True
@@ -235,20 +235,20 @@ async def test_sync_delayed_recompute_removes_false_penalties(monkeypatch):
     assert res.recomputed_dates == ["2026-12-20", "2026-12-21"]
 
     # After recompute:
-    # Dec 20: 60.0 + 1.0 (all routines done) = 61.0 (Soldier), zero false penalties
-    # Dec 21 (Q3 close): quarterly decay (-8.0, Soldier) = 53.0 + 3 unused QKs (+7.5) = 60.5
+    # Dec 20: 60.0 + 0.25 (all routines done, Soldier) = 60.25 (Soldier), zero false penalties
+    # Dec 21 (Q3 close): quarterly decay (-8.0, Soldier) = 52.25 (Reckless) + 3 unused QKs (Reckless: +9.0) = 61.25
     prof_after = await rating_service.get_or_init_profile()
-    assert prof_after.current_rating == 60.5
+    assert prof_after.current_rating == 61.25
     snap20_after = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-20"})
     assert snap20_after["app_opened"] is True
     assert snap20_after["is_bad_day"] is False
-    assert snap20_after["end_rating"] == 61.0
+    assert snap20_after["end_rating"] == 60.25
     snap21_after = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-21"})
-    assert snap21_after["end_rating"] == 60.5
+    assert snap21_after["end_rating"] == 61.25
 
     # Snapshot should reflect recomputed rating
     assert res.snapshot is not None
-    assert res.snapshot["profile"]["current_rating"] == 60.5
+    assert res.snapshot["profile"]["current_rating"] == 61.25
 
 
 async def test_sync_offline_anticheat_uses_edited_at_date(monkeypatch):
@@ -358,7 +358,7 @@ async def test_sync_multi_quarter_jp_notes_settings_and_http(monkeypatch):
     assert data["results"][0]["status"] == "applied"
     assert data["results"][1]["status"] == "applied"
     assert data["results"][2]["status"] == "rejected"
-    assert "between 1 and 5" in data["results"][2]["reason"]
+    assert "fixed at 3" in data["results"][2]["reason"]
 
     snap = data["snapshot"]
     assert snap["current_period_id"] == "2026-12-Q4"

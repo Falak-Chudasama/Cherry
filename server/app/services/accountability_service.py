@@ -48,11 +48,11 @@ class AccountabilityService:
         if self._is_surplus(period_id):
             doc = await self.db.surplus_periods.find_one({"surplus_id": period_id})
             default_limit = cfg.surplus_jp_limit
-            default_keys = cfg.surplus_initial_keys
+            default_keys = 1
         else:
             doc = await self.db.quarters.find_one({"quarter_id": period_id})
             default_limit = cfg.quarter_jp_limit
-            default_keys = cfg.quarter_initial_keys
+            default_keys = 3
 
         if doc:
             return doc, float(doc.get("jp_limit", default_limit)), int(doc.get("initial_keys", default_keys))

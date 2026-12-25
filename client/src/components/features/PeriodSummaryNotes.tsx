@@ -1,25 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Pin,
+  Lightbulb,
   FileText,
-  KeyRound,
   Utensils,
   AlertTriangle,
-  Save,
-  Loader2,
+  Plus,
   Trash2,
+  Loader2,
   ChevronDown,
   ChevronUp,
+  Check,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { readCache, writeCache, hasCacheKey, cacheKeys } from '../../lib/cache';
 import { useToast } from '../ui/ToastProvider';
 import { useEcosystem } from '../../context/EcosystemContext';
 import { playEnter, playBack, playFailed, playScroll } from '../../lib/sound';
-import { PeriodAccountability, PeriodSummary } from '../../types';
+import { PeriodAccountability, PeriodListItem, PeriodSummary } from '../../types';
 
 interface PeriodSummaryNotesProps {
   periodId: string;
   isActivePeriod: boolean;
+}
+
+function makeItemId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
@@ -35,23 +43,50 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
   const [summary, setSummary] = useState<PeriodSummary | null>(bootSum);
   const [accountability, setAccountability] = useState<PeriodAccountability | null>(bootAcc);
   const [loading, setLoading] = useState(!bootSum);
+
+  const [noticeItems, setNoticeItems] = useState<PeriodListItem[]>(bootSum?.notice_items || []);
+  const [insightItems, setInsightItems] = useState<PeriodListItem[]>(bootSum?.insight_items || []);
   const [summaryNotes, setSummaryNotes] = useState(bootSum?.summary_notes || '');
-  const [notes, setNotes] = useState(bootSum?.notes || '');
-  const [savingNotes, setSavingNotes] = useState(false);
+
+  const [newNotice, setNewNotice] = useState('');
+  const [newInsight, setNewInsight] = useState('');
+  const [savingSummary, setSavingSummary] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
 
+  // Guard against stale in-flight fetches overwriting newer optimistic edits
+  const loadSeqRef = useRef(0);
+  const mutatingNoticesRef = useRef(false);
+  const mutatingInsightsRef = useRef(false);
+  const noticeItemsRef = useRef<PeriodListItem[]>(noticeItems);
+  const insightItemsRef = useRef<PeriodListItem[]>(insightItems);
+  noticeItemsRef.current = noticeItems;
+  insightItemsRef.current = insightItems;
+
+  const syncFromSummary = (data: PeriodSummary, respectInFlight = false) => {
+    setSummary(data);
+    if (Array.isArray(data.notice_items) && !(respectInFlight && mutatingNoticesRef.current)) {
+      setNoticeItems(data.notice_items);
+      noticeItemsRef.current = data.notice_items;
+    }
+    if (Array.isArray(data.insight_items) && !(respectInFlight && mutatingInsightsRef.current)) {
+      setInsightItems(data.insight_items);
+      insightItemsRef.current = data.insight_items;
+    }
+    setSummaryNotes(data.summary_notes || '');
+  };
+
   const loadSummary = async (showSpinner = false) => {
+    const seq = ++loadSeqRef.current;
     if (showSpinner) setLoading(true);
     try {
       const [sumRes, accRes] = await Promise.allSettled([
         api.getPeriodSummary(periodId),
         api.getPeriodAccountability(periodId),
       ]);
+      if (seq !== loadSeqRef.current) return;
       if (sumRes.status === 'fulfilled') {
-        setSummary(sumRes.value);
+        syncFromSummary(sumRes.value, true);
         writeCache(cacheKeys.periodSummary(periodId), sumRes.value);
-        setSummaryNotes(sumRes.value.summary_notes || '');
-        setNotes(sumRes.value.notes || '');
       }
       if (accRes.status === 'fulfilled') {
         setAccountability(accRes.value);
@@ -60,7 +95,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
     } catch {
       // ignore offline
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   };
 
@@ -72,9 +107,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
       ? readCache<PeriodAccountability>(cacheKeys.periodAccountability(periodId))
       : null;
     if (cachedSum) {
-      setSummary(cachedSum);
-      setSummaryNotes(cachedSum.summary_notes || '');
-      setNotes(cachedSum.notes || '');
+      syncFromSummary(cachedSum, true);
       setLoading(false);
     }
     if (cachedAcc) {
@@ -83,22 +116,110 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
     loadSummary(!cachedSum);
   }, [periodId, workspaceRevision]);
 
-  const handleSaveNotes = async () => {
-    setSavingNotes(true);
+  const persistNotices = async (next: PeriodListItem[]) => {
+    const prev = noticeItemsRef.current;
+    loadSeqRef.current += 1;
+    mutatingNoticesRef.current = true;
+    noticeItemsRef.current = next;
+    setNoticeItems(next);
     try {
-      const updated = await api.updatePeriodNotes(periodId, {
-        summary_notes: summaryNotes,
-        notes,
-      });
+      const updated = await api.updatePeriodNotes(periodId, { notice_items: next });
+      if (!Array.isArray(updated.notice_items)) {
+        noticeItemsRef.current = prev;
+        setNoticeItems(prev);
+        playFailed();
+        toast('error', 'Restart fruit-cherry backend to enable Notes.');
+        return;
+      }
       setSummary(updated);
+      setNoticeItems(updated.notice_items);
+      noticeItemsRef.current = updated.notice_items;
+      writeCache(cacheKeys.periodSummary(periodId), updated);
+    } catch (err: any) {
+      noticeItemsRef.current = prev;
+      setNoticeItems(prev);
+      playFailed();
+      toast('error', err.message || 'Failed to save note');
+    } finally {
+      mutatingNoticesRef.current = false;
+    }
+  };
+
+  const persistInsights = async (next: PeriodListItem[]) => {
+    const prev = insightItemsRef.current;
+    loadSeqRef.current += 1;
+    mutatingInsightsRef.current = true;
+    insightItemsRef.current = next;
+    setInsightItems(next);
+    try {
+      const updated = await api.updatePeriodNotes(periodId, { insight_items: next });
+      if (!Array.isArray(updated.insight_items)) {
+        insightItemsRef.current = prev;
+        setInsightItems(prev);
+        playFailed();
+        toast('error', 'Restart fruit-cherry backend to enable Insights.');
+        return;
+      }
+      setSummary(updated);
+      setInsightItems(updated.insight_items);
+      insightItemsRef.current = updated.insight_items;
+      writeCache(cacheKeys.periodSummary(periodId), updated);
+    } catch (err: any) {
+      insightItemsRef.current = prev;
+      setInsightItems(prev);
+      playFailed();
+      toast('error', err.message || 'Failed to save insight');
+    } finally {
+      mutatingInsightsRef.current = false;
+    }
+  };
+
+  const handleAddNotice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = newNotice.trim();
+    if (!text) return;
+    setNewNotice('');
+    playEnter();
+    await persistNotices([
+      ...noticeItemsRef.current,
+      { id: makeItemId(), text, created_at: new Date().toISOString() },
+    ]);
+  };
+
+  const handleRemoveNotice = async (id: string) => {
+    playBack();
+    await persistNotices(noticeItemsRef.current.filter((item) => item.id !== id));
+  };
+
+  const handleAddInsight = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = newInsight.trim();
+    if (!text) return;
+    setNewInsight('');
+    playEnter();
+    await persistInsights([
+      ...insightItemsRef.current,
+      { id: makeItemId(), text, created_at: new Date().toISOString() },
+    ]);
+  };
+
+  const handleRemoveInsight = async (id: string) => {
+    playBack();
+    await persistInsights(insightItemsRef.current.filter((item) => item.id !== id));
+  };
+
+  const handleSaveSummary = async () => {
+    setSavingSummary(true);
+    try {
+      const updated = await api.updatePeriodNotes(periodId, { summary_notes: summaryNotes });
+      syncFromSummary(updated);
       writeCache(cacheKeys.periodSummary(periodId), updated);
       playEnter();
-      toast('success', `Saved notes for ${periodId}`);
     } catch (err: any) {
       playFailed();
-      toast('error', err.message || 'Failed to save notes');
+      toast('error', err.message || 'Failed to save summary');
     } finally {
-      setSavingNotes(false);
+      setSavingSummary(false);
     }
   };
 
@@ -106,11 +227,11 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
     try {
       await api.deleteJunkPoint(entryId);
       playBack();
-      toast('info', `Removed JP entry "${item}"`);
+      toast('info', `Removed "${item}"`);
       bumpWorkspaceRevision();
     } catch {
       playFailed();
-      toast('error', 'Failed to delete JP entry');
+      toast('error', 'Failed to delete entry');
     }
   };
 
@@ -118,7 +239,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
     try {
       await api.deleteViolation(violationId);
       playBack();
-      toast('info', 'Removed violation record');
+      toast('info', 'Removed violation');
       bumpWorkspaceRevision();
     } catch {
       playFailed();
@@ -128,18 +249,58 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
 
   const jpEntries = accountability?.jp_summary?.entries || [];
   const violations = accountability?.violations || [];
-  const hasNotesChanges =
-    summary !== null &&
-    (summaryNotes !== (summary.summary_notes || '') || notes !== (summary.notes || ''));
+  const totalLogs = jpEntries.length + violations.length;
+  const summaryDirty = summary !== null && summaryNotes !== (summary.summary_notes || '');
 
   return (
-    <section className="box-panel rounded-xl overflow-hidden">
-      <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
-          <FileText className="h-3.5 w-3.5 text-cherry-flesh" />
-          <h2 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200">
-            Period summary, accountability & notes
-          </h2>
+    <section id="period-notes" className="box-panel rounded-xl overflow-hidden">
+      {/* Compact inline metrics & action bar */}
+      <div className="px-4 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/60 dark:bg-[#171715] flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-4 flex-wrap text-xs tabular-nums">
+          <div className="flex items-center gap-1.5">
+            <span className="text-stone-400 dark:text-stone-500">JP</span>
+            <span
+              className={`font-semibold ${
+                summary?.jp_exceeded
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-stone-800 dark:text-stone-100'
+              }`}
+            >
+              {summary ? `${summary.jp_total}/${summary.jp_limit}` : '—'}
+            </span>
+          </div>
+          <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-stone-400 dark:text-stone-500">Keys</span>
+            <span className="font-semibold text-stone-800 dark:text-stone-100">
+              {summary ? `${summary.remaining_keys}/${summary.initial_keys}` : '—'}
+            </span>
+          </div>
+          <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B]" aria-hidden="true" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-stone-400 dark:text-stone-500">Violations</span>
+            <span className="font-semibold text-stone-800 dark:text-stone-100">
+              {summary ? summary.violations_count : '—'}
+            </span>
+          </div>
+          <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B] hidden sm:block" aria-hidden="true" />
+          <div className="hidden sm:flex items-center gap-1.5">
+            <span className="text-stone-400 dark:text-stone-500">Bad days</span>
+            <span className="font-semibold text-stone-800 dark:text-stone-100">
+              {summary ? summary.bad_days_count : '—'}
+            </span>
+          </div>
+          {summary && summary.end_percent !== null && summary.end_percent !== undefined && (
+            <>
+              <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B] hidden sm:block" aria-hidden="true" />
+              <div className="hidden sm:flex items-center gap-1.5">
+                <span className="text-stone-400 dark:text-stone-500">Close</span>
+                <span className="font-semibold text-stone-800 dark:text-stone-100">
+                  {summary.end_percent}%
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -151,9 +312,9 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   playEnter();
                   openQuickCapture('diet');
                 }}
-                className="btn-secondary h-7 px-2.5 text-xs"
+                className="btn-secondary h-7 px-2.5"
               >
-                <Utensils className="h-3 w-3 text-amber-600" />
+                <Utensils className="h-3 w-3 text-amber-500" />
                 <span>Log JP</span>
               </button>
               <button
@@ -162,7 +323,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   playEnter();
                   openQuickCapture('violation');
                 }}
-                className="btn-secondary h-7 px-2.5 text-xs"
+                className="btn-secondary h-7 px-2.5"
               >
                 <AlertTriangle className="h-3 w-3 text-rose-500" />
                 <span>Violation</span>
@@ -170,245 +331,277 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              playScroll();
-              setShowLogs((v) => !v);
-            }}
-            className="btn-secondary h-7 px-2.5 text-xs"
-          >
-            <span>Logs ({jpEntries.length + violations.length})</span>
-            {showLogs ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-          </button>
+          {totalLogs > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                playScroll();
+                setShowLogs((v) => !v);
+              }}
+              className="btn-secondary h-7 px-2.5 tabular-nums"
+            >
+              <span>Logs ({totalLogs})</span>
+              {showLogs ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          )}
         </div>
       </div>
 
+      {/* Expandable minimal audit logs */}
+      {showLogs && totalLogs > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-stone-200 dark:divide-[#2C2C29] border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/40 dark:bg-[#151514]">
+          <div className="p-3.5 space-y-1.5">
+            <div className="text-[11px] font-medium text-stone-400 dark:text-stone-500 pb-0.5">
+              JP entries ({jpEntries.length})
+            </div>
+            {jpEntries.length === 0 ? (
+              <div className="text-xs text-stone-400 dark:text-stone-500 py-1">—</div>
+            ) : (
+              <div className="divide-y divide-stone-200/70 dark:divide-[#282825] max-h-44 overflow-y-auto">
+                {jpEntries.map((entry) => (
+                  <div
+                    key={entry.entry_id}
+                    className="py-1.5 flex items-center justify-between gap-2 text-xs group"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-medium text-stone-800 dark:text-stone-200 truncate">
+                        {entry.food_item}
+                      </span>
+                      <span className="text-[11px] tabular-nums text-stone-400 shrink-0">
+                        {entry.date_str.slice(5)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`tabular-nums font-semibold ${
+                          entry.exceeded_limit
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        +{entry.jp_value}
+                      </span>
+                      {isActivePeriod && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteJp(entry.entry_id, entry.food_item)}
+                          className="text-stone-400 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                          aria-label="Delete JP entry"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="p-3.5 space-y-1.5">
+            <div className="text-[11px] font-medium text-stone-400 dark:text-stone-500 pb-0.5">
+              Violations ({violations.length})
+            </div>
+            {violations.length === 0 ? (
+              <div className="text-xs text-stone-400 dark:text-stone-500 py-1">—</div>
+            ) : (
+              <div className="divide-y divide-stone-200/70 dark:divide-[#282825] max-h-44 overflow-y-auto">
+                {violations.map((v) => (
+                  <div
+                    key={v.violation_id}
+                    className="py-1.5 flex items-center justify-between gap-2 text-xs group"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-medium text-stone-800 dark:text-stone-200 truncate">
+                        {v.rule_name || v.rule_id}
+                      </span>
+                      <span className="text-[11px] tabular-nums text-stone-400 shrink-0">
+                        {v.date_str.slice(5)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="tabular-nums font-semibold text-rose-600 dark:text-rose-400">
+                        {(v.qk_spent ?? 0) > 0
+                          ? `-${v.qk_spent} key`
+                          : (v.rating_penalty ?? 0) > 0
+                          ? `-${v.rating_penalty}`
+                          : '—'}
+                      </span>
+                      {isActivePeriod && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteViolation(v.violation_id)}
+                          className="text-stone-400 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                          aria-label="Delete violation"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3-Column Notion Board: Notes | Insights | Summary */}
       {loading && !summary ? (
         <div className="p-6 flex justify-center">
-          <Loader2 className="h-5 w-5 animate-spin text-stone-400" />
+          <Loader2 className="h-4 w-4 animate-spin text-stone-400" />
         </div>
-      ) : summary ? (
-        <div className="p-4 space-y-4">
-          {/* Summary Stats Row */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="box-card rounded-lg p-3">
-              <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400 flex items-center justify-between">
-                <span>Junk Points</span>
-                <Utensils className="h-3 w-3 text-amber-600" />
-              </div>
-              <div
-                className={`mt-1 text-lg font-bold tabular-nums ${
-                  summary.jp_exceeded
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : 'text-stone-900 dark:text-stone-100'
-                }`}
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-stone-200 dark:divide-[#2C2C29]">
+          {/* Column 1: Notes (Notice board shown across all Quarter days) */}
+          <div className="p-4 flex flex-col gap-3 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Pin className="h-3.5 w-3.5 text-cherry-flesh shrink-0" />
+              <h3 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+                Notes
+              </h3>
+            </div>
+
+            <form onSubmit={handleAddNotice} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newNotice}
+                onChange={(e) => setNewNotice(e.target.value)}
+                placeholder="Add notice..."
+                className="box-input flex-1 min-w-0 h-8 px-2.5 rounded-lg text-xs focus:outline-none focus:border-cherry-flesh"
+              />
+              <button
+                type="submit"
+                disabled={!newNotice.trim()}
+                className="btn-secondary h-8 w-8 px-0 shrink-0"
+                aria-label="Add note"
               >
-                {summary.jp_total}
-                <span className="text-xs font-normal text-stone-400"> / {summary.jp_limit}</span>
-              </div>
-              <div className="text-[11px] text-stone-400">
-                {summary.jp_exceeded ? 'Limit exceeded' : `${summary.jp_remaining} JP left`}
-              </div>
-            </div>
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </form>
 
-            <div className="box-card rounded-lg p-3">
-              <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400 flex items-center justify-between">
-                <span>Quarter Keys</span>
-                <KeyRound className="h-3 w-3 text-cherry-flesh" />
+            {noticeItems.length === 0 ? (
+              <div className="py-3 text-xs text-stone-400 dark:text-stone-500">
+                No notes yet.
               </div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-stone-900 dark:text-stone-100">
-                {summary.remaining_keys}
-                <span className="text-xs font-normal text-stone-400"> / {summary.initial_keys}</span>
-              </div>
-              <div className="text-[11px] text-stone-400">
-                {summary.violations_count} violation{summary.violations_count === 1 ? '' : 's'}
-              </div>
-            </div>
-
-            <div className="box-card rounded-lg p-3">
-              <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                Bad days & missed
-              </div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-stone-900 dark:text-stone-100">
-                {summary.bad_days_count}
-                <span className="text-xs font-normal text-stone-400">
-                  {' '}
-                  · {summary.tasks_missed} missed
-                </span>
-              </div>
-              <div className="text-[11px] text-stone-400">
-                {summary.tasks_done}/{summary.tasks_total} tasks done
-              </div>
-            </div>
-
-            <div className="box-card rounded-lg p-3">
-              <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                Period rating
-              </div>
-              <div className="mt-1 text-lg font-bold tabular-nums text-stone-900 dark:text-stone-100">
-                {summary.end_percent !== null && summary.end_percent !== undefined
-                  ? `${summary.end_percent}%`
-                  : summary.start_rating !== null && summary.start_rating !== undefined
-                  ? `${summary.start_rating} (Start)`
-                  : 'In Progress'}
-              </div>
-              <div className="text-[11px] text-stone-400">
-                {summary.end_tier || (summary.status === 'closed' ? 'Settled' : 'Active')}
-              </div>
-            </div>
+            ) : (
+              <ul className="divide-y divide-stone-200/70 dark:divide-[#282825]">
+                {noticeItems.map((item) => (
+                  <li
+                    key={item.id}
+                    className="py-2 flex items-start justify-between gap-2 text-xs group"
+                  >
+                    <span className="text-stone-700 dark:text-stone-200 leading-relaxed break-words min-w-0">
+                      {item.text}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveNotice(item.id)}
+                      className="mt-0.5 text-stone-400 hover:text-rose-500 opacity-50 group-hover:opacity-100 transition-opacity shrink-0"
+                      aria-label="Remove note"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Expandable JP & Violation Audit Logs */}
-          {showLogs && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              <div className="box-card rounded-lg p-3 space-y-2">
-                <h4 className="text-xs font-semibold text-stone-600 dark:text-stone-300">
-                  JP entries ({jpEntries.length})
-                </h4>
-                {jpEntries.length === 0 ? (
-                  <p className="text-xs text-stone-400">No junk food entries logged this period.</p>
-                ) : (
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                    {jpEntries.map((entry) => (
-                      <div
-                        key={entry.entry_id}
-                        className="flex items-center justify-between gap-2 text-xs py-1 border-b border-stone-200/60 dark:border-[#2E2E2B] last:border-0"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-stone-800 dark:text-stone-200 truncate block">
-                            {entry.food_item}
-                          </span>
-                          <span className="text-[11px] tabular-nums text-stone-400">
-                            {entry.date_str}
-                            {entry.base_score !== null && entry.base_score !== undefined
-                              ? ` · (${entry.base_score}+${entry.modifiers ?? 0})×${entry.servings ?? 1}`
-                              : ''}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`tabular-nums font-semibold ${
-                              entry.exceeded_limit
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-amber-700 dark:text-amber-300'
-                            }`}
-                          >
-                            +{entry.jp_value} JP
-                          </span>
-                          {isActivePeriod && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteJp(entry.entry_id, entry.food_item)}
-                              className="text-stone-400 hover:text-rose-500"
-                              title="Delete JP entry"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="box-card rounded-lg p-3 space-y-2">
-                <h4 className="text-xs font-semibold text-stone-600 dark:text-stone-300">
-                  Violations ({violations.length})
-                </h4>
-                {violations.length === 0 ? (
-                  <p className="text-xs text-stone-400">Clean period — zero violations recorded.</p>
-                ) : (
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                    {violations.map((v) => (
-                      <div
-                        key={v.violation_id}
-                        className="flex items-center justify-between gap-2 text-xs py-1 border-b border-stone-200/60 dark:border-[#2E2E2B] last:border-0"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-stone-800 dark:text-stone-200 truncate block">
-                            {v.rule_name}
-                          </span>
-                          <span className="text-[11px] text-stone-400 truncate block">
-                            {v.date_str} · {v.evidence}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="tabular-nums text-[11px] font-medium px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                            {v.qk_spent && v.qk_spent > 0
-                              ? `-${v.qk_spent} QK`
-                              : v.rating_penalty && v.rating_penalty > 0
-                              ? `-${v.rating_penalty} pts`
-                              : 'Logged'}
-                          </span>
-                          {isActivePeriod && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteViolation(v.violation_id)}
-                              className="text-stone-400 hover:text-rose-500"
-                              title="Delete violation"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+          {/* Column 2: Insights (List of learnings added one by one) */}
+          <div className="p-4 flex flex-col gap-3 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Lightbulb className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              <h3 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+                Insights
+              </h3>
             </div>
-          )}
 
-          {/* Summary & Notes Editors */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-stone-600 dark:text-stone-300">
-                Quarter summary
-              </label>
-              <textarea
-                rows={3}
-                value={summaryNotes}
-                onChange={(e) => setSummaryNotes(e.target.value)}
-                placeholder="How did this Quarter go? Key wins, misses, discipline verdict..."
-                className="box-input w-full p-3 rounded-lg text-xs leading-relaxed resize-y focus:outline-none focus:border-cherry-flesh"
+            <form onSubmit={handleAddInsight} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newInsight}
+                onChange={(e) => setNewInsight(e.target.value)}
+                placeholder="Add insight..."
+                className="box-input flex-1 min-w-0 h-8 px-2.5 rounded-lg text-xs focus:outline-none focus:border-cherry-flesh"
               />
-            </div>
+              <button
+                type="submit"
+                disabled={!newInsight.trim()}
+                className="btn-secondary h-8 w-8 px-0 shrink-0"
+                aria-label="Add insight"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </form>
 
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-stone-600 dark:text-stone-300">
-                Quarter notes & observations
-              </label>
-              <textarea
-                rows={3}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Scratchpad, adjustments for next Quarter, habits to fix..."
-                className="box-input w-full p-3 rounded-lg text-xs leading-relaxed resize-y focus:outline-none focus:border-cherry-flesh"
-              />
-            </div>
+            {insightItems.length === 0 ? (
+              <div className="py-3 text-xs text-stone-400 dark:text-stone-500">
+                No insights yet.
+              </div>
+            ) : (
+              <ul className="divide-y divide-stone-200/70 dark:divide-[#282825]">
+                {insightItems.map((item) => (
+                  <li
+                    key={item.id}
+                    className="py-2 flex items-start justify-between gap-2 text-xs group"
+                  >
+                    <span className="text-stone-700 dark:text-stone-200 leading-relaxed break-words min-w-0">
+                      {item.text}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveInsight(item.id)}
+                      className="mt-0.5 text-stone-400 hover:text-rose-500 opacity-50 group-hover:opacity-100 transition-opacity shrink-0"
+                      aria-label="Remove insight"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={handleSaveNotes}
-              disabled={savingNotes || !hasNotesChanges}
-              className="btn-primary"
-            >
-              {savingNotes ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <>
-                  <Save className="h-3.5 w-3.5" />
-                  <span>Save notes</span>
-                </>
+          {/* Column 3: Summary (Simple text block) */}
+          <div className="p-4 flex flex-col gap-3 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 text-stone-400 shrink-0" />
+                <h3 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+                  Summary
+                </h3>
+              </div>
+
+              {summaryDirty && (
+                <button
+                  type="button"
+                  onClick={handleSaveSummary}
+                  disabled={savingSummary}
+                  className="btn-primary h-6 px-2 text-[11px]"
+                >
+                  {savingSummary ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <>
+                      <Check className="h-3 w-3" />
+                      <span>Save</span>
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+            </div>
+
+            <textarea
+              rows={5}
+              value={summaryNotes}
+              onChange={(e) => setSummaryNotes(e.target.value)}
+              placeholder="Write summary..."
+              className="flex-1 w-full p-2.5 rounded-lg bg-stone-50 dark:bg-[#141413] border border-stone-200 dark:border-white/[0.08] text-xs leading-relaxed text-stone-800 dark:text-stone-200 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-cherry-flesh resize-none"
+            />
           </div>
         </div>
-      ) : null}
+      )}
     </section>
   );
 };

@@ -21,6 +21,7 @@ import {
   getAdjacentPeriodId,
   comparePeriodIds,
   isTaskExpiredForToday,
+  getTaskDaysLeftBadge,
 } from '../lib/calendar';
 import { readCache, writeCache, hasCacheKey, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
@@ -70,14 +71,6 @@ export const QuarterPage: React.FC = () => {
   const nextPeriodId = useMemo(() => getAdjacentPeriodId(currentPeriodId, 1), [currentPeriodId]);
   const hasPrev = Boolean(prevPeriodId);
   const hasNext = Boolean(nextPeriodId);
-  const prevMeta = useMemo(
-    () => (prevPeriodId ? parsePeriodMeta(prevPeriodId) : null),
-    [prevPeriodId]
-  );
-  const nextMeta = useMemo(
-    () => (nextPeriodId ? parsePeriodMeta(nextPeriodId) : null),
-    [nextPeriodId]
-  );
 
   const todayDayNum = useMemo(() => {
     try {
@@ -108,11 +101,11 @@ export const QuarterPage: React.FC = () => {
     if (disk) return disk;
     return isActiveQuarter ? cachedPeriodTasks || [] : [];
   });
-  const [selectedDayFilter, setSelectedDayFilter] = useState<number | 'ALL'>(
-    () => todayDayNum ?? 'ALL'
-  );
+  const [selectedDayFilter, setSelectedDayFilter] = useState<number | 'ALL'>('ALL');
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<KanbanStatus | null>(null);
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
+  const [dragOverPosition, setDragOverPosition] = useState<'before' | 'after' | null>(null);
 
   const dayColors = useMemo(() => {
     const defaultPillHex = isDark ? '#F5F5F4' : '#1C1917';
@@ -151,34 +144,27 @@ export const QuarterPage: React.FC = () => {
     setSearchParams(targetId === activeQuarterId ? {} : { period_id: targetId });
   };
 
-  const getArrowButtonClass = (enabled: boolean) =>
-    `focus-ring flex h-8 w-8 items-center justify-center rounded-lg border shrink-0 transition-colors ${
-      enabled
-        ? 'bg-white dark:bg-[#1B1B19] border-stone-200 dark:border-[#2E2E2B] text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-[#252522] cursor-pointer'
-        : 'bg-stone-100 dark:bg-[#161615] border-stone-200/70 dark:border-[#262623] text-stone-300 dark:text-stone-600 cursor-not-allowed'
-    }`;
-
   const handleJumpToCurrentQuarter = () => {
     playScroll();
     hasUserSelectedDayRef.current = false;
-    setSelectedDayFilter(todayDayNum ?? 'ALL');
+    setSelectedDayFilter('ALL');
     setSearchParams({});
   };
 
-  // Default to current day of the quarter on quarter switch / initial load,
+  // Default to All Days on quarter switch / initial load,
   // while preserving deliberate user day switches within the current quarter.
   useEffect(() => {
     if (lastPeriodRef.current !== currentPeriodId) {
       lastPeriodRef.current = currentPeriodId;
       hasUserSelectedDayRef.current = false;
-      setSelectedDayFilter(todayDayNum ?? 'ALL');
+      setSelectedDayFilter('ALL');
       return;
     }
 
     if (!hasUserSelectedDayRef.current) {
-      setSelectedDayFilter(todayDayNum ?? 'ALL');
+      setSelectedDayFilter('ALL');
     }
-  }, [currentPeriodId, todayDayNum]);
+  }, [currentPeriodId]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -259,6 +245,13 @@ export const QuarterPage: React.FC = () => {
     };
   }, [currentPeriodId, workspaceRevision, isActiveQuarter]);
 
+  const clearDragState = () => {
+    setDraggingTaskId(null);
+    setDragOverStatus(null);
+    setDragOverTaskId(null);
+    setDragOverPosition(null);
+  };
+
   const handleDragStart = (e: React.DragEvent, taskId: string) => {
     if (!canEditPeriod) {
       e.preventDefault();
@@ -269,8 +262,97 @@ export const QuarterPage: React.FC = () => {
     setDraggingTaskId(taskId);
   };
 
+  const handleCardDragOver = (e: React.DragEvent, targetTask: Task) => {
+    if (!canEditPeriod) return;
+    const draggedId = draggingTaskId;
+    if (!draggedId || draggedId === targetTask.task_id) {
+      if (dragOverTaskId) {
+        setDragOverTaskId(null);
+        setDragOverPosition(null);
+      }
+      return;
+    }
+    const draggedTask = tasks.find((t) => t.task_id === draggedId);
+    if (!draggedTask || draggedTask.status !== targetTask.status) {
+      if (dragOverTaskId) {
+        setDragOverTaskId(null);
+        setDragOverPosition(null);
+      }
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const pos: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (dragOverTaskId !== targetTask.task_id) setDragOverTaskId(targetTask.task_id);
+    if (dragOverPosition !== pos) setDragOverPosition(pos);
+    if (dragOverStatus !== null) setDragOverStatus(null);
+  };
+
+  const handleCardDrop = async (
+    e: React.DragEvent,
+    targetTask: Task,
+    colTasks: Task[]
+  ) => {
+    if (!canEditPeriod) return;
+    const draggedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
+    const pos: 'before' | 'after' =
+      dragOverTaskId === targetTask.task_id && dragOverPosition
+        ? dragOverPosition
+        : 'after';
+    clearDragState();
+
+    if (!draggedId || draggedId === targetTask.task_id) return;
+    const draggedTask = tasks.find((t) => t.task_id === draggedId);
+    if (!draggedTask) return;
+
+    if (draggedTask.status !== targetTask.status) {
+      await handleDrop(e, targetTask.status);
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const withoutDragged = colTasks.filter((t) => t.task_id !== draggedId);
+    const targetIdx = withoutDragged.findIndex((t) => t.task_id === targetTask.task_id);
+    if (targetIdx === -1) return;
+    const insertIdx = pos === 'before' ? targetIdx : targetIdx + 1;
+    withoutDragged.splice(insertIdx, 0, draggedTask);
+
+    const orderedIds = withoutDragged.map((t) => t.task_id);
+    const indexMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+    const applyOrder = (list: Task[]) =>
+      list.map((t) =>
+        indexMap.has(t.task_id) ? { ...t, order_index: indexMap.get(t.task_id)! } : t
+      );
+
+    playScroll();
+    setTasks(applyOrder);
+    if (periodCacheRef.current[currentPeriodId]) {
+      const nextList = applyOrder(periodCacheRef.current[currentPeriodId]);
+      periodCacheRef.current[currentPeriodId] = nextList;
+      writeCache(cacheKeys.periodTasks(currentPeriodId), nextList);
+    }
+    if (isActiveQuarter) {
+      setCachedPeriodTasks(applyOrder);
+    }
+
+    try {
+      await api.reorderTasks(orderedIds);
+    } catch {
+      playFailed();
+      toast('error', 'Failed to save task order.');
+      loadPeriodTasks();
+    }
+  };
+
   const handleDragOver = (e: React.DragEvent, status: KanbanStatus) => {
     if (!canEditPeriod) return;
+    const draggedTask = draggingTaskId ? tasks.find((t) => t.task_id === draggingTaskId) : null;
+    if (draggedTask && draggedTask.status === 'Done' && status !== 'Done') return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverStatus !== status) setDragOverStatus(status);
@@ -280,8 +362,7 @@ export const QuarterPage: React.FC = () => {
     if (!canEditPeriod) return;
     e.preventDefault();
     const taskId = e.dataTransfer.getData('text/plain') || draggingTaskId;
-    setDraggingTaskId(null);
-    setDragOverStatus(null);
+    clearDragState();
 
     if (!taskId) return;
     const task = tasks.find((t) => t.task_id === taskId);
@@ -460,23 +541,19 @@ export const QuarterPage: React.FC = () => {
   };
 
   const getTaskDaysBadge = (task: Task) => {
-    const days =
-      task.scheduled_days ||
-      (task.start_day !== undefined && task.end_day !== undefined
-        ? Array.from({ length: task.end_day - task.start_day + 1 }, (_, i) => task.start_day! + i)
-        : null);
-    if (!days || days.length === 0) return null;
-    const tDays = periodMeta.totalDays;
-    const label =
-      days.length >= tDays
-        ? 'All Days'
-        : days.length === 1
-        ? `Day ${days[0]}`
-        : `D${days[0]}–${days[days.length - 1]}`;
+    const info = getTaskDaysLeftBadge(task, todayStr);
+    if (!info) return null;
+
+    const toneClass =
+      info.tone === 'overdue' || info.tone === 'urgent'
+        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+        : 'bg-stone-100 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400';
 
     return (
-      <span className="text-[11px] tabular-nums font-medium px-2 py-0.5 rounded-md bg-stone-100 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400 shrink-0 whitespace-nowrap">
-        {label}
+      <span
+        className={`text-[11px] tabular-nums font-medium px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap ${toneClass}`}
+      >
+        {info.label}
       </span>
     );
   };
@@ -486,56 +563,47 @@ export const QuarterPage: React.FC = () => {
       {/* Page Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              disabled={!hasPrev}
-              onClick={() => handleNavigateQuarter(-1)}
-              aria-label="Previous quarter"
-              title={
-                prevMeta
-                  ? `Previous: ${prevMeta.label} (${prevMeta.dateRange})`
-                  : 'No previous quarter'
-              }
-              className={getArrowButtonClass(hasPrev)}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex items-center rounded-lg bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] overflow-hidden">
+              <button
+                type="button"
+                disabled={!hasPrev}
+                onClick={() => handleNavigateQuarter(-1)}
+                aria-label="Previous quarter"
+                className="focus-ring h-7 w-7 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#252522] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
 
-            <span className="h-8 inline-flex items-center text-xs font-medium px-3 rounded-lg bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 select-none">
-              {activeDateDisplay}
-            </span>
+              <span className="h-7 inline-flex items-center px-2.5 text-xs font-medium tabular-nums text-stone-800 dark:text-stone-100 border-x border-stone-200 dark:border-[#2C2C29] select-none">
+                {activeDateDisplay}
+              </span>
+
+              <button
+                type="button"
+                disabled={!hasNext}
+                onClick={() => handleNavigateQuarter(1)}
+                aria-label="Next quarter"
+                className="focus-ring h-7 w-7 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#252522] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
             {isFuturePeriod && (
-              <span className="h-8 inline-flex items-center text-xs font-medium px-2.5 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 select-none">
+              <span className="h-7 inline-flex items-center text-[11px] font-medium px-2 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 select-none">
                 Upcoming
               </span>
             )}
-
-            <button
-              type="button"
-              disabled={!hasNext}
-              onClick={() => handleNavigateQuarter(1)}
-              aria-label="Next quarter"
-              title={
-                nextMeta
-                  ? `Next: ${nextMeta.label} (${nextMeta.dateRange})`
-                  : 'No next quarter'
-              }
-              className={getArrowButtonClass(hasNext)}
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
 
             {!isActiveQuarter && (
               <button
                 type="button"
                 onClick={handleJumpToCurrentQuarter}
-                className="focus-ring h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium bg-cherry-500/10 text-cherry-700 dark:text-cherry-300 border border-cherry-500/25 hover:bg-cherry-500/15 transition-colors cursor-pointer"
-                title={`Return to active quarter (${activeQuarterId})`}
+                className="focus-ring btn-secondary h-7 px-2.5"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Go to current</span>
+                <span>Current</span>
               </button>
             )}
           </div>
@@ -703,7 +771,15 @@ export const QuarterPage: React.FC = () => {
       {/* Kanban Board Columns — render immediately from cache */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start pt-1">
           {KANBAN_COLUMNS.map((col) => {
-            const colTasks = filteredTasks.filter((t) => t.status === col.status);
+            const colTasks = filteredTasks
+              .filter((t) => t.status === col.status)
+              .sort((a, b) => {
+                const orderDiff = (a.order_index ?? 0) - (b.order_index ?? 0);
+                if (orderDiff !== 0) return orderDiff;
+                const createdDiff = (a.created_at || '').localeCompare(b.created_at || '');
+                if (createdDiff !== 0) return createdDiff;
+                return (a.title || '').localeCompare(b.title || '');
+              });
             const isDragTarget =
               canEditPeriod && dragOverStatus === col.status && draggingTaskId !== null;
             return (
@@ -744,15 +820,17 @@ export const QuarterPage: React.FC = () => {
                       const subtasks = task.subtasks || [];
                       const doneSubtasks = subtasks.filter((s) => s.is_completed).length;
 
+                      const isDragging = draggingTaskId === task.task_id;
+                      const dropPos = dragOverTaskId === task.task_id ? dragOverPosition : null;
+
                       return (
                         <div
                           key={task.task_id}
-                          draggable={canEditPeriod && !isDone}
+                          draggable={canEditPeriod}
                           onDragStart={(e) => handleDragStart(e, task.task_id)}
-                          onDragEnd={() => {
-                            setDraggingTaskId(null);
-                            setDragOverStatus(null);
-                          }}
+                          onDragOver={(e) => handleCardDragOver(e, task)}
+                          onDrop={(e) => handleCardDrop(e, task, colTasks)}
+                          onDragEnd={clearDragState}
                           onClick={() =>
                             openTaskDrawer({
                               task,
@@ -760,10 +838,16 @@ export const QuarterPage: React.FC = () => {
                               readOnly: isPastPeriod,
                             })
                           }
-                          className={`box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none overflow-hidden hover:border-stone-300 dark:hover:border-[#464640] ${
+                          className={`relative box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none hover:border-stone-300 dark:hover:border-[#464640] ${
                             isDone ? 'opacity-65' : ''
-                          }`}
+                          } ${isDragging ? 'opacity-40' : ''}`}
                         >
+                          {dropPos === 'before' && (
+                            <div className="absolute -top-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+                          )}
+                          {dropPos === 'after' && (
+                            <div className="absolute -bottom-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+                          )}
                           <div className="space-y-2">
                             <div className="flex items-start justify-between gap-2">
                               <h4

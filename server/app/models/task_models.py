@@ -49,6 +49,7 @@ class TaskModel(BaseModel):
     routine_carry_status: Optional[RoutineCarryStatus] = None
     source_routine_id: Optional[str] = None
     settled_missed_on: Optional[str] = None  # YYYY-MM-DD when expiration penalty was applied
+    order_index: int = 0
     field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
     deleted_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)

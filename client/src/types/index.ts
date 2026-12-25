@@ -39,6 +39,7 @@ export interface Task {
   routine_carry_status?: "day1_pending" | "kept" | null;
   source_routine_id?: string;
   settled_missed_on?: string;
+  order_index?: number;
   created_at?: string;
   updated_at?: string;
   completed_at?: string;
@@ -123,6 +124,12 @@ export interface AppSettings {
   updated_at?: string;
 }
 
+export interface PeriodListItem {
+  id: string;
+  text: string;
+  created_at?: string;
+}
+
 export interface PeriodSummary {
   period_id: string;
   period_type: PeriodType;
@@ -151,6 +158,8 @@ export interface PeriodSummary {
   bad_days_count: number;
   notes: string;
   summary_notes: string;
+  notice_items: PeriodListItem[];
+  insight_items: PeriodListItem[];
 }
 
 export interface ProfileState {

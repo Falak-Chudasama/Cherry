@@ -143,6 +143,16 @@ class TaskService:
                         )
                     )
 
+        last_doc = await self.db.tasks.find_one(
+            {
+                "$or": [{"period_id": period_id}, {"quarter_id": period_id}],
+                "deleted_at": None,
+            },
+            sort=[("order_index", -1), ("created_at", -1)],
+            projection={"order_index": 1},
+        )
+        next_order_index = int(last_doc.get("order_index", -1)) + 1 if last_doc else 0
+
         field_ts = {
             "title": now,
             "description": now,
@@ -152,6 +162,7 @@ class TaskService:
             "period_id": now,
             "scheduled_days": now,
             "subtasks": now,
+            "order_index": now,
         }
 
         task = TaskModel(
@@ -172,6 +183,7 @@ class TaskService:
             subtasks=built_subtasks,
             routine_carry_status=routine_carry_status,  # type: ignore[arg-type]
             source_routine_id=source_routine_id,
+            order_index=next_order_index,
             field_timestamps=field_ts,
             created_at=now,
             updated_at=now,
@@ -226,8 +238,26 @@ class TaskService:
                 {"quarter_id": period_id},  # backward compatibility
             ],
             "deleted_at": None,
-        }).sort("created_at", 1)
+        }).sort([("order_index", 1), ("created_at", 1)])
         return [TaskModel(**doc) async for doc in cursor]
+
+    async def reorder_tasks(self, task_ids: List[str]) -> int:
+        now = datetime.utcnow()
+        updated = 0
+        for idx, tid in enumerate(task_ids):
+            res = await self.db.tasks.update_one(
+                {"task_id": tid, "deleted_at": None},
+                {
+                    "$set": {
+                        "order_index": idx,
+                        "updated_at": now,
+                        "field_timestamps.order_index": now,
+                    }
+                },
+            )
+            if res.matched_count:
+                updated += 1
+        return updated
 
     async def get_tasks_for_day(self, date_str: str) -> List[TaskModel]:
         try:
@@ -258,7 +288,7 @@ class TaskService:
             }
             query["$or"].append(period_condition)
 
-        cursor = self.db.tasks.find(query).sort("created_at", 1)
+        cursor = self.db.tasks.find(query).sort([("order_index", 1), ("created_at", 1)])
         tasks = []
         seen = set()
         async for doc in cursor:

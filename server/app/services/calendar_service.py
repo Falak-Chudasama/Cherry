@@ -101,8 +101,8 @@ class CalendarService:
             day_ids=day_ids,
             scale_min=scale_min,
             scale_max=scale_max,
-            initial_keys=cfg.quarter_initial_keys,
-            remaining_keys=cfg.quarter_initial_keys,
+            initial_keys=3,
+            remaining_keys=3,
             jp_limit=cfg.quarter_jp_limit,
             total_violations=0,
             status="active",
@@ -139,8 +139,8 @@ class CalendarService:
             day_ids=day_ids,
             scale_min=scale_min,
             scale_max=scale_max,
-            initial_keys=cfg.surplus_initial_keys,
-            remaining_keys=cfg.surplus_initial_keys,
+            initial_keys=1,
+            remaining_keys=1,
             jp_limit=cfg.surplus_jp_limit,
             total_violations=0,
             status="active",
@@ -348,6 +348,8 @@ class CalendarService:
             "bad_days_count": bad_days_count,
             "notes": p_doc.get("notes", ""),
             "summary_notes": p_doc.get("summary_notes", ""),
+            "notice_items": p_doc.get("notice_items", []),
+            "insight_items": p_doc.get("insight_items", []),
         }
 
     async def update_period_notes(
@@ -355,8 +357,10 @@ class CalendarService:
         period_id: str,
         notes: Optional[str] = None,
         summary_notes: Optional[str] = None,
+        notice_items: Optional[List[Dict[str, Any]]] = None,
+        insight_items: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Update Quarter or Surplus notes and summary notes."""
+        """Update Quarter or Surplus notes (notice board), insights, and summary."""
         await self.ensure_period_exists(period_id)
         _, _, p_type = cal.parse_period_id(period_id)
         now = datetime.utcnow()
@@ -367,6 +371,30 @@ class CalendarService:
         if summary_notes is not None:
             updates["summary_notes"] = summary_notes
             updates["field_timestamps.summary_notes"] = now
+        if notice_items is not None:
+            cleaned_notices = [
+                {
+                    "id": str(item.get("id") or ""),
+                    "text": str(item.get("text") or "").strip(),
+                    "created_at": str(item.get("created_at") or now.isoformat()),
+                }
+                for item in notice_items
+                if str(item.get("text") or "").strip()
+            ]
+            updates["notice_items"] = cleaned_notices
+            updates["field_timestamps.notice_items"] = now
+        if insight_items is not None:
+            cleaned_insights = [
+                {
+                    "id": str(item.get("id") or ""),
+                    "text": str(item.get("text") or "").strip(),
+                    "created_at": str(item.get("created_at") or now.isoformat()),
+                }
+                for item in insight_items
+                if str(item.get("text") or "").strip()
+            ]
+            updates["insight_items"] = cleaned_insights
+            updates["field_timestamps.insight_items"] = now
 
         if updates:
             if p_type == "SURPLUS":

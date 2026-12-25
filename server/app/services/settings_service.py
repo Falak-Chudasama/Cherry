@@ -14,29 +14,7 @@ from app.models.accountability_models import AppSettingsModel, RuleModel
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MANUAL_RULES = [
-    {
-        "rule_id": "no_games",
-        "name": "No Games",
-        "description": "Zero gaming or prohibited unproductive habits during the Quarter.",
-        "is_active": True,
-        "is_system": True,
-    },
-    {
-        "rule_id": "junk_point_limit",
-        "name": "Stay Within JP Limit",
-        "description": "Accumulated Junk Points within a Quarter or Surplus period must not exceed the configured JP limit.",
-        "is_active": True,
-        "is_system": True,
-    },
-    {
-        "rule_id": "no_skip_all_routines",
-        "name": "Complete Routine Tasks",
-        "description": "Leaving all routine tasks undone marks the day as a Bad Day.",
-        "is_active": True,
-        "is_system": True,
-    },
-]
+DEFAULT_MANUAL_RULES: List[Dict[str, Any]] = []
 
 
 class SettingsService:
@@ -47,13 +25,17 @@ class SettingsService:
     async def get_settings(self) -> AppSettingsModel:
         doc = await self.db.app_settings.find_one({"settings_id": "global"})
         if doc:
-            return AppSettingsModel(**doc)
+            cfg = AppSettingsModel(**doc)
+            # Quarter Key counts are locked: 3 per Quarter, 1 per Surplus Period
+            cfg.quarter_initial_keys = app_config.QUARTER_KEYS_INITIAL
+            cfg.surplus_initial_keys = app_config.SURPLUS_KEYS_INITIAL
+            return cfg
         default_cfg = AppSettingsModel(
             settings_id="global",
             quarter_jp_limit=float(app_config.JUNK_POINT_LIMIT),
-            quarter_initial_keys=min(app_config.QUARTER_KEYS_MAX, app_config.QUARTER_KEYS_INITIAL),
+            quarter_initial_keys=app_config.QUARTER_KEYS_INITIAL,
             surplus_jp_limit=float(app_config.SURPLUS_JUNK_POINT_LIMIT),
-            surplus_initial_keys=min(app_config.QUARTER_KEYS_MAX, app_config.SURPLUS_KEYS_INITIAL),
+            surplus_initial_keys=app_config.SURPLUS_KEYS_INITIAL,
         )
         await self.db.app_settings.update_one(
             {"settings_id": "global"},
@@ -70,8 +52,8 @@ class SettingsService:
         surplus_initial_keys: Optional[int] = None,
     ) -> AppSettingsModel:
         """
-        Update global settings for future Quarters and Surplus Periods.
-        Validates QK range (1..5) and JP limits (>= 0).
+        Update global JP limit settings for future Quarters and Surplus Periods.
+        Quarter Key counts are fixed (3 per Quarter, 1 per Surplus Period).
         Applies ONLY to untouched future periods (start_date > today), never the active period.
         """
         current = await self.get_settings()
@@ -81,20 +63,22 @@ class SettingsService:
                 raise ValueError("quarter_jp_limit must be >= 0.")
             current.quarter_jp_limit = round(float(quarter_jp_limit), 2)
 
-        if quarter_initial_keys is not None:
-            if quarter_initial_keys < 1 or quarter_initial_keys > app_config.QUARTER_KEYS_MAX:
-                raise ValueError(f"quarter_initial_keys must be between 1 and {app_config.QUARTER_KEYS_MAX}.")
-            current.quarter_initial_keys = int(quarter_initial_keys)
+        if quarter_initial_keys is not None and int(quarter_initial_keys) != app_config.QUARTER_KEYS_INITIAL:
+            raise ValueError(
+                f"Quarter Keys are fixed at {app_config.QUARTER_KEYS_INITIAL} per Quarter and cannot be changed."
+            )
+        current.quarter_initial_keys = app_config.QUARTER_KEYS_INITIAL
 
         if surplus_jp_limit is not None:
             if surplus_jp_limit < 0:
                 raise ValueError("surplus_jp_limit must be >= 0.")
             current.surplus_jp_limit = round(float(surplus_jp_limit), 2)
 
-        if surplus_initial_keys is not None:
-            if surplus_initial_keys < 1 or surplus_initial_keys > app_config.QUARTER_KEYS_MAX:
-                raise ValueError(f"surplus_initial_keys must be between 1 and {app_config.QUARTER_KEYS_MAX}.")
-            current.surplus_initial_keys = int(surplus_initial_keys)
+        if surplus_initial_keys is not None and int(surplus_initial_keys) != app_config.SURPLUS_KEYS_INITIAL:
+            raise ValueError(
+                f"Surplus Keys are fixed at {app_config.SURPLUS_KEYS_INITIAL} per Surplus Period and cannot be changed."
+            )
+        current.surplus_initial_keys = app_config.SURPLUS_KEYS_INITIAL
 
         current.updated_at = datetime.utcnow()
         await self.db.app_settings.replace_one(
@@ -114,8 +98,8 @@ class SettingsService:
             {
                 "$set": {
                     "jp_limit": current.quarter_jp_limit,
-                    "initial_keys": current.quarter_initial_keys,
-                    "remaining_keys": current.quarter_initial_keys,
+                    "initial_keys": app_config.QUARTER_KEYS_INITIAL,
+                    "remaining_keys": app_config.QUARTER_KEYS_INITIAL,
                 }
             },
         )
@@ -128,8 +112,8 @@ class SettingsService:
             {
                 "$set": {
                     "jp_limit": current.surplus_jp_limit,
-                    "initial_keys": current.surplus_initial_keys,
-                    "remaining_keys": current.surplus_initial_keys,
+                    "initial_keys": app_config.SURPLUS_KEYS_INITIAL,
+                    "remaining_keys": app_config.SURPLUS_KEYS_INITIAL,
                 }
             },
         )
@@ -139,35 +123,15 @@ class SettingsService:
     # --- Manual Reference Rules ---
 
     async def init_default_rules(self) -> None:
-        now = datetime.utcnow()
-        for r in DEFAULT_MANUAL_RULES:
-            doc = {
-                **r,
-                "field_timestamps": {"name": now, "description": now, "is_active": now},
-                "deleted_at": None,
-                "created_at": now,
-                "updated_at": now,
-            }
-            await self.db.rules.update_one(
-                {"rule_id": r["rule_id"]},
-                {"$setOnInsert": doc},
-                upsert=True,
-            )
+        # No pre-seeded default rules; rules are user-managed.
+        return None
 
     async def get_rules(self, include_inactive: bool = False) -> List[RuleModel]:
         query: Dict[str, Any] = {"deleted_at": None}
         if not include_inactive:
             query["is_active"] = True
         cursor = self.db.rules.find(query).sort("created_at", 1)
-        rules = [RuleModel(**doc) async for doc in cursor]
-        if not rules and not include_inactive:
-            # Initialize defaults only if collection has no non-deleted rules at all
-            total = await self.db.rules.count_documents({"deleted_at": None})
-            if total == 0:
-                await self.init_default_rules()
-                cursor = self.db.rules.find(query).sort("created_at", 1)
-                rules = [RuleModel(**doc) async for doc in cursor]
-        return rules
+        return [RuleModel(**doc) async for doc in cursor]
 
     async def create_rule(
         self,

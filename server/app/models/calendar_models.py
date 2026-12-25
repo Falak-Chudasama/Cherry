@@ -2,9 +2,15 @@
 Calendar domain models for Cherry.
 Hierarchy: Day -> Quarter -> Season -> Verse
 """
-from typing import List, Optional, Literal, Dict
+from typing import List, Optional, Literal, Dict, Any
 from pydantic import BaseModel, Field
 from datetime import datetime
+
+
+class PeriodListItem(BaseModel):
+    id: str
+    text: str
+    created_at: str = ""
 
 
 class VerseModel(BaseModel):
@@ -57,6 +63,8 @@ class QuarterModel(BaseModel):
     end_tier: Optional[str] = None
     notes: str = ""
     summary_notes: str = ""
+    notice_items: List[PeriodListItem] = Field(default_factory=list)
+    insight_items: List[PeriodListItem] = Field(default_factory=list)
     day1_routines_initialized: bool = False
     field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
     deleted_at: Optional[datetime] = None
@@ -84,6 +92,8 @@ class SurplusPeriodModel(BaseModel):
     end_tier: Optional[str] = None
     notes: str = ""
     summary_notes: str = ""
+    notice_items: List[PeriodListItem] = Field(default_factory=list)
+    insight_items: List[PeriodListItem] = Field(default_factory=list)
     day1_routines_initialized: bool = False
     field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
     deleted_at: Optional[datetime] = None

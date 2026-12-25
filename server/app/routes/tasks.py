@@ -80,6 +80,10 @@ class ToggleSubtaskPayload(BaseModel):
     is_completed: bool
 
 
+class ReorderTasksPayload(BaseModel):
+    task_ids: List[str]
+
+
 class CarryOverPayload(BaseModel):
     from_period_id: str
     to_period_id: str
@@ -176,6 +180,14 @@ async def create_task(payload: CreateTaskPayload):
         subtasks=payload.subtasks,
     )
     return task.model_dump()
+
+
+@router.post("/reorder")
+async def reorder_tasks(payload: ReorderTasksPayload):
+    if not payload.task_ids:
+        return {"updated_count": 0}
+    updated = await task_service.reorder_tasks(payload.task_ids)
+    return {"updated_count": updated}
 
 
 @router.post("/batch")

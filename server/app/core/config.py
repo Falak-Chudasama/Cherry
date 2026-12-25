@@ -50,6 +50,7 @@ class Settings(BaseSettings):
         "https://cherry.jam",
         "http://api.cherry.jam",
         "https://api.cherry.jam",
+        "https://leopard.tail067772.ts.net:8441",
         "http://127.0.0.7:10000",
         "http://127.0.0.7:5070",
         "http://127.0.0.7:5173",
