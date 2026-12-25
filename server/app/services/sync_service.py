@@ -379,6 +379,13 @@ class SyncService:
         if not applied_fields:
             return "applied", "Skipped stale fields (LWW)."
 
+        # Done-lock: once a task is Done, it cannot be reopened (prevents point-farming loops)
+        if "status" in set_updates and existing_task.status == "Done" and set_updates["status"] != "Done":
+            return (
+                "rejected",
+                f"'{existing_task.title}' is already Done and cannot be reopened.",
+            )
+
         # Anti-cheat check if status becomes Done
         if "status" in set_updates and set_updates["status"] == "Done" and existing_task.status != "Done":
             merged_data = existing_task.model_dump()

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from typing import List, Optional, Dict, Any, Literal
 from app.core import calendar as cal
+from app.services.calendar_service import calendar_service
 from app.services.task_service import task_service
 from app.models.task_models import KanbanStatus, PeriodType
 
@@ -141,8 +142,22 @@ async def get_day_tasks(date_str: str):
     }
 
 
+async def _ensure_single_period(period_id: Optional[str]) -> None:
+    if not period_id:
+        return
+    year, month, p_type = cal.parse_period_id(period_id)
+    if p_type == "SURPLUS":
+        await calendar_service.ensure_surplus_exists(year, month)
+    else:
+        await calendar_service.ensure_quarter_exists(year, month, int(p_type[1]))
+
+
 @router.post("")
 async def create_task(payload: CreateTaskPayload):
+    try:
+        await _ensure_single_period(payload.period_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     task = await task_service.create_task(
         task_id=payload.task_id,
         period_id=payload.period_id,
@@ -167,6 +182,10 @@ async def create_task(payload: CreateTaskPayload):
 async def batch_create_tasks(payload: BatchCreateTasksPayload):
     created = []
     for item in payload.tasks:
+        try:
+            await _ensure_single_period(item.period_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         t = await task_service.create_task(
             task_id=item.task_id,
             period_id=item.period_id,
@@ -196,6 +215,7 @@ async def update_status(task_id: str, payload: UpdateStatusPayload):
             payload.status,
             enforce_date_lock=True,
             enforce_must_first=True,
+            enforce_done_lock=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -213,6 +233,7 @@ async def toggle_subtask(task_id: str, subtask_id: str, payload: ToggleSubtaskPa
             payload.is_completed,
             enforce_date_lock=True,
             enforce_must_first=True,
+            enforce_done_lock=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -224,11 +245,17 @@ async def toggle_subtask(task_id: str, subtask_id: str, payload: ToggleSubtaskPa
 @router.put("/{task_id}")
 async def update_task(task_id: str, payload: Dict[str, Any]):
     try:
+        target_pid = payload.get("period_id") or payload.get("quarter_id")
+        if target_pid:
+            await _ensure_single_period(target_pid)
+            payload["period_id"] = target_pid
+            payload["quarter_id"] = target_pid
         task = await task_service.update_task(
             task_id,
             payload,
             enforce_date_lock=True,
             enforce_must_first=True,
+            enforce_done_lock=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

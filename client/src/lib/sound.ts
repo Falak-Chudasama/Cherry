@@ -422,9 +422,10 @@ export function playTemperamentSound(kind: TemperamentSoundKind): void {
     if (!audio) {
       audio = new Audio(TEMPERAMENT_SFX[kind]);
       audio.preload = 'auto';
-      audio.volume = 0.65;
+      audio.volume = 1.0;
       temperamentAudioCache[kind] = audio;
     } else {
+      audio.volume = 1.0;
       audio.pause();
       audio.currentTime = 0;
     }

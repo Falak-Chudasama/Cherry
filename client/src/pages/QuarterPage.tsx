@@ -15,7 +15,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { parsePeriodMeta, getBoundedAdjacentPeriods, isTaskExpiredForToday } from '../lib/calendar';
+import {
+  parsePeriodMeta,
+  getBoundedAdjacentPeriods,
+  getAdjacentPeriodId,
+  comparePeriodIds,
+  isTaskExpiredForToday,
+} from '../lib/calendar';
+import { readCache, writeCache, hasCacheKey, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useTheme } from '../components/ui/ThemeProvider';
@@ -25,8 +32,8 @@ import { PeriodSummaryNotes } from '../components/features/PeriodSummaryNotes';
 import { Task, KanbanStatus, TaskTier, PeriodType } from '../types';
 
 const KANBAN_COLUMNS: Array<{ status: KanbanStatus; label: string }> = [
-  { status: 'Not started', label: 'Not Started' },
-  { status: 'In progress', label: 'In Progress' },
+  { status: 'Not started', label: 'Not started' },
+  { status: 'In progress', label: 'In progress' },
   { status: 'Done', label: 'Done' },
 ];
 
@@ -47,15 +54,20 @@ export const QuarterPage: React.FC = () => {
   const periodIdParam = searchParams.get('period_id');
   const currentPeriodId = periodIdParam || activeQuarterId;
   const isActiveQuarter = currentPeriodId === activeQuarterId;
+  const isPastPeriod = comparePeriodIds(currentPeriodId, activeQuarterId) < 0;
+  const isFuturePeriod = comparePeriodIds(currentPeriodId, activeQuarterId) > 0;
+  const canEditPeriod = !isPastPeriod;
 
   const periodMeta = useMemo(() => parsePeriodMeta(currentPeriodId), [currentPeriodId]);
   const currentCalendarYear = useMemo(() => new Date().getFullYear(), []);
   const currentPeriodType: PeriodType = periodMeta.type;
 
-  const { prevPeriodId, nextPeriodId } = useMemo(
+  const { prevPeriodId } = useMemo(
     () => getBoundedAdjacentPeriods(currentPeriodId, availablePeriods),
     [currentPeriodId, availablePeriods]
   );
+  // Always allow navigating forward into upcoming quarters/surplus periods for preplanning
+  const nextPeriodId = useMemo(() => getAdjacentPeriodId(currentPeriodId, 1), [currentPeriodId]);
   const hasPrev = Boolean(prevPeriodId);
   const hasNext = Boolean(nextPeriodId);
   const prevMeta = useMemo(
@@ -91,10 +103,11 @@ export const QuarterPage: React.FC = () => {
   const lastPeriodRef = useRef<string>(currentPeriodId);
   const hasUserSelectedDayRef = useRef<boolean>(false);
 
-  const [tasks, setTasks] = useState<Task[]>(() => (isActiveQuarter ? cachedPeriodTasks || [] : []));
-  const [loading, setLoading] = useState(() =>
-    isActiveQuarter ? !cachedPeriodTasks || cachedPeriodTasks.length === 0 : true
-  );
+  const [tasks, setTasks] = useState<Task[]>(() => {
+    const disk = readCache<Task[]>(cacheKeys.periodTasks(currentPeriodId));
+    if (disk) return disk;
+    return isActiveQuarter ? cachedPeriodTasks || [] : [];
+  });
   const [selectedDayFilter, setSelectedDayFilter] = useState<number | 'ALL'>(
     () => todayDayNum ?? 'ALL'
   );
@@ -199,13 +212,13 @@ export const QuarterPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedDayFilter, periodMeta.days, isTaskDrawerOpen]);
 
-  const loadPeriodTasks = async (showLoadingSpinner = false, isCancelled?: () => boolean) => {
+  const loadPeriodTasks = async (isCancelled?: () => boolean) => {
     try {
-      if (showLoadingSpinner) setLoading(true);
       const data = await api.getPeriodTasks(currentPeriodId);
       if (isCancelled?.()) return;
       const fetched = data || [];
       periodCacheRef.current[currentPeriodId] = fetched;
+      writeCache(cacheKeys.periodTasks(currentPeriodId), fetched);
       setTasks(fetched);
       if (isActiveQuarter) {
         setCachedPeriodTasks(fetched);
@@ -213,10 +226,6 @@ export const QuarterPage: React.FC = () => {
     } catch (err) {
       if (!isCancelled?.()) {
         console.debug('Failed to load period tasks', err);
-      }
-    } finally {
-      if (!isCancelled?.()) {
-        setLoading(false);
       }
     }
   };
@@ -229,20 +238,21 @@ export const QuarterPage: React.FC = () => {
       lastRevisionRef.current = workspaceRevision;
     }
 
+    const diskCached = hasCacheKey(cacheKeys.periodTasks(currentPeriodId))
+      ? readCache<Task[]>(cacheKeys.periodTasks(currentPeriodId))
+      : null;
+
     const cachedForPeriod =
       periodCacheRef.current[currentPeriodId] ??
-      (isActiveQuarter && cachedPeriodTasks && cachedPeriodTasks.length > 0
+      diskCached ??
+      (isActiveQuarter && hasCacheKey(cacheKeys.periodTasks(activeQuarterId))
         ? cachedPeriodTasks
         : null);
 
-    if (cachedForPeriod) {
+    if (cachedForPeriod !== null) {
       setTasks(cachedForPeriod);
-      setLoading(false);
-      loadPeriodTasks(false, () => cancelled);
-    } else {
-      setTasks([]);
-      loadPeriodTasks(true, () => cancelled);
     }
+    loadPeriodTasks(() => cancelled);
 
     return () => {
       cancelled = true;
@@ -250,7 +260,7 @@ export const QuarterPage: React.FC = () => {
   }, [currentPeriodId, workspaceRevision, isActiveQuarter]);
 
   const handleDragStart = (e: React.DragEvent, taskId: string) => {
-    if (!isActiveQuarter) {
+    if (!canEditPeriod) {
       e.preventDefault();
       return;
     }
@@ -260,14 +270,14 @@ export const QuarterPage: React.FC = () => {
   };
 
   const handleDragOver = (e: React.DragEvent, status: KanbanStatus) => {
-    if (!isActiveQuarter) return;
+    if (!canEditPeriod) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverStatus !== status) setDragOverStatus(status);
   };
 
   const handleDrop = async (e: React.DragEvent, targetStatus: KanbanStatus) => {
-    if (!isActiveQuarter) return;
+    if (!canEditPeriod) return;
     e.preventDefault();
     const taskId = e.dataTransfer.getData('text/plain') || draggingTaskId;
     setDraggingTaskId(null);
@@ -276,6 +286,12 @@ export const QuarterPage: React.FC = () => {
     if (!taskId) return;
     const task = tasks.find((t) => t.task_id === taskId);
     if (!task || task.status === targetStatus) return;
+
+    if (task.status === 'Done') {
+      playFailed();
+      toast('info', 'Completed tasks stay Done and cannot be reopened.');
+      return;
+    }
 
     if (targetStatus === 'Done' && isTaskExpiredForToday(task, todayStr)) {
       playFailed();
@@ -289,7 +305,9 @@ export const QuarterPage: React.FC = () => {
 
     setTasks(updateStatus);
     if (periodCacheRef.current[currentPeriodId]) {
-      periodCacheRef.current[currentPeriodId] = updateStatus(periodCacheRef.current[currentPeriodId]);
+      const nextList = updateStatus(periodCacheRef.current[currentPeriodId]);
+      periodCacheRef.current[currentPeriodId] = nextList;
+      writeCache(cacheKeys.periodTasks(currentPeriodId), nextList);
     }
     if (isActiveQuarter) {
       setCachedPeriodTasks(updateStatus);
@@ -313,14 +331,18 @@ export const QuarterPage: React.FC = () => {
     e: React.MouseEvent
   ) => {
     e.stopPropagation();
-    if (!isActiveQuarter) return;
+    if (!canEditPeriod) return;
+    const parentTask = tasks.find((t) => t.task_id === taskId);
+    if (parentTask?.status === 'Done') return;
     playScroll();
     try {
       const updated = await api.toggleSubtask(taskId, subtaskId, !currentVal);
       const replaceTask = (list: Task[]) => list.map((t) => (t.task_id === taskId ? updated : t));
       setTasks(replaceTask);
       if (periodCacheRef.current[currentPeriodId]) {
-        periodCacheRef.current[currentPeriodId] = replaceTask(periodCacheRef.current[currentPeriodId]);
+        const nextList = replaceTask(periodCacheRef.current[currentPeriodId]);
+        periodCacheRef.current[currentPeriodId] = nextList;
+        writeCache(cacheKeys.periodTasks(currentPeriodId), nextList);
       }
       if (isActiveQuarter) {
         setCachedPeriodTasks(replaceTask);
@@ -335,13 +357,15 @@ export const QuarterPage: React.FC = () => {
 
   const handleDeleteTask = async (taskId: string, taskTitle: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!isActiveQuarter) return;
+    if (!canEditPeriod) return;
     try {
       await api.deleteTask(taskId);
       const removeTask = (list: Task[]) => list.filter((t) => t.task_id !== taskId);
       setTasks(removeTask);
       if (periodCacheRef.current[currentPeriodId]) {
-        periodCacheRef.current[currentPeriodId] = removeTask(periodCacheRef.current[currentPeriodId]);
+        const nextList = removeTask(periodCacheRef.current[currentPeriodId]);
+        periodCacheRef.current[currentPeriodId] = nextList;
+        writeCache(cacheKeys.periodTasks(currentPeriodId), nextList);
       }
       if (isActiveQuarter) {
         setCachedPeriodTasks(removeTask);
@@ -451,16 +475,16 @@ export const QuarterPage: React.FC = () => {
         : `D${days[0]}–${days[days.length - 1]}`;
 
     return (
-      <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-stone-200/70 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400 shrink-0 whitespace-nowrap">
+      <span className="text-[11px] tabular-nums font-medium px-2 py-0.5 rounded-md bg-stone-100 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400 shrink-0 whitespace-nowrap">
         {label}
       </span>
     );
   };
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <main className="mx-auto w-full max-w-6xl px-5 sm:px-6 py-7 sm:py-9 space-y-6">
       {/* Page Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
@@ -478,9 +502,15 @@ export const QuarterPage: React.FC = () => {
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
 
-            <span className="h-8 inline-flex items-center text-xs font-semibold px-3 rounded-lg bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 select-none">
+            <span className="h-8 inline-flex items-center text-xs font-medium px-3 rounded-lg bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 select-none">
               {activeDateDisplay}
             </span>
+
+            {isFuturePeriod && (
+              <span className="h-8 inline-flex items-center text-xs font-medium px-2.5 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 select-none">
+                Upcoming
+              </span>
+            )}
 
             <button
               type="button"
@@ -501,21 +531,21 @@ export const QuarterPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleJumpToCurrentQuarter}
-                className="focus-ring h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold bg-cherry-500/10 text-cherry-700 dark:text-cherry-300 border border-cherry-500/25 hover:bg-cherry-500/15 transition-colors cursor-pointer"
+                className="focus-ring h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-medium bg-cherry-500/10 text-cherry-700 dark:text-cherry-300 border border-cherry-500/25 hover:bg-cherry-500/15 transition-colors cursor-pointer"
                 title={`Return to active quarter (${activeQuarterId})`}
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Go to Current</span>
+                <span>Go to current</span>
               </button>
             )}
           </div>
 
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-2.5">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-2">
             {periodMeta.label} Kanban
           </h1>
         </div>
 
-        {isActiveQuarter && (
+        {canEditPeriod && (
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -524,13 +554,15 @@ export const QuarterPage: React.FC = () => {
                 openTaskDrawer({
                   period_id: currentPeriodId,
                   period_type: currentPeriodType,
+                  scheduled_days:
+                    selectedDayFilter !== 'ALL' ? [Number(selectedDayFilter)] : undefined,
                   mode: 'create',
                 });
               }}
               className="focus-ring btn-primary"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>New Task</span>
+              <span>New task</span>
             </button>
           </div>
         )}
@@ -538,10 +570,10 @@ export const QuarterPage: React.FC = () => {
 
       {/* Unified Divided Summary Strip */}
       <div className="box-panel rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-stone-200 dark:divide-[#2C2C29] overflow-hidden">
-        <div className="p-4 flex flex-col justify-between gap-2.5">
+        <div className="p-3.5 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
             <span>Progress</span>
-            <span className="font-mono font-semibold text-stone-900 dark:text-stone-100">
+            <span className="tabular-nums font-semibold text-stone-900 dark:text-stone-100">
               {progressPercent}%
             </span>
           </div>
@@ -606,7 +638,7 @@ export const QuarterPage: React.FC = () => {
       <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
         <div
           ref={dayFilterContainerRef}
-          className="relative inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
+          className="relative inline-flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100/90 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
         >
           <div
             className="absolute top-0 left-0 rounded-full pointer-events-none"
@@ -617,18 +649,18 @@ export const QuarterPage: React.FC = () => {
           <button
             type="button"
             ref={setDayFilterItemRef('ALL')}
-            style={getDayTextStyle('ALL', isDark ? '#1C1917' : '#FFFFFF', isDark ? '#F5F5F4' : '#000000')}
+            style={getDayTextStyle('ALL', isDark ? '#1C1917' : '#FFFFFF', isDark ? '#F5F5F4' : '#141413')}
             onClick={() => {
               playScroll();
               handleSelectDayFilter('ALL');
             }}
-            className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold transition-colors duration-300 ease-out select-none ${
+            className={`relative z-10 h-7 px-3 rounded-full text-[12.5px] font-medium transition-colors duration-300 ease-out select-none ${
               dayDisplayKey === 'ALL'
                 ? 'text-white dark:text-stone-900'
-                : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'
+                : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
             }`}
           >
-            All Days
+            All days
           </button>
 
           {periodMeta.days.map((d) => {
@@ -641,17 +673,17 @@ export const QuarterPage: React.FC = () => {
                 key={d.dayNum}
                 type="button"
                 ref={setDayFilterItemRef(key)}
-                style={getDayTextStyle(key, activeHex, isDark ? '#F5F5F4' : '#000000')}
+                style={getDayTextStyle(key, activeHex, isDark ? '#F5F5F4' : '#141413')}
                 onClick={() => {
                   playScroll();
                   handleSelectDayFilter(d.dayNum);
                 }}
-                className={`relative z-10 h-7 px-3 rounded-full text-xs font-semibold font-mono transition-colors duration-300 ease-out select-none ${
+                className={`relative z-10 h-7 px-2.5 rounded-full text-[12.5px] font-medium tabular-nums transition-colors duration-300 ease-out select-none ${
                   isSelected
                     ? isToday
                       ? 'text-white'
                       : 'text-white dark:text-stone-900'
-                    : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'
+                    : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
                 }`}
               >
                 {d.dateLabel}
@@ -668,17 +700,12 @@ export const QuarterPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Kanban Board Columns */}
-      {loading ? (
-        <div className="flex min-h-[30vh] items-center justify-center">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-stone-300 dark:border-stone-700 border-t-cherry-flesh" />
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+      {/* Kanban Board Columns — render immediately from cache */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start pt-1">
           {KANBAN_COLUMNS.map((col) => {
             const colTasks = filteredTasks.filter((t) => t.status === col.status);
             const isDragTarget =
-              isActiveQuarter && dragOverStatus === col.status && draggingTaskId !== null;
+              canEditPeriod && dragOverStatus === col.status && draggingTaskId !== null;
             return (
               <div
                 key={col.status}
@@ -691,7 +718,7 @@ export const QuarterPage: React.FC = () => {
                   isDragTarget ? '!border-cherry-flesh' : ''
                 }`}
               >
-                <div className="px-4 py-3 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2">
+                <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     {col.status === 'Done' ? (
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
@@ -700,16 +727,13 @@ export const QuarterPage: React.FC = () => {
                     ) : (
                       <Circle className="h-3.5 w-3.5 text-stone-400 shrink-0" />
                     )}
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-800 dark:text-stone-200 truncate">
+                    <h3 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200 truncate">
                       {col.label}
                     </h3>
                   </div>
-                  <span className="font-mono text-xs font-semibold text-stone-400 dark:text-stone-500 px-1 shrink-0">
-                    {colTasks.length}
-                  </span>
                 </div>
 
-                <div className="flex-1 p-3 space-y-2.5 overflow-y-auto overflow-x-hidden">
+                <div className="flex-1 p-4 space-y-3 overflow-y-auto overflow-x-hidden">
                   {colTasks.length === 0 ? (
                     <div className="h-24 flex items-center justify-center border border-dashed border-stone-200 dark:border-[#32322E] rounded-lg text-stone-400 text-xs">
                       Empty
@@ -723,7 +747,7 @@ export const QuarterPage: React.FC = () => {
                       return (
                         <div
                           key={task.task_id}
-                          draggable={isActiveQuarter}
+                          draggable={canEditPeriod && !isDone}
                           onDragStart={(e) => handleDragStart(e, task.task_id)}
                           onDragEnd={() => {
                             setDraggingTaskId(null);
@@ -733,7 +757,7 @@ export const QuarterPage: React.FC = () => {
                             openTaskDrawer({
                               task,
                               mode: 'edit',
-                              readOnly: !isActiveQuarter,
+                              readOnly: isPastPeriod,
                             })
                           }
                           className={`box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none overflow-hidden hover:border-stone-300 dark:hover:border-[#464640] ${
@@ -751,7 +775,7 @@ export const QuarterPage: React.FC = () => {
                               >
                                 {task.title}
                               </h4>
-                              {isActiveQuarter && (
+                              {canEditPeriod && (
                                 <button
                                   type="button"
                                   onClick={(e) => handleDeleteTask(task.task_id, task.title, e)}
@@ -781,7 +805,7 @@ export const QuarterPage: React.FC = () => {
 
                             {subtasks.length > 0 && (
                               <div className="pt-2.5 mt-2 border-t border-stone-200/80 dark:border-[#30302C] space-y-1">
-                                <div className="flex items-center justify-between text-[10px] text-stone-400 font-mono pb-0.5">
+                                <div className="flex items-center justify-between text-[11px] text-stone-400 tabular-nums pb-0.5">
                                   <span>Subtasks</span>
                                   <span>
                                     {doneSubtasks}/{subtasks.length}
@@ -791,7 +815,7 @@ export const QuarterPage: React.FC = () => {
                                   <div
                                     key={st.subtask_id}
                                     onClick={(e) => {
-                                      if (!isActiveQuarter) return;
+                                      if (!canEditPeriod) return;
                                       handleToggleSubtask(
                                         task.task_id,
                                         st.subtask_id,
@@ -800,7 +824,7 @@ export const QuarterPage: React.FC = () => {
                                       );
                                     }}
                                     className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs select-none gap-2 min-w-0 ${
-                                      isActiveQuarter
+                                      canEditPeriod
                                         ? 'hover:bg-stone-200/50 dark:hover:bg-[#2B2B28] transition-colors'
                                         : ''
                                     }`}
@@ -822,7 +846,7 @@ export const QuarterPage: React.FC = () => {
                                       </span>
                                     </div>
                                     {(st.start_day !== undefined || st.end_day !== undefined) && (
-                                      <span className="font-mono text-[10px] text-stone-400 shrink-0">
+                                      <span className="tabular-nums text-[11px] text-stone-400 shrink-0">
                                         D{st.start_day ?? 1}–{st.end_day ?? 7}
                                       </span>
                                     )}
@@ -844,8 +868,7 @@ export const QuarterPage: React.FC = () => {
               </div>
             );
           })}
-        </div>
-      )}
+      </div>
 
       <PeriodSummaryNotes periodId={currentPeriodId} isActivePeriod={isActiveQuarter} />
     </main>

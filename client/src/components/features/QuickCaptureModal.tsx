@@ -26,6 +26,8 @@ export const QuickCaptureModal: React.FC = () => {
   const { push: toast } = useToast();
   const { isDark } = useTheme();
   const [activeTab, setActiveTab] = useState<QuickCaptureTab>(quickCaptureTab);
+  const [shouldRender, setShouldRender] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
 
   const {
     containerRef: tabContainerRef,
@@ -34,13 +36,44 @@ export const QuickCaptureModal: React.FC = () => {
     activeDisplayKey: tabDisplayKey,
     getItemTextStyle: getTabTextStyle,
   } = useSlidingIndicator(activeTab, {
-    deps: [isQuickCaptureOpen],
-    enabled: isQuickCaptureOpen,
+    deps: [isVisible, shouldRender],
+    enabled: shouldRender,
     onSelect: (key) => {
       playScroll();
       setActiveTab(key as QuickCaptureTab);
     },
   });
+
+  useEffect(() => {
+    if (isQuickCaptureOpen) {
+      setShouldRender(true);
+      let r2 = 0;
+      const r1 = requestAnimationFrame(() => {
+        r2 = requestAnimationFrame(() => {
+          setIsVisible(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(r1);
+        cancelAnimationFrame(r2);
+      };
+    } else {
+      setIsVisible(false);
+      const timer = window.setTimeout(() => {
+        setShouldRender(false);
+      }, 260);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isQuickCaptureOpen]);
+
+  const handleAnimatedClose = () => {
+    if (!isVisible) return;
+    playBack();
+    setIsVisible(false);
+    window.setTimeout(() => {
+      closeQuickCapture();
+    }, 250);
+  };
 
   useEffect(() => {
     setActiveTab(quickCaptureTab);
@@ -76,7 +109,7 @@ export const QuickCaptureModal: React.FC = () => {
       .catch(() => {});
   }, [isQuickCaptureOpen]);
 
-  if (!isQuickCaptureOpen) return null;
+  if (!shouldRender) return null;
 
   const remainingJp = Math.max(0, Math.round((junkPointLimit - junkPoints) * 100) / 100);
   const remainingKeys = periodAccountability?.remaining_keys ?? 3;
@@ -211,24 +244,25 @@ export const QuickCaptureModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 animate-fade-in"
-      onClick={() => {
-        playBack();
-        closeQuickCapture();
-      }}
+      className={`fixed inset-0 z-50 flex items-start justify-center px-4 pt-14 sm:pt-16 pb-6 transition-colors duration-250 ${
+        isVisible ? 'bg-black/45 pointer-events-auto' : 'bg-black/0 pointer-events-none'
+      }`}
+      onClick={handleAnimatedClose}
     >
       <div
-        className="w-full max-w-md rounded-xl bg-white dark:bg-[#181816] border border-stone-200 dark:border-[#2C2C29] p-5 shadow-2xl animate-scale-in"
+        className={`island-modal w-full max-w-md max-h-[calc(100vh-5rem)] overflow-y-auto bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] p-5 shadow-2xl ${
+          isVisible ? 'island-modal-open pointer-events-auto' : 'island-modal-closed pointer-events-none'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with Tabs */}
         <div className="flex items-center justify-between pb-4 border-b border-stone-200 dark:border-[#2C2C29]">
           <div
             ref={tabContainerRef}
-            className="relative flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
+            className="relative flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
           >
             <div
-              className="absolute top-0 left-0 rounded-md bg-white dark:bg-[#262623] border border-stone-200 dark:border-[#363631] pointer-events-none"
+              className="absolute top-0 left-0 rounded-full bg-white dark:bg-[#262623] border border-stone-200 dark:border-[#363631] pointer-events-none"
               style={tabPillStyle}
               aria-hidden="true"
             />
@@ -241,7 +275,7 @@ export const QuickCaptureModal: React.FC = () => {
                 playScroll();
                 setActiveTab('task');
               }}
-              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium transition-colors duration-300 ease-out ${
                 tabDisplayKey === 'task'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
@@ -259,7 +293,7 @@ export const QuickCaptureModal: React.FC = () => {
                 playScroll();
                 setActiveTab('diet');
               }}
-              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium transition-colors duration-300 ease-out ${
                 tabDisplayKey === 'diet'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
@@ -277,7 +311,7 @@ export const QuickCaptureModal: React.FC = () => {
                 playScroll();
                 setActiveTab('violation');
               }}
-              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
+              className={`relative z-10 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium transition-colors duration-300 ease-out ${
                 tabDisplayKey === 'violation'
                   ? 'text-stone-900 dark:text-stone-50'
                   : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
@@ -290,10 +324,7 @@ export const QuickCaptureModal: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => {
-              playBack();
-              closeQuickCapture();
-            }}
+            onClick={handleAnimatedClose}
             className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
           >
             <X className="h-4 w-4" />
@@ -304,8 +335,8 @@ export const QuickCaptureModal: React.FC = () => {
         {activeTab === 'task' && (
           <form onSubmit={handleCreateTask} className="mt-4 space-y-4">
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Task Title
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
+                Task title
               </label>
               <input
                 type="text"
@@ -319,7 +350,7 @@ export const QuickCaptureModal: React.FC = () => {
 
             <div className="flex items-center justify-between gap-3">
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
                   Priority
                 </label>
                 <div className="flex items-center gap-1">
@@ -328,7 +359,7 @@ export const QuickCaptureModal: React.FC = () => {
                       key={p}
                       type="button"
                       onClick={() => setTaskPriority(p)}
-                      className={`px-2.5 py-1 rounded-xl text-xs font-bold font-mono transition ${
+                      className={`h-7 px-2.5 rounded-md text-xs font-medium tabular-nums transition ${
                         taskPriority === p
                           ? 'bg-cherry-flesh text-white shadow-xs'
                           : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 hover:bg-stone-200 dark:hover:bg-stone-700'
@@ -341,10 +372,10 @@ export const QuickCaptureModal: React.FC = () => {
               </div>
 
               <div className="text-right">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                  Target Period
+                <span className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
+                  Target period
                 </span>
-                <span className="inline-block px-2.5 py-1 rounded-xl text-xs font-mono font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
+                <span className="inline-block px-2.5 py-1 rounded-md text-xs tabular-nums font-medium bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
                   {activeQuarterId}
                 </span>
               </div>
@@ -393,13 +424,13 @@ export const QuickCaptureModal: React.FC = () => {
               <span className="font-medium">
                 {activeQuarterId} Budget: {junkPointLimit} JP
               </span>
-              <span className="font-bold font-mono">
+              <span className="font-semibold tabular-nums">
                 {junkPoints} / {junkPointLimit} ({remainingJp} left)
               </span>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
                 Item
               </label>
               <input
@@ -414,8 +445,8 @@ export const QuickCaptureModal: React.FC = () => {
 
             <div className="grid grid-cols-3 gap-2.5">
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                  Base Score (0–10)
+                <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
+                  Base score (0–10)
                 </label>
                 <input
                   type="number"
@@ -424,11 +455,11 @@ export const QuickCaptureModal: React.FC = () => {
                   step="0.5"
                   value={baseScore}
                   onChange={(e) => setBaseScore(e.target.value)}
-                  className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
+                  className="box-input w-full h-9 px-3 rounded-lg text-sm tabular-nums font-semibold focus:outline-none focus:border-cherry-flesh"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
                   Modifiers (+N)
                 </label>
                 <input
@@ -437,11 +468,11 @@ export const QuickCaptureModal: React.FC = () => {
                   step="0.5"
                   value={modifiers}
                   onChange={(e) => setModifiers(e.target.value)}
-                  className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
+                  className="box-input w-full h-9 px-3 rounded-lg text-sm tabular-nums font-semibold focus:outline-none focus:border-cherry-flesh"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
                   Servings (×N)
                 </label>
                 <input
@@ -450,16 +481,16 @@ export const QuickCaptureModal: React.FC = () => {
                   step="0.25"
                   value={servings}
                   onChange={(e) => setServings(e.target.value)}
-                  className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
+                  className="box-input w-full h-9 px-3 rounded-lg text-sm tabular-nums font-semibold focus:outline-none focus:border-cherry-flesh"
                 />
               </div>
             </div>
 
             <div className="box-card rounded-lg px-3 py-2 flex items-center justify-between text-xs">
-              <span className="text-stone-500 dark:text-stone-400 font-mono">
+              <span className="text-stone-500 dark:text-stone-400 tabular-nums">
                 ({parsedBase} + {parsedMods}) × {parsedServings}
               </span>
-              <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
+              <span className="tabular-nums font-semibold text-stone-900 dark:text-stone-100">
                 = {previewJp} JP
               </span>
             </div>
@@ -496,7 +527,7 @@ export const QuickCaptureModal: React.FC = () => {
               <button
                 type="submit"
                 disabled={!foodItem.trim() || isSubmitting}
-                className="h-8 px-4 rounded-full text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-45 transition-colors"
+                className="h-7 px-2.5 rounded-[7px] text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-45 transition-colors"
               >
                 {isSubmitting ? 'Logging...' : `Log +${previewJp} JP`}
               </button>
@@ -512,14 +543,14 @@ export const QuickCaptureModal: React.FC = () => {
                 <KeyRound className="h-3.5 w-3.5 text-cherry-flesh" />
                 <span>Quarter Keys Remaining</span>
               </span>
-              <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
+              <span className="tabular-nums font-semibold text-stone-900 dark:text-stone-100">
                 {remainingKeys} {remainingKeys > 0 ? '(Shield active)' : '(0 left: -5% rating)'}
               </span>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Rule / Bad Habit Violated
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
+                Rule or bad habit violated
               </label>
               <select
                 value={ruleId}
@@ -536,8 +567,8 @@ export const QuickCaptureModal: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Evidence / What happened
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1">
+                Evidence or what happened
               </label>
               <textarea
                 rows={2}

@@ -302,6 +302,14 @@ Navigate Cherry at terminal velocity without touching your mouse:
 
 ---
 
+## TODO
+
+- Decorate tier profile avatars/badges (custom frames, visual accents, and polish for **Professional**, **Soldier**, **Reckless**, and **Rogue**).
+- Build dedicated native Kotlin Android client (`android-client/`) wired to `POST /api/sync` with widgets and background WorkManager sync.
+- Expose Cherry `/api/sync` via Nginx (`127.0.0.1:9001`) + Tailscale Serve when ready for mobile setup.
+
+---
+
 ## License
 
 Distributed under the **MIT License**.  

@@ -74,11 +74,11 @@ async def test_rating_task_gains_must_first_and_anticheat(monkeypatch):
         prof2 = await rating_service.get_or_init_profile()
         assert prof2.current_rating == 64.0
 
-        # 5. Uncompleting Must Do reverts exact gain (-1.5 -> 62.5)
+        # 5. Once Done, task stays Done (reopening blocked to prevent point farming)
         r_undo = await client.put(f"/api/tasks/{must_t.task_id}/status", json={"status": "In progress"})
-        assert r_undo.status_code == 200
+        assert r_undo.status_code == 400
         prof3 = await rating_service.get_or_init_profile()
-        assert prof3.current_rating == 62.5
+        assert prof3.current_rating == 64.0
 
 
 @pytest.mark.asyncio

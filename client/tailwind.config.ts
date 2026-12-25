@@ -80,7 +80,9 @@ export default {
       fontFamily: {
         sans: ['"Host Grotesk"', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
         display: ['"Newsreader"', 'Georgia', 'serif'],
+        brand: ['"Unbounded"', '"Host Grotesk"', 'sans-serif'],
         heading: ['"Host Grotesk"', 'sans-serif'],
+        mono: ['"Host Grotesk"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         '3xs': ['0.625rem', { lineHeight: '0.875rem' }],

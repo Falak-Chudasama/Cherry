@@ -21,6 +21,39 @@ export const SettingsModal: React.FC = () => {
   const [newRuleName, setNewRuleName] = useState('');
   const [newRuleDesc, setNewRuleDesc] = useState('');
   const [addingRule, setAddingRule] = useState(false);
+  const [shouldRender, setShouldRender] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    if (isSettingsOpen) {
+      setShouldRender(true);
+      let r2 = 0;
+      const r1 = requestAnimationFrame(() => {
+        r2 = requestAnimationFrame(() => {
+          setIsVisible(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(r1);
+        cancelAnimationFrame(r2);
+      };
+    } else {
+      setIsVisible(false);
+      const timer = window.setTimeout(() => {
+        setShouldRender(false);
+      }, 260);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isSettingsOpen]);
+
+  const handleAnimatedClose = () => {
+    if (!isVisible) return;
+    playBack();
+    setIsVisible(false);
+    window.setTimeout(() => {
+      closeSettings();
+    }, 250);
+  };
 
   const loadSettingsAndRules = async () => {
     setLoadingRules(true);
@@ -52,7 +85,7 @@ export const SettingsModal: React.FC = () => {
     }
   }, [isSettingsOpen]);
 
-  if (!isSettingsOpen) return null;
+  if (!shouldRender) return null;
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,7 +167,7 @@ export const SettingsModal: React.FC = () => {
     value: number;
     onChange: (n: number) => void;
   }) => (
-    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]">
+    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]">
       {[1, 2, 3, 4, 5].map((n) => (
         <button
           key={n}
@@ -143,7 +176,7 @@ export const SettingsModal: React.FC = () => {
             playScroll();
             onChange(n);
           }}
-          className={`w-7 h-7 rounded-full text-xs font-mono font-bold transition-colors ${
+          className={`w-7 h-7 rounded-full text-xs tabular-nums font-semibold transition-colors ${
             value === n
               ? 'bg-cherry-flesh text-white'
               : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200/80 dark:hover:bg-[#242421]'
@@ -157,14 +190,15 @@ export const SettingsModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 animate-fade-in"
-      onClick={() => {
-        playBack();
-        closeSettings();
-      }}
+      className={`fixed inset-0 z-50 flex items-start justify-center px-4 pt-14 sm:pt-16 pb-6 transition-colors duration-250 ${
+        isVisible ? 'bg-black/45 pointer-events-auto' : 'bg-black/0 pointer-events-none'
+      }`}
+      onClick={handleAnimatedClose}
     >
       <div
-        className="w-full max-w-lg max-h-[88vh] rounded-xl bg-white dark:bg-[#181816] border border-stone-200 dark:border-[#2C2C29] shadow-2xl flex flex-col overflow-hidden animate-scale-in"
+        className={`island-modal w-full max-w-lg max-h-[calc(100vh-5rem)] bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] shadow-2xl flex flex-col overflow-hidden ${
+          isVisible ? 'island-modal-open pointer-events-auto' : 'island-modal-closed pointer-events-none'
+        }`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -181,10 +215,7 @@ export const SettingsModal: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => {
-              playBack();
-              closeSettings();
-            }}
+            onClick={handleAnimatedClose}
             className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
           >
             <X className="h-4 w-4" />
@@ -203,8 +234,8 @@ export const SettingsModal: React.FC = () => {
 
           {/* Period Allowance & Keys Form */}
           <form onSubmit={handleSaveSettings} className="space-y-4">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-              Quarter & Surplus Allowances
+            <h3 className="text-xs font-semibold text-stone-600 dark:text-stone-300">
+              Quarter & surplus allowances
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -222,7 +253,7 @@ export const SettingsModal: React.FC = () => {
                     step="1"
                     value={quarterJpLimit}
                     onChange={(e) => setQuarterJpLimit(e.target.value)}
-                    className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-semibold focus:outline-none focus:border-cherry-flesh"
+                    className="box-input w-full h-9 px-3 rounded-lg text-sm tabular-nums font-semibold focus:outline-none focus:border-cherry-flesh"
                   />
                 </div>
                 <div className="space-y-1">
@@ -247,7 +278,7 @@ export const SettingsModal: React.FC = () => {
                     step="1"
                     value={surplusJpLimit}
                     onChange={(e) => setSurplusJpLimit(e.target.value)}
-                    className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-semibold focus:outline-none focus:border-cherry-flesh"
+                    className="box-input w-full h-9 px-3 rounded-lg text-sm tabular-nums font-semibold focus:outline-none focus:border-cherry-flesh"
                   />
                 </div>
                 <div className="space-y-1">
@@ -274,8 +305,8 @@ export const SettingsModal: React.FC = () => {
           <div className="space-y-3 pt-4 border-t border-stone-200 dark:border-[#2C2C29]">
             <div className="flex items-center gap-2">
               <Shield className="h-3.5 w-3.5 text-cherry-flesh" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                Personal Rules (Manual Reference)
+              <h3 className="text-xs font-semibold text-stone-600 dark:text-stone-300">
+                Personal rules (manual reference)
               </h3>
             </div>
 

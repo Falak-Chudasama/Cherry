@@ -9,6 +9,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useTheme } from '../components/ui/ThemeProvider';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
@@ -22,12 +23,7 @@ const TIER_COLORS: Record<TierName, string> = {
   Rogue: '#79788D',
 };
 
-const TIER_BANDS: Array<{ name: TierName; range: string; desc: string }> = [
-  { name: 'Professional', range: '80–100%', desc: 'Consistent & in control' },
-  { name: 'Soldier', range: '60–79%', desc: 'Reliable routine adherence' },
-  { name: 'Reckless', range: '30–59%', desc: 'Slipping structure' },
-  { name: 'Rogue', range: '0–29%', desc: 'No structure' },
-];
+const MIN_HEATMAP_YEAR = 2026;
 
 interface HistoryPoint {
   id: string;
@@ -57,12 +53,10 @@ function interpolateRedToGreen(percent: number): string {
   const p = Math.max(0, Math.min(100, percent));
   let r1: number, g1: number, b1: number, r2: number, g2: number, b2: number, t: number;
   if (p <= 50) {
-    // Red (239, 68, 68) -> Amber (245, 158, 11)
     t = p / 50;
     [r1, g1, b1] = [239, 68, 68];
     [r2, g2, b2] = [245, 158, 11];
   } else {
-    // Amber (245, 158, 11) -> Green (34, 197, 94)
     t = (p - 50) / 50;
     [r1, g1, b1] = [245, 158, 11];
     [r2, g2, b2] = [34, 197, 94];
@@ -81,14 +75,20 @@ export const ProfilePage: React.FC = () => {
     const y = parseInt((todayStr || '').slice(0, 4), 10);
     return Number.isNaN(y) ? new Date().getFullYear() : y;
   }, [todayStr]);
+  const maxHeatmapYear = Math.max(MIN_HEATMAP_YEAR, currentYear);
+
+  const cachedHist = readCache<{ quarters: HistoryPoint[]; seasons: HistoryPoint[] }>(cacheKeys.ratingHistory);
+  const initialHeatYear = Math.min(maxHeatmapYear, Math.max(MIN_HEATMAP_YEAR, currentYear));
+  const cachedHeat = readCache<HeatmapEntry[]>(cacheKeys.heatmap(initialHeatYear));
+  const cachedEvents = readCache<RatingEvent[]>(cacheKeys.ratingEvents);
 
   const [graphMode, setGraphMode] = useState<'quarters' | 'seasons'>('quarters');
-  const [heatmapYear, setHeatmapYear] = useState<number>(currentYear);
-  const [quarterSeries, setQuarterSeries] = useState<HistoryPoint[]>([]);
-  const [seasonSeries, setSeasonSeries] = useState<HistoryPoint[]>([]);
-  const [heatmapData, setHeatmapData] = useState<HeatmapEntry[]>([]);
-  const [events, setEvents] = useState<RatingEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [heatmapYear, setHeatmapYear] = useState<number>(initialHeatYear);
+  const [quarterSeries, setQuarterSeries] = useState<HistoryPoint[]>(cachedHist?.quarters || []);
+  const [seasonSeries, setSeasonSeries] = useState<HistoryPoint[]>(cachedHist?.seasons || []);
+  const [heatmapData, setHeatmapData] = useState<HeatmapEntry[]>(cachedHeat || []);
+  const [events, setEvents] = useState<RatingEvent[]>(cachedEvents || []);
+  const [loading, setLoading] = useState(!cachedHist && !cachedHeat && !cachedEvents);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredDay, setHoveredDay] = useState<HeatmapEntry | null>(null);
 
@@ -99,6 +99,10 @@ export const ProfilePage: React.FC = () => {
     activeDisplayKey: graphDisplayKey,
     getItemTextStyle: getGraphTabTextStyle,
   } = useSlidingIndicator(graphMode, {
+    itemColors: {
+      quarters: isDark ? '#F5F5F4' : '#1C1917',
+      seasons: isDark ? '#F5F5F4' : '#1C1917',
+    },
     onSelect: (k) => {
       playScroll();
       setHoveredIdx(null);
@@ -108,8 +112,13 @@ export const ProfilePage: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
+    const diskHeat = readCache<HeatmapEntry[]>(cacheKeys.heatmap(heatmapYear));
+    if (diskHeat) {
+      setHeatmapData(diskHeat);
+      setLoading(false);
+    }
     const load = async () => {
-      setLoading(true);
+      if (!diskHeat) setLoading(true);
       try {
         const [histRes, heatRes, evRes] = await Promise.allSettled([
           api.getRatingHistory(),
@@ -118,14 +127,21 @@ export const ProfilePage: React.FC = () => {
         ]);
         if (cancelled) return;
         if (histRes.status === 'fulfilled') {
-          setQuarterSeries(histRes.value.quarters || []);
-          setSeasonSeries(histRes.value.seasons || []);
+          const q = histRes.value.quarters || [];
+          const s = histRes.value.seasons || [];
+          setQuarterSeries(q);
+          setSeasonSeries(s);
+          writeCache(cacheKeys.ratingHistory, { quarters: q, seasons: s });
         }
         if (heatRes.status === 'fulfilled') {
-          setHeatmapData(heatRes.value || []);
+          const h = heatRes.value || [];
+          setHeatmapData(h);
+          writeCache(cacheKeys.heatmap(heatmapYear), h);
         }
         if (evRes.status === 'fulfilled') {
-          setEvents(evRes.value || []);
+          const ev = evRes.value || [];
+          setEvents(ev);
+          writeCache(cacheKeys.ratingEvents, ev);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -146,14 +162,14 @@ export const ProfilePage: React.FC = () => {
   const peakTier: TierName = profile?.peak_tier || activeTier;
   const peakPercent = profile?.peak_percent ?? currentPercent;
 
-  // Build graph points (including live current rating as final point if series is empty or active)
+  // Build graph points without redundant duplicate "Live / Live" labels
   const activeSeries: HistoryPoint[] = useMemo(() => {
     const base = graphMode === 'quarters' ? quarterSeries : seasonSeries;
     if (base.length === 0) {
       return [
         {
-          id: 'Current',
-          label: 'Live',
+          id: 'current',
+          label: 'Current',
           end_rating: currentRating,
           end_percent: currentPercent,
           end_tier: activeTier,
@@ -164,8 +180,8 @@ export const ProfilePage: React.FC = () => {
     return [
       ...base,
       {
-        id: 'Current',
-        label: 'Live',
+        id: 'current',
+        label: 'Current',
         end_rating: currentRating,
         end_percent: currentPercent,
         end_tier: activeTier,
@@ -190,7 +206,7 @@ export const ProfilePage: React.FC = () => {
     .map((pt, idx) => `${idxToX(idx, activeSeries.length)},${pctToY(pt.end_percent)}`)
     .join(' ');
 
-  // Build year heatmap grid grouped by month (like LeetCode screenshot)
+  // Build year heatmap grid grouped by month
   const heatmapByDate = useMemo(() => {
     const map = new Map<string, HeatmapEntry>();
     for (const item of heatmapData) {
@@ -204,7 +220,7 @@ export const ProfilePage: React.FC = () => {
     return MONTH_LABELS.map((monthName, monthIdx) => {
       const monthNum = monthIdx + 1;
       const daysInMonth = new Date(heatmapYear, monthNum, 0).getDate();
-      const firstWeekday = new Date(heatmapYear, monthIdx, 1).getDay(); // 0=Sun..6=Sat
+      const firstWeekday = new Date(heatmapYear, monthIdx, 1).getDay();
 
       const cells: Array<{ dateStr: string | null; entry: HeatmapEntry | null }> = [];
       for (let i = 0; i < firstWeekday; i++) {
@@ -246,100 +262,70 @@ export const ProfilePage: React.FC = () => {
     };
   }, [heatmapData]);
 
+  const canGoPrevYear = heatmapYear > MIN_HEATMAP_YEAR;
+  const canGoNextYear = heatmapYear < maxHeatmapYear;
+
+  const emptySquareColor = isDark ? '#32322E' : '#E2E2DE';
+  const dotStrokeColor = isDark ? '#232320' : '#F4F4F2';
+
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <main className="mx-auto w-full max-w-6xl px-5 sm:px-6 py-7 sm:py-9 space-y-6">
       {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-mono font-medium text-stone-500 dark:text-stone-400">
-            Discipline Standing · Scale 0–{scaleMax}
-          </p>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-1">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-0.5">
             Profile
           </h1>
         </div>
       </div>
 
-      {/* Hero Profile Card */}
-      <section className="box-panel rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-center gap-4 sm:gap-5">
-          <div
-            className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-[#181816] flex items-center justify-center shrink-0 shadow-lg"
-            style={{
-              border: `4px solid ${tierColor}`,
-              boxShadow: `0 0 0 4px ${tierColor}22`,
-            }}
-          >
-            <img
-              src={`/profile-icons/${activeTier.toLowerCase()}.png`}
-              alt={activeTier}
-              className="h-14 w-14 sm:h-16 sm:w-16 object-contain"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider text-[#141413]"
-                style={{ backgroundColor: tierColor }}
-              >
-                {activeTier}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-stone-100 dark:bg-[#242421] text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-[#32322E]">
-                <Award className="h-3 w-3 text-amber-500" />
-                <span>
-                  Peak: {peakTier} ({peakPercent}%)
-                </span>
-              </span>
-            </div>
-
-            <div className="flex items-baseline gap-2.5">
-              <span className="text-3xl sm:text-4xl font-extrabold font-mono tracking-tight text-stone-900 dark:text-stone-50">
-                {currentPercent}%
-              </span>
-              <span className="text-sm font-mono text-stone-500 dark:text-stone-400">
-                ({currentRating} / {scaleMax} pts)
-              </span>
-            </div>
-
-            <div className="w-48 sm:w-64 h-2 rounded-full bg-stone-100 dark:bg-[#262623] overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(2, Math.min(100, currentPercent))}%`,
-                  backgroundColor: tierColor,
-                }}
-              />
-            </div>
-          </div>
+      {/* Hero Profile Card — Tier GIF (no black bg), serif badge, no pts, no cutoff boxes */}
+      <section className="box-panel rounded-xl p-5 flex items-center gap-5 sm:gap-6">
+        <div
+          className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-transparent flex items-center justify-center shrink-0 overflow-hidden"
+          style={{
+            border: `3.5px solid ${tierColor}`,
+            boxShadow: `0 0 0 4px ${tierColor}22`,
+          }}
+        >
+          <img
+            src={`/gifs/${activeTier.toLowerCase()}-gif.gif`}
+            alt={activeTier}
+            className="h-14 w-14 sm:h-16 sm:w-16 object-contain translate-y-[3px]"
+          />
         </div>
 
-        {/* Tier Cutoffs Legend */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-2 gap-2 text-xs">
-          {TIER_BANDS.map((band) => {
-            const isCurrent = band.name === activeTier;
-            const c = TIER_COLORS[band.name];
-            return (
-              <div
-                key={band.name}
-                className={`box-card rounded-lg px-3 py-2 flex items-center gap-2 ${
-                  isCurrent ? 'ring-1' : 'opacity-80'
-                }`}
-                style={isCurrent ? { borderColor: c, boxShadow: `0 0 0 1px ${c}` } : undefined}
-              >
-                <span
-                  className="h-2.5 w-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: c }}
-                />
-                <div className="min-w-0">
-                  <div className="font-semibold text-stone-800 dark:text-stone-200 truncate">
-                    {band.name}
-                  </div>
-                  <div className="text-[11px] font-mono text-stone-400">{band.range}</div>
-                </div>
-              </div>
-            );
-          })}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className="font-display inline-flex items-center justify-center px-3 pt-[6px] pb-[4px] rounded-full text-sm font-bold leading-none text-[#141413]"
+              style={{ backgroundColor: tierColor }}
+            >
+              {activeTier}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 dark:bg-[#242421] text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-[#32322E]">
+              <Award className="h-3 w-3 text-amber-500" />
+              <span>
+                Peak: {peakTier} ({peakPercent}%)
+              </span>
+            </span>
+          </div>
+
+          <div className="flex items-baseline gap-2">
+            <span className="text-3xl sm:text-4xl font-bold tabular-nums tracking-tight text-stone-900 dark:text-stone-50">
+              {currentPercent}%
+            </span>
+          </div>
+
+          <div className="w-48 sm:w-64 h-2 rounded-full bg-stone-100 dark:bg-[#262623] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${Math.max(2, Math.min(100, currentPercent))}%`,
+                backgroundColor: tierColor,
+              }}
+            />
+          </div>
         </div>
       </section>
 
@@ -350,7 +336,7 @@ export const ProfilePage: React.FC = () => {
             <TrendingUp className="h-4 w-4 text-cherry-flesh" />
             <div>
               <h2 className="text-sm font-bold text-stone-900 dark:text-stone-50">
-                Rating Progress (%)
+                Rating progress (%)
               </h2>
               <p className="text-xs text-stone-500 dark:text-stone-400">
                 Percentage standing recorded at each {graphMode === 'quarters' ? 'Quarter' : 'Season'} close
@@ -360,7 +346,7 @@ export const ProfilePage: React.FC = () => {
 
           <div
             ref={graphTabContainerRef}
-            className="relative inline-flex items-center gap-1 p-1 rounded-full bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29] self-start sm:self-auto"
+            className="relative inline-flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29] self-start sm:self-auto"
           >
             <div
               className="absolute top-0 left-0 rounded-full bg-stone-900 dark:bg-stone-100 pointer-events-none"
@@ -375,15 +361,17 @@ export const ProfilePage: React.FC = () => {
                 style={getGraphTabTextStyle(
                   mode,
                   isDark ? '#1C1917' : '#FFFFFF',
-                  isDark ? '#E7E5E4' : '#000000'
+                  isDark ? '#E7E5E4' : '#141413'
                 )}
                 onClick={() => {
                   playScroll();
                   setHoveredIdx(null);
                   setGraphMode(mode);
                 }}
-                className={`relative z-10 h-7 px-3.5 rounded-full text-xs font-semibold capitalize transition-colors duration-300 ${
-                  graphDisplayKey === mode ? '' : 'opacity-75 hover:opacity-100'
+                className={`relative z-10 h-7 px-3 rounded-full text-[12.5px] font-medium transition-colors duration-300 ${
+                  graphDisplayKey === mode
+                    ? 'text-white dark:text-stone-900'
+                    : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
                 }`}
               >
                 {mode === 'quarters' ? 'Quarters' : 'Seasons'}
@@ -392,19 +380,27 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="relative rounded-lg bg-[#161615] border border-[#2C2C29] p-3 overflow-x-auto">
-          {hoveredIdx !== null && activeSeries[hoveredIdx] && (
-            <div className="mb-2 flex items-center justify-between text-xs font-mono text-stone-300 px-2">
-              <span>{activeSeries[hoveredIdx].label}</span>
-              <span>
-                <strong style={{ color: TIER_COLORS[activeSeries[hoveredIdx].end_tier] }}>
-                  {activeSeries[hoveredIdx].end_percent}%
-                </strong>{' '}
-                ({activeSeries[hoveredIdx].end_rating} / {activeSeries[hoveredIdx].scale_max}) ·{' '}
-                {activeSeries[hoveredIdx].end_tier}
+        <div className="relative rounded-lg bg-stone-100/85 dark:bg-[#232320] border border-stone-200 dark:border-[#343430] p-3.5 overflow-x-auto">
+          {/* Fixed-height hover readout so hovering never shifts chart layout */}
+          <div className="h-5 mb-1 flex items-center justify-between text-xs tabular-nums px-1">
+            {hoveredIdx !== null && activeSeries[hoveredIdx] ? (
+              <>
+                <span className="font-medium text-stone-700 dark:text-stone-200">
+                  {activeSeries[hoveredIdx].label}
+                </span>
+                <span className="text-stone-600 dark:text-stone-300">
+                  <strong className="font-semibold text-stone-900 dark:text-stone-50">
+                    {activeSeries[hoveredIdx].end_percent}%
+                  </strong>{' '}
+                  · {activeSeries[hoveredIdx].end_tier}
+                </span>
+              </>
+            ) : (
+              <span className="text-stone-400 dark:text-stone-500">
+                Hover a point to inspect score
               </span>
-            </div>
-          )}
+            )}
+          </div>
 
           <svg
             viewBox={`0 0 ${chartW} ${chartH}`}
@@ -414,9 +410,9 @@ export const ProfilePage: React.FC = () => {
           >
             {/* Dashed Tier Threshold Lines */}
             {[
-              { pct: 80, label: 'Professional 80%', color: TIER_COLORS.Professional },
-              { pct: 60, label: 'Soldier 60%', color: TIER_COLORS.Soldier },
-              { pct: 30, label: 'Reckless 30%', color: TIER_COLORS.Reckless },
+              { pct: 80, label: 'Professional 80%', color: isDark ? TIER_COLORS.Professional : '#A67C23' },
+              { pct: 60, label: 'Soldier 60%', color: isDark ? TIER_COLORS.Soldier : '#C46A1A' },
+              { pct: 30, label: 'Reckless 30%', color: isDark ? TIER_COLORS.Reckless : '#7C3AED' },
             ].map((line) => {
               const y = pctToY(line.pct);
               return (
@@ -427,7 +423,7 @@ export const ProfilePage: React.FC = () => {
                     x2={chartW - padX}
                     y2={y}
                     stroke={line.color}
-                    strokeOpacity={0.35}
+                    strokeOpacity={isDark ? 0.35 : 0.4}
                     strokeDasharray="4 4"
                     strokeWidth={1}
                   />
@@ -435,9 +431,9 @@ export const ProfilePage: React.FC = () => {
                     x={padX}
                     y={y - 5}
                     fill={line.color}
-                    fillOpacity={0.85}
+                    fillOpacity={0.9}
                     fontSize="10"
-                    fontFamily="monospace"
+                    fontFamily='"Host Grotesk", sans-serif'
                   >
                     {line.label}
                   </text>
@@ -470,13 +466,13 @@ export const ProfilePage: React.FC = () => {
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
                 >
-                  <circle cx={cx} cy={cy} r={12} fill="transparent" />
+                  <circle cx={cx} cy={cy} r={14} fill="transparent" />
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={isHovered ? 5.5 : 4}
+                    r={isHovered ? 6 : 4.5}
                     fill={dotColor}
-                    stroke="#161615"
+                    stroke={dotStrokeColor}
                     strokeWidth={2}
                   />
                 </g>
@@ -484,55 +480,48 @@ export const ProfilePage: React.FC = () => {
             })}
           </svg>
 
-          <div className="flex items-center justify-between text-[11px] font-mono text-stone-400 px-2 mt-1">
-            <span>{activeSeries[0]?.label}</span>
-            <span>{activeSeries[activeSeries.length - 1]?.label}</span>
-          </div>
+          {activeSeries.length > 1 && (
+            <div className="flex items-center justify-between text-[11px] tabular-nums text-stone-500 dark:text-stone-400 px-1 mt-1">
+              <span>{activeSeries[0]?.label}</span>
+              <span>{activeSeries[activeSeries.length - 1]?.label}</span>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Red -> Green Consistency Heatmap */}
+      {/* Red -> Green Consistency Heatmap (2026 .. current year, no gradient legend) */}
       <section className="box-panel rounded-xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-emerald-500" />
               <h2 className="text-sm font-bold text-stone-900 dark:text-stone-50">
-                Daily Discipline Heatmap
+                Daily discipline heatmap
               </h2>
             </div>
-            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 font-mono">
+            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 tabular-nums">
               Settled days: {heatStats.settledDays} · Active logins: {heatStats.activeDays} · Best streak: {heatStats.maxStreak}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] text-stone-400 mr-2">
-              <span>0%</span>
-              <span
-                className="h-2.5 w-16 rounded-full"
-                style={{
-                  background: 'linear-gradient(90deg, #EF4444 0%, #F59E0B 50%, #22C55E 100%)',
-                }}
-              />
-              <span>100%</span>
-            </div>
-
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setHeatmapYear((y) => y - 1)}
-              className="btn-secondary h-8 w-8 px-0"
+              disabled={!canGoPrevYear}
+              onClick={() => canGoPrevYear && setHeatmapYear((y) => Math.max(MIN_HEATMAP_YEAR, y - 1))}
+              className="btn-secondary w-7 px-0"
               aria-label="Previous year"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="font-mono text-xs font-bold px-2 text-stone-800 dark:text-stone-200">
+            <span className="tabular-nums text-xs font-semibold px-2 text-stone-800 dark:text-stone-200">
               {heatmapYear}
             </span>
             <button
               type="button"
-              onClick={() => setHeatmapYear((y) => y + 1)}
-              className="btn-secondary h-8 w-8 px-0"
+              disabled={!canGoNextYear}
+              onClick={() => canGoNextYear && setHeatmapYear((y) => Math.min(maxHeatmapYear, y + 1))}
+              className="btn-secondary w-7 px-0"
               aria-label="Next year"
             >
               <ChevronRight className="h-3.5 w-3.5" />
@@ -540,19 +529,25 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-lg bg-[#161615] border border-[#2C2C29] p-4 space-y-3 overflow-x-auto">
-          <div className="h-4 text-xs font-mono text-stone-300 flex items-center justify-between">
+        <div className="rounded-lg bg-stone-100/85 dark:bg-[#232320] border border-stone-200 dark:border-[#343430] p-4 space-y-3 overflow-x-auto">
+          <div className="h-4 text-xs tabular-nums text-stone-600 dark:text-stone-300 flex items-center justify-between">
             {hoveredDay ? (
               <>
-                <span>{hoveredDay.date_str}</span>
+                <span className="font-medium text-stone-800 dark:text-stone-100">
+                  {hoveredDay.date_str}
+                </span>
                 <span>
-                  {hoveredDay.end_percent}% ({hoveredDay.end_rating}) · {hoveredDay.end_tier}
-                  {hoveredDay.is_bad_day ? ' · Bad Day' : ''}
-                  {!hoveredDay.app_opened ? ' · No Login' : ''}
+                  {hoveredDay.period_id
+                    ? `${hoveredDay.end_percent}% · ${hoveredDay.end_tier}${
+                        hoveredDay.is_bad_day ? ' · Bad day' : ''
+                      }${!hoveredDay.app_opened ? ' · No login' : ''}`
+                    : 'Not settled'}
                 </span>
               </>
             ) : (
-              <span className="text-stone-500">Hover any settled day square to inspect score</span>
+              <span className="text-stone-400 dark:text-stone-500">
+                Hover any settled day square to inspect score
+              </span>
             )}
           </div>
 
@@ -568,7 +563,7 @@ export const ProfilePage: React.FC = () => {
                         }
                         const bg = cell.entry
                           ? interpolateRedToGreen(cell.entry.end_percent)
-                          : '#262624';
+                          : emptySquareColor;
                         return (
                           <div
                             key={cell.dateStr}
@@ -599,7 +594,7 @@ export const ProfilePage: React.FC = () => {
                     </div>
                   ))}
                 </div>
-                <span className="text-[11px] font-mono text-stone-400">{monthName}</span>
+                <span className="text-[11px] text-stone-500 dark:text-stone-400">{monthName}</span>
               </div>
             ))}
           </div>
@@ -608,10 +603,10 @@ export const ProfilePage: React.FC = () => {
 
       {/* Recent Rating Events Ledger */}
       <section className="box-panel rounded-xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center gap-2">
+        <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center gap-2">
           <Flame className="h-3.5 w-3.5 text-cherry-flesh" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-800 dark:text-stone-200">
-            Recent Rating Ledger
+          <h2 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200">
+            Recent rating ledger
           </h2>
         </div>
 
@@ -634,19 +629,19 @@ export const ProfilePage: React.FC = () => {
                   <div className="font-semibold text-stone-800 dark:text-stone-200 truncate">
                     {ev.description}
                   </div>
-                  <div className="text-[11px] font-mono text-stone-400">
+                  <div className="text-[11px] tabular-nums text-stone-400">
                     {ev.date_str} · {ev.period_id} · {ev.rating_before} → {ev.rating_after} (
                     {ev.tier_after})
                   </div>
                 </div>
                 <span
-                  className={`font-mono font-bold shrink-0 px-2 py-0.5 rounded-full ${
+                  className={`tabular-nums font-semibold shrink-0 px-2 py-0.5 rounded-md ${
                     ev.delta >= 0
                       ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                       : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
                   }`}
                 >
-                  {ev.delta >= 0 ? `+${ev.delta}` : ev.delta}
+                  {ev.delta >= 0 ? `+${ev.delta}%` : `${ev.delta}%`}
                 </span>
               </div>
             ))}

@@ -11,6 +11,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { readCache, writeCache, hasCacheKey, cacheKeys } from '../../lib/cache';
 import { useToast } from '../ui/ToastProvider';
 import { useEcosystem } from '../../context/EcosystemContext';
 import { playEnter, playBack, playFailed, playScroll } from '../../lib/sound';
@@ -28,16 +29,19 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
   const { workspaceRevision, bumpWorkspaceRevision, openQuickCapture } = useEcosystem();
   const { push: toast } = useToast();
 
-  const [summary, setSummary] = useState<PeriodSummary | null>(null);
-  const [accountability, setAccountability] = useState<PeriodAccountability | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [summaryNotes, setSummaryNotes] = useState('');
-  const [notes, setNotes] = useState('');
+  const bootSum = readCache<PeriodSummary>(cacheKeys.periodSummary(periodId));
+  const bootAcc = readCache<PeriodAccountability>(cacheKeys.periodAccountability(periodId));
+
+  const [summary, setSummary] = useState<PeriodSummary | null>(bootSum);
+  const [accountability, setAccountability] = useState<PeriodAccountability | null>(bootAcc);
+  const [loading, setLoading] = useState(!bootSum);
+  const [summaryNotes, setSummaryNotes] = useState(bootSum?.summary_notes || '');
+  const [notes, setNotes] = useState(bootSum?.notes || '');
   const [savingNotes, setSavingNotes] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
 
-  const loadSummary = async () => {
-    setLoading(true);
+  const loadSummary = async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
     try {
       const [sumRes, accRes] = await Promise.allSettled([
         api.getPeriodSummary(periodId),
@@ -45,11 +49,13 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
       ]);
       if (sumRes.status === 'fulfilled') {
         setSummary(sumRes.value);
+        writeCache(cacheKeys.periodSummary(periodId), sumRes.value);
         setSummaryNotes(sumRes.value.summary_notes || '');
         setNotes(sumRes.value.notes || '');
       }
       if (accRes.status === 'fulfilled') {
         setAccountability(accRes.value);
+        writeCache(cacheKeys.periodAccountability(periodId), accRes.value);
       }
     } catch {
       // ignore offline
@@ -59,7 +65,22 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
   };
 
   useEffect(() => {
-    loadSummary();
+    const cachedSum = hasCacheKey(cacheKeys.periodSummary(periodId))
+      ? readCache<PeriodSummary>(cacheKeys.periodSummary(periodId))
+      : null;
+    const cachedAcc = hasCacheKey(cacheKeys.periodAccountability(periodId))
+      ? readCache<PeriodAccountability>(cacheKeys.periodAccountability(periodId))
+      : null;
+    if (cachedSum) {
+      setSummary(cachedSum);
+      setSummaryNotes(cachedSum.summary_notes || '');
+      setNotes(cachedSum.notes || '');
+      setLoading(false);
+    }
+    if (cachedAcc) {
+      setAccountability(cachedAcc);
+    }
+    loadSummary(!cachedSum);
   }, [periodId, workspaceRevision]);
 
   const handleSaveNotes = async () => {
@@ -70,6 +91,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
         notes,
       });
       setSummary(updated);
+      writeCache(cacheKeys.periodSummary(periodId), updated);
       playEnter();
       toast('success', `Saved notes for ${periodId}`);
     } catch (err: any) {
@@ -112,15 +134,15 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
 
   return (
     <section className="box-panel rounded-xl overflow-hidden">
-      <div className="px-4 py-3 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2 flex-wrap">
+      <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           <FileText className="h-3.5 w-3.5 text-cherry-flesh" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-800 dark:text-stone-200">
-            Period Summary, Accountability & Notes
+          <h2 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200">
+            Period summary, accountability & notes
           </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {isActivePeriod && (
             <>
               <button
@@ -129,10 +151,10 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   playEnter();
                   openQuickCapture('diet');
                 }}
-                className="btn-secondary h-7 px-3 text-[11px]"
+                className="btn-secondary h-7 px-2.5 text-xs"
               >
                 <Utensils className="h-3 w-3 text-amber-600" />
-                <span>+ Log JP</span>
+                <span>Log JP</span>
               </button>
               <button
                 type="button"
@@ -140,10 +162,10 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   playEnter();
                   openQuickCapture('violation');
                 }}
-                className="btn-secondary h-7 px-3 text-[11px]"
+                className="btn-secondary h-7 px-2.5 text-xs"
               >
                 <AlertTriangle className="h-3 w-3 text-rose-500" />
-                <span>+ Violation</span>
+                <span>Violation</span>
               </button>
             </>
           )}
@@ -154,7 +176,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
               playScroll();
               setShowLogs((v) => !v);
             }}
-            className="btn-secondary h-7 px-3 text-[11px]"
+            className="btn-secondary h-7 px-2.5 text-xs"
           >
             <span>Logs ({jpEntries.length + violations.length})</span>
             {showLogs ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
@@ -176,7 +198,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                 <Utensils className="h-3 w-3 text-amber-600" />
               </div>
               <div
-                className={`mt-1 text-lg font-bold font-mono ${
+                className={`mt-1 text-lg font-bold tabular-nums ${
                   summary.jp_exceeded
                     ? 'text-rose-600 dark:text-rose-400'
                     : 'text-stone-900 dark:text-stone-100'
@@ -195,7 +217,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                 <span>Quarter Keys</span>
                 <KeyRound className="h-3 w-3 text-cherry-flesh" />
               </div>
-              <div className="mt-1 text-lg font-bold font-mono text-stone-900 dark:text-stone-100">
+              <div className="mt-1 text-lg font-bold tabular-nums text-stone-900 dark:text-stone-100">
                 {summary.remaining_keys}
                 <span className="text-xs font-normal text-stone-400"> / {summary.initial_keys}</span>
               </div>
@@ -206,9 +228,9 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
 
             <div className="box-card rounded-lg p-3">
               <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                Bad Days & Missed
+                Bad days & missed
               </div>
-              <div className="mt-1 text-lg font-bold font-mono text-stone-900 dark:text-stone-100">
+              <div className="mt-1 text-lg font-bold tabular-nums text-stone-900 dark:text-stone-100">
                 {summary.bad_days_count}
                 <span className="text-xs font-normal text-stone-400">
                   {' '}
@@ -222,9 +244,9 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
 
             <div className="box-card rounded-lg p-3">
               <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                Period Rating
+                Period rating
               </div>
-              <div className="mt-1 text-lg font-bold font-mono text-stone-900 dark:text-stone-100">
+              <div className="mt-1 text-lg font-bold tabular-nums text-stone-900 dark:text-stone-100">
                 {summary.end_percent !== null && summary.end_percent !== undefined
                   ? `${summary.end_percent}%`
                   : summary.start_rating !== null && summary.start_rating !== undefined
@@ -241,8 +263,8 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
           {showLogs && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
               <div className="box-card rounded-lg p-3 space-y-2">
-                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  JP Entries ({jpEntries.length})
+                <h4 className="text-xs font-semibold text-stone-600 dark:text-stone-300">
+                  JP entries ({jpEntries.length})
                 </h4>
                 {jpEntries.length === 0 ? (
                   <p className="text-xs text-stone-400">No junk food entries logged this period.</p>
@@ -257,7 +279,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                           <span className="font-semibold text-stone-800 dark:text-stone-200 truncate block">
                             {entry.food_item}
                           </span>
-                          <span className="text-[11px] font-mono text-stone-400">
+                          <span className="text-[11px] tabular-nums text-stone-400">
                             {entry.date_str}
                             {entry.base_score !== null && entry.base_score !== undefined
                               ? ` · (${entry.base_score}+${entry.modifiers ?? 0})×${entry.servings ?? 1}`
@@ -266,7 +288,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span
-                            className={`font-mono font-bold ${
+                            className={`tabular-nums font-semibold ${
                               entry.exceeded_limit
                                 ? 'text-rose-600 dark:text-rose-400'
                                 : 'text-amber-700 dark:text-amber-300'
@@ -292,7 +314,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
               </div>
 
               <div className="box-card rounded-lg p-3 space-y-2">
-                <h4 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                <h4 className="text-xs font-semibold text-stone-600 dark:text-stone-300">
                   Violations ({violations.length})
                 </h4>
                 {violations.length === 0 ? (
@@ -313,7 +335,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                          <span className="tabular-nums text-[11px] font-medium px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400">
                             {v.qk_spent && v.qk_spent > 0
                               ? `-${v.qk_spent} QK`
                               : v.rating_penalty && v.rating_penalty > 0
@@ -342,8 +364,8 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
           {/* Summary & Notes Editors */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                Quarter Summary
+              <label className="block text-xs font-medium text-stone-600 dark:text-stone-300">
+                Quarter summary
               </label>
               <textarea
                 rows={3}
@@ -355,8 +377,8 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                Quarter Notes & Observations
+              <label className="block text-xs font-medium text-stone-600 dark:text-stone-300">
+                Quarter notes & observations
               </label>
               <textarea
                 rows={3}
@@ -373,14 +395,14 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
               type="button"
               onClick={handleSaveNotes}
               disabled={savingNotes || !hasNotesChanges}
-              className="btn-primary h-8 px-4"
+              className="btn-primary"
             >
               {savingNotes ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <>
                   <Save className="h-3.5 w-3.5" />
-                  <span>Save Notes</span>
+                  <span>Save notes</span>
                 </>
               )}
             </button>

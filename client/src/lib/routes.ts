@@ -1,7 +1,6 @@
 import {
   CalendarCheck2,
   LayoutGrid,
-  User,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -12,12 +11,12 @@ export interface NavRoute {
 }
 
 /**
- * Canonical Navigation & Page Order: Today <-> Quarter <-> Profile
+ * Primary centered navigation pills: Today <-> Quarter
+ * (Profile is accessed via the circular tier avatar on the far right.)
  */
 export const NAV_ROUTES: NavRoute[] = [
   { to: '/', label: 'Today', icon: CalendarCheck2 },
   { to: '/quarter', label: 'Quarter', icon: LayoutGrid },
-  { to: '/profile', label: 'Profile', icon: User },
 ];
 
 export const ROUTE_ORDER: Record<string, number> = {
@@ -27,7 +26,7 @@ export const ROUTE_ORDER: Record<string, number> = {
   '/profile': 2,
 };
 
-export const PRIMARY_NAV_PAGES = NAV_ROUTES.map((r) => r.to);
+export const PRIMARY_NAV_PAGES = ['/', '/quarter', '/profile'];
 
 export function normalizeNavPath(pathname: string): string {
   if (pathname === '/day') return '/';

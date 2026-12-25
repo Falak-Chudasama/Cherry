@@ -1,22 +1,28 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Moon, Sun, HelpCircle, Settings } from 'lucide-react';
+import { Moon, Sun, Settings } from 'lucide-react';
 import { useTheme } from '../ui/ThemeProvider';
 import { useEcosystem } from '../../context/EcosystemContext';
 import { playPageNav, playEnter } from '../../lib/sound';
 import { NAV_ROUTES, normalizeNavPath } from '../../lib/routes';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
+import type { TierName } from '../../types';
 
-interface HeaderProps {
-  onOpenShortcuts?: () => void;
-}
+const TIER_COLORS: Record<TierName, string> = {
+  Professional: '#FFE7AE',
+  Soldier: '#FFAF5D',
+  Reckless: '#A662D4',
+  Rogue: '#79788D',
+};
 
-export function Header({ onOpenShortcuts }: HeaderProps) {
+export function Header() {
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const { activePeriodType, openSettings } = useEcosystem();
+  const { activePeriodType, openSettings, profileState } = useEcosystem();
 
   const activePath = normalizeNavPath(location.pathname);
+  const currentTier: TierName = profileState?.current_tier || 'Soldier';
+  const tierColor = TIER_COLORS[currentTier];
 
   const {
     containerRef,
@@ -33,8 +39,8 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
   });
 
   return (
-    <header className="sticky top-0 z-30 h-14 w-full bg-white dark:bg-[#161615] border-b border-stone-200 dark:border-[#2C2C29]">
-      <div className="mx-auto grid h-full w-full max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 sm:px-6">
+    <header className="sticky top-0 z-30 h-12 w-full bg-white dark:bg-[#161615] border-b border-stone-200 dark:border-[#2C2C29]">
+      <div className="mx-auto grid h-12 w-full max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 sm:px-6">
         {/* Left: Brand */}
         <div className="justify-self-start">
           <Link
@@ -50,17 +56,17 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
               }}
               className="h-5 w-5 object-contain"
             />
-            <span className="font-display text-sm font-bold text-stone-900 dark:text-stone-50 tracking-tight">
+            <span className="font-display text-[17px] font-bold leading-none translate-y-[3px] text-stone-900 dark:text-stone-50">
               Cherry
             </span>
           </Link>
         </div>
 
-        {/* Center: Clean White/Dark Pill Container + Red Sliding Pill */}
+        {/* Center: Clean borderless sliding nav pills (Today <-> Quarter) */}
         <nav
           ref={containerRef}
-          className="justify-self-center relative inline-flex items-center gap-0.5 p-1 rounded-full bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
-          aria-label="Primary Navigation"
+          className="justify-self-center relative inline-flex items-center gap-0.5 p-0.5 rounded-full"
+          aria-label="Primary navigation"
         >
           <div
             className="absolute top-0 left-0 rounded-full bg-cherry-flesh pointer-events-none"
@@ -79,7 +85,7 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
                 to={to}
                 draggable={false}
                 ref={setItemRef(to)}
-                style={getItemTextStyle(to, '#FFFFFF', isDark ? '#F5F5F4' : '#000000')}
+                style={getItemTextStyle(to, '#FFFFFF', isDark ? '#F5F5F4' : '#141413')}
                 onClick={(e) => {
                   playPageNav();
                   if (to === '/quarter' && location.search) {
@@ -87,10 +93,10 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
                     navigate('/quarter');
                   }
                 }}
-                className={`relative z-10 focus-ring flex h-7 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-300 ease-out ${
+                className={`relative z-10 focus-ring flex h-7 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors duration-300 ease-out ${
                   isRouteActive
                     ? 'text-white'
-                    : 'text-black dark:text-stone-100 hover:text-black/75 dark:hover:text-white'
+                    : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -100,46 +106,60 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
           })}
         </nav>
 
-        {/* Right: Utility Controls */}
-        <div className="justify-self-end flex items-center gap-2 shrink-0">
+        {/* Right: Utility Controls + Profile Circle */}
+        <div className="justify-self-end flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
               playEnter();
               openSettings();
             }}
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
+            className="focus-ring flex h-8 w-8 items-center justify-center rounded-full text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
             aria-label="Settings"
-            title="Settings & Rules"
+            title="Settings & rules"
           >
             <Settings className="h-4 w-4" />
           </button>
 
-          {onOpenShortcuts && (
-            <button
-              type="button"
-              onClick={onOpenShortcuts}
-              className="focus-ring hidden sm:flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
-              aria-label="Keyboard shortcuts"
-              title="Keyboard shortcuts (?)"
-            >
-              <HelpCircle className="h-4 w-4" />
-            </button>
-          )}
-
           <button
             type="button"
             onClick={toggleTheme}
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
+            className="focus-ring relative flex h-8 w-8 items-center justify-center rounded-full text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors overflow-hidden"
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={isDark ? 'Switch to light mode (t)' : 'Switch to dark mode (t)'}
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
-            {isDark ? (
-              <Sun className="h-4 w-4 text-cherry-flesh" />
-            ) : (
-              <Moon className="h-4 w-4 text-cherry-flesh" />
-            )}
+            <Sun
+              className={`absolute h-4 w-4 text-cherry-flesh transition-all duration-300 ease-out hover:rotate-45 ${
+                isDark
+                  ? 'opacity-0 -rotate-90 scale-50 pointer-events-none'
+                  : 'opacity-100 rotate-0 scale-100'
+              }`}
+            />
+            <Moon
+              className={`absolute h-4 w-4 text-cherry-flesh transition-all duration-300 ease-out hover:-rotate-12 ${
+                isDark
+                  ? 'opacity-100 rotate-0 scale-100'
+                  : 'opacity-0 rotate-90 scale-50 pointer-events-none'
+              }`}
+            />
           </button>
+
+          <Link
+            to="/profile"
+            onClick={() => playPageNav()}
+            aria-label={`Profile (${currentTier})`}
+            title={`Profile · ${currentTier}`}
+            className="focus-ring ml-0.5 flex h-8 w-8 items-center justify-center rounded-full bg-transparent border-2 transition-transform hover:scale-105 shrink-0 overflow-hidden"
+            style={{
+              borderColor: tierColor,
+            }}
+          >
+            <img
+              src={`/profile-icons/${currentTier.toLowerCase()}.png`}
+              alt={currentTier}
+              className="h-[19px] w-[19px] object-contain translate-y-[1px]"
+            />
+          </Link>
         </div>
       </div>
     </header>

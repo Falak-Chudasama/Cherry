@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import { getCurrentLocalPeriodInfo } from '../lib/calendar';
+import { readCache, writeCache, hasCacheKey, cacheKeys } from '../lib/cache';
 import { playNotification, playFailed, playTemperamentSound, type TemperamentSoundKind } from '../lib/sound';
 import {
   PeriodType,
@@ -19,6 +20,7 @@ export interface TaskDrawerData {
   description?: string;
   tier?: string;
   priority?: string;
+  scheduled_days?: number[];
   subtasks?: any[];
   period_id?: string;
   period_type?: PeriodType;
@@ -34,7 +36,8 @@ export interface HudActiveItem {
   delta: number;
   gifTier: TierName;
   sfxKind: TemperamentSoundKind;
-  gifFinished: boolean;
+  isRogueDrop: boolean;
+  isVisible: boolean;
 }
 
 interface QueuedHudEvent {
@@ -45,13 +48,6 @@ interface QueuedHudEvent {
   tierAfter: TierName;
   delayBeforeMs?: number;
 }
-
-const GIF_CYCLE_MS: Record<TierName, number> = {
-  Professional: 3000,
-  Soldier: 2500,
-  Reckless: 3000,
-  Rogue: 3500,
-};
 
 function resolveLossGifTier(tierBefore: TierName, tierAfter: TierName): TierName {
   if (tierBefore === 'Professional') return 'Soldier';
@@ -119,26 +115,67 @@ export const useEcosystem = () => {
 
 export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const initialPeriod = getCurrentLocalPeriodInfo();
-  const [todayStr, setTodayStr] = useState<string>(initialPeriod.todayStr);
-  const [activeQuarterId, setActiveQuarterId] = useState<string>(initialPeriod.activeQuarterId);
-  const [activePeriodType, setActivePeriodType] = useState<PeriodType>(initialPeriod.activePeriodType);
-  const [junkPoints, setJunkPoints] = useState<number>(0);
-  const [junkPointLimit, setJunkPointLimit] = useState<number>(50);
-  const [periodAccountability, setPeriodAccountability] = useState<PeriodAccountability | null>(null);
-  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
-  const [profileState, setProfileState] = useState<ProfileState | null>(null);
+  const cachedMeta = readCache<{
+    todayStr?: string;
+    activeQuarterId?: string;
+    activePeriodType?: PeriodType;
+    lemonAvailable?: boolean;
+  }>(cacheKeys.meta);
+
+  const bootToday = cachedMeta?.todayStr || initialPeriod.todayStr;
+  const bootPeriodId = cachedMeta?.activeQuarterId || initialPeriod.activeQuarterId;
+  const bootPeriodType = cachedMeta?.activePeriodType || initialPeriod.activePeriodType;
+  const bootAcc = readCache<PeriodAccountability>(cacheKeys.periodAccountability(bootPeriodId));
+  const bootDayTasks = readCache<Task[]>(cacheKeys.dayTasks(bootToday));
+  const bootPeriodTasks = readCache<Task[]>(cacheKeys.periodTasks(bootPeriodId));
+  const bootPeriods = readCache<string[]>(cacheKeys.availablePeriods);
+  const bootSettings = readCache<AppSettings>(cacheKeys.settings);
+  const bootProfile = readCache<ProfileState>(cacheKeys.profile);
+
+  const [todayStr, setTodayStr] = useState<string>(bootToday);
+  const [activeQuarterId, setActiveQuarterId] = useState<string>(bootPeriodId);
+  const [activePeriodType, setActivePeriodType] = useState<PeriodType>(bootPeriodType);
+  const [junkPoints, setJunkPoints] = useState<number>(bootAcc?.jp_summary?.accumulated_jp ?? 0);
+  const [junkPointLimit, setJunkPointLimit] = useState<number>(bootAcc?.junk_point_limit ?? 50);
+  const [periodAccountability, setPeriodAccountability] = useState<PeriodAccountability | null>(bootAcc);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(bootSettings);
+  const [profileState, setProfileState] = useState<ProfileState | null>(bootProfile);
   const [hudActiveItem, setHudActiveItem] = useState<HudActiveItem | null>(null);
   const [morningPopup, setMorningPopup] = useState<MorningSettlement | null>(null);
-  const [lemonAvailable, setLemonAvailable] = useState<boolean>(true);
+  const [lemonAvailable, setLemonAvailable] = useState<boolean>(cachedMeta?.lemonAvailable ?? true);
   const [isFocusActive, setIsFocusActive] = useState<boolean>(false);
   const [currentSessionId, setCurrentSessionId] = useState<string | undefined>(undefined);
   const [focusState, setFocusState] = useState<FocusState>({ is_focus_active: false });
 
-  const [availablePeriods, setAvailablePeriods] = useState<string[]>([]);
-  const [cachedDayTasks, setCachedDayTasks] = useState<Task[]>([]);
-  const [cachedPeriodTasks, setCachedPeriodTasks] = useState<Task[]>([]);
+  const [availablePeriods, setAvailablePeriods] = useState<string[]>(bootPeriods || []);
+  const [cachedDayTasks, setCachedDayTasksState] = useState<Task[]>(bootDayTasks || []);
+  const [cachedPeriodTasks, setCachedPeriodTasksState] = useState<Task[]>(bootPeriodTasks || []);
   const [cachedRoutines, setCachedRoutines] = useState<any[]>([]);
-  const [isDataPreloaded, setIsDataPreloaded] = useState<boolean>(false);
+  const [isDataPreloaded, setIsDataPreloaded] = useState<boolean>(
+    () => hasCacheKey(cacheKeys.dayTasks(bootToday)) || hasCacheKey(cacheKeys.periodTasks(bootPeriodId))
+  );
+
+  const setCachedDayTasks: React.Dispatch<React.SetStateAction<Task[]>> = useCallback(
+    (action) => {
+      setCachedDayTasksState((prev) => {
+        const next = typeof action === 'function' ? (action as (p: Task[]) => Task[])(prev) : action;
+        writeCache(cacheKeys.dayTasks(todayStr), next);
+        return next;
+      });
+    },
+    [todayStr]
+  );
+
+  const setCachedPeriodTasks: React.Dispatch<React.SetStateAction<Task[]>> = useCallback(
+    (action) => {
+      setCachedPeriodTasksState((prev) => {
+        const next = typeof action === 'function' ? (action as (p: Task[]) => Task[])(prev) : action;
+        writeCache(cacheKeys.periodTasks(activeQuarterId), next);
+        return next;
+      });
+    },
+    [activeQuarterId]
+  );
 
   const [workspaceRevision, setWorkspaceRevision] = useState<number>(0);
   const bumpWorkspaceRevision = () => {
@@ -155,14 +192,19 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         api.getAvailablePeriods(),
       ]);
       if (dayData.status === 'fulfilled') {
-        setCachedDayTasks(dayData.value.tasks || []);
+        const dTasks = dayData.value.tasks || [];
+        setCachedDayTasksState(dTasks);
+        writeCache(cacheKeys.dayTasks(targetDate), dTasks);
         setCachedRoutines(dayData.value.routines || []);
       }
       if (periodData.status === 'fulfilled') {
-        setCachedPeriodTasks(periodData.value || []);
+        const pTasks = periodData.value || [];
+        setCachedPeriodTasksState(pTasks);
+        writeCache(cacheKeys.periodTasks(targetQuarter), pTasks);
       }
       if (periodsData.status === 'fulfilled' && Array.isArray(periodsData.value?.periods)) {
         setAvailablePeriods(periodsData.value.periods);
+        writeCache(cacheKeys.availablePeriods, periodsData.value.periods);
       }
       setIsDataPreloaded(true);
     } catch (err) {
@@ -236,14 +278,13 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
           ? 'Professional'
           : resolveLossGifTier(next.tierBefore, next.tierAfter);
 
-      const sfxKind: TemperamentSoundKind =
-        next.kind === 'gain'
-          ? 'high'
-          : next.tierBefore === 'Reckless' && next.tierAfter === 'Rogue'
-          ? 'rogue'
-          : 'low';
+      const isRogueDrop =
+        next.kind === 'loss' &&
+        next.tierBefore === 'Reckless' &&
+        next.tierAfter === 'Rogue';
 
-      const cycleMs = GIF_CYCLE_MS[gifTier] ?? 3000;
+      const sfxKind: TemperamentSoundKind =
+        next.kind === 'gain' ? 'high' : isRogueDrop ? 'rogue' : 'low';
 
       setHudActiveItem({
         id: next.id,
@@ -251,15 +292,26 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         delta: next.delta,
         gifTier,
         sfxKind,
-        gifFinished: false,
+        isRogueDrop,
+        isVisible: false,
       });
       playTemperamentSound(sfxKind);
 
-      const freezeTimer = window.setTimeout(() => {
+      // Trigger smooth fade-in + translateY up on next frame
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setHudActiveItem((cur) =>
+            cur && cur.id === next.id ? { ...cur, isVisible: true } : cur
+          );
+        });
+      });
+
+      // Begin fade-out + translateY down 480ms before unmount
+      const fadeOutTimer = window.setTimeout(() => {
         setHudActiveItem((cur) =>
-          cur && cur.id === next.id ? { ...cur, gifFinished: true } : cur
+          cur && cur.id === next.id ? { ...cur, isVisible: false } : cur
         );
-      }, cycleMs);
+      }, 4520);
 
       const hideTimer = window.setTimeout(() => {
         setHudActiveItem((cur) => (cur && cur.id === next.id ? null : cur));
@@ -267,7 +319,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         pumpHudQueue();
       }, 5000);
 
-      hudTimersRef.current.push(freezeTimer, hideTimer);
+      hudTimersRef.current.push(fadeOutTimer, hideTimer);
     };
 
     if (next.delayBeforeMs && next.delayBeforeMs > 0) {
@@ -323,7 +375,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
             tierAfter: tAfter,
           });
         }
-      }, 2000);
+      }, 150);
     },
     [enqueueHudItem]
   );
@@ -335,6 +387,8 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   useEffect(() => {
     // Preload GIFs and profile PNGs for instant single-play display
     ['professional', 'soldier', 'reckless', 'rogue'].forEach((t) => {
+      const gif = new Image();
+      gif.src = `/gifs/${t}-gif.gif`;
       const png = new Image();
       png.src = `/profile-icons/${t}.png`;
     });
@@ -348,42 +402,61 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const refreshEcosystem = async () => {
     try {
-      const overview = await api.getOverview();
-      const resolvedToday = overview.today || initialPeriod.todayStr;
-      if (overview.today) setTodayStr(overview.today);
-
-      const resolvedPeriodId =
-        overview.day?.period_id ||
-        overview.active_quarter?.quarter_id ||
-        initialPeriod.activeQuarterId;
-
-      setActiveQuarterId(resolvedPeriodId);
-      if (resolvedPeriodId.includes('SURPLUS')) {
-        setActivePeriodType('SURPLUS');
-      } else if (resolvedPeriodId.includes('Q4')) {
-        setActivePeriodType('Q4');
-      } else if (resolvedPeriodId.includes('Q3')) {
-        setActivePeriodType('Q3');
-      } else if (resolvedPeriodId.includes('Q2')) {
-        setActivePeriodType('Q2');
-      } else {
-        setActivePeriodType('Q1');
-      }
-
-      setLemonAvailable(overview.lemon_available ?? false);
-
-      if (lastAppOpenDateRef.current !== resolvedToday) {
-        lastAppOpenDateRef.current = resolvedToday;
-        api.recordAppOpen({ date_str: resolvedToday, source: 'web' }).catch(() => {});
-      }
-
-      const [fStateRes, accRes, cfgRes, profRes, morningRes] = await Promise.allSettled([
-        api.getFocusStatus(),
-        api.getPeriodAccountability(resolvedPeriodId),
-        api.getSettings(),
+      // Handle rating & morning settlement independently so Lemon timeouts in /api/system/overview
+      // NEVER delay live temperament notifications or SFX.
+      const ratingTask = Promise.allSettled([
         api.getProfile(),
         api.getMorningSettlement(),
+      ]).then(([profRes, morningRes]) => {
+        const morning = morningRes.status === 'fulfilled' ? morningRes.value : null;
+        if (morning && morning.has_pending) {
+          setMorningPopup(morning);
+          if (morning.gain_total > 0) {
+            enqueueHudItem({
+              kind: 'gain',
+              delta: morning.gain_total,
+              tierBefore: morning.tier_before || 'Soldier',
+              tierAfter: morning.tier_after || 'Soldier',
+            });
+          }
+          if (morning.loss_total < 0) {
+            enqueueHudItem({
+              kind: 'loss',
+              delta: morning.loss_total,
+              tierBefore: morning.tier_before || 'Soldier',
+              tierAfter: morning.tier_after || 'Soldier',
+              delayBeforeMs: morning.gain_total > 0 ? 2000 : 0,
+            });
+          }
+          api
+            .ackMorningSettlement(morning.events.map((e) => e.event_id))
+            .catch(() => {});
+        }
+
+        if (profRes.status === 'fulfilled') {
+          const prof = profRes.value;
+          setProfileState(prof);
+          writeCache(cacheKeys.profile, prof);
+
+          const prev = prevProfileRef.current;
+          if (initializedProfileRef.current && prev && !(morning && morning.has_pending)) {
+            const diff = Math.round((prof.current_rating - prev.rating) * 100) / 100;
+            if (Math.abs(diff) >= 0.01) {
+              scheduleDebouncedDelta(diff, prev.tier, prof.current_tier);
+            }
+          }
+          prevProfileRef.current = { rating: prof.current_rating, tier: prof.current_tier };
+          initializedProfileRef.current = true;
+        }
+      });
+
+      const [overviewRes, fStateRes, cfgRes] = await Promise.allSettled([
+        api.getOverview(),
+        api.getFocusStatus(),
+        api.getSettings(),
       ]);
+
+      await ratingTask;
 
       if (fStateRes.status === 'fulfilled') {
         const fState = fStateRes.value;
@@ -391,54 +464,57 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         setIsFocusActive(fState.is_focus_active);
         setCurrentSessionId(fState.current_session_id);
       }
-      if (accRes.status === 'fulfilled') {
-        const acc = accRes.value;
-        setPeriodAccountability(acc);
-        setJunkPoints(acc.jp_summary?.accumulated_jp ?? 0);
-        setJunkPointLimit(acc.junk_point_limit ?? 50);
-      }
       if (cfgRes.status === 'fulfilled') {
         setAppSettings(cfgRes.value);
+        writeCache(cacheKeys.settings, cfgRes.value);
       }
 
-      const morning = morningRes.status === 'fulfilled' ? morningRes.value : null;
-      if (morning && morning.has_pending) {
-        setMorningPopup(morning);
-        if (morning.gain_total > 0) {
-          enqueueHudItem({
-            kind: 'gain',
-            delta: morning.gain_total,
-            tierBefore: morning.tier_before || 'Soldier',
-            tierAfter: morning.tier_after || 'Soldier',
-          });
-        }
-        if (morning.loss_total < 0) {
-          enqueueHudItem({
-            kind: 'loss',
-            delta: morning.loss_total,
-            tierBefore: morning.tier_before || 'Soldier',
-            tierAfter: morning.tier_after || 'Soldier',
-            delayBeforeMs: morning.gain_total > 0 ? 2000 : 0,
-          });
-        }
-        api
-          .ackMorningSettlement(morning.events.map((e) => e.event_id))
-          .catch(() => {});
-      }
+      if (overviewRes.status === 'fulfilled') {
+        const overview = overviewRes.value;
+        const resolvedToday = overview.today || initialPeriod.todayStr;
+        if (overview.today) setTodayStr(overview.today);
 
-      if (profRes.status === 'fulfilled') {
-        const prof = profRes.value;
-        setProfileState(prof);
+        const resolvedPeriodId =
+          overview.day?.period_id ||
+          overview.active_quarter?.quarter_id ||
+          initialPeriod.activeQuarterId;
 
-        const prev = prevProfileRef.current;
-        if (initializedProfileRef.current && prev && !(morning && morning.has_pending)) {
-          const diff = Math.round((prof.current_rating - prev.rating) * 100) / 100;
-          if (Math.abs(diff) >= 0.01) {
-            scheduleDebouncedDelta(diff, prev.tier, prof.current_tier);
-          }
+        setActiveQuarterId(resolvedPeriodId);
+        let resolvedType: PeriodType = 'Q1';
+        if (resolvedPeriodId.includes('SURPLUS')) {
+          resolvedType = 'SURPLUS';
+        } else if (resolvedPeriodId.includes('Q4')) {
+          resolvedType = 'Q4';
+        } else if (resolvedPeriodId.includes('Q3')) {
+          resolvedType = 'Q3';
+        } else if (resolvedPeriodId.includes('Q2')) {
+          resolvedType = 'Q2';
         }
-        prevProfileRef.current = { rating: prof.current_rating, tier: prof.current_tier };
-        initializedProfileRef.current = true;
+        setActivePeriodType(resolvedType);
+
+        const resolvedLemon = overview.lemon_available ?? false;
+        setLemonAvailable(resolvedLemon);
+        writeCache(cacheKeys.meta, {
+          todayStr: resolvedToday,
+          activeQuarterId: resolvedPeriodId,
+          activePeriodType: resolvedType,
+          lemonAvailable: resolvedLemon,
+        });
+
+        if (lastAppOpenDateRef.current !== resolvedToday) {
+          lastAppOpenDateRef.current = resolvedToday;
+          api.recordAppOpen({ date_str: resolvedToday, source: 'web' }).catch(() => {});
+        }
+
+        try {
+          const acc = await api.getPeriodAccountability(resolvedPeriodId);
+          setPeriodAccountability(acc);
+          setJunkPoints(acc.jp_summary?.accumulated_jp ?? 0);
+          setJunkPointLimit(acc.junk_point_limit ?? 50);
+          writeCache(cacheKeys.periodAccountability(resolvedPeriodId), acc);
+        } catch {
+          // ignore accountability fetch error
+        }
       }
     } catch (err) {
       console.debug('Ecosystem refresh failed', err);

@@ -56,7 +56,13 @@ class TaskService:
         target_status: KanbanStatus,
         enforce_date_lock: bool = False,
         enforce_must_first: bool = False,
+        enforce_done_lock: bool = False,
     ) -> None:
+        if enforce_done_lock and task.status == "Done" and target_status != "Done":
+            raise ValueError(
+                f"'{task.title}' is already Done and cannot be reopened."
+            )
+
         if target_status != "Done" or task.status == "Done":
             return
 
@@ -301,6 +307,7 @@ class TaskService:
         new_status: KanbanStatus,
         enforce_date_lock: bool = False,
         enforce_must_first: bool = False,
+        enforce_done_lock: bool = False,
     ) -> Optional[TaskModel]:
         existing_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
         if not existing_doc:
@@ -311,6 +318,7 @@ class TaskService:
             new_status,
             enforce_date_lock=enforce_date_lock,
             enforce_must_first=enforce_must_first,
+            enforce_done_lock=enforce_done_lock,
         )
 
         now = datetime.utcnow()
@@ -344,6 +352,7 @@ class TaskService:
         is_completed: bool,
         enforce_date_lock: bool = False,
         enforce_must_first: bool = False,
+        enforce_done_lock: bool = False,
     ) -> Optional[TaskModel]:
         task_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
         if not task_doc:
@@ -351,6 +360,10 @@ class TaskService:
 
         task = TaskModel(**task_doc)
         was_done = (task.status == "Done")
+        if enforce_done_lock and was_done and not is_completed:
+            raise ValueError(
+                f"'{task.title}' is already Done and its subtasks cannot be unchecked."
+            )
         now = datetime.utcnow()
 
         for st in task.subtasks:
@@ -375,6 +388,7 @@ class TaskService:
             next_status,
             enforce_date_lock=enforce_date_lock,
             enforce_must_first=enforce_must_first,
+            enforce_done_lock=enforce_done_lock,
         )
 
         task.status = next_status
@@ -398,6 +412,7 @@ class TaskService:
         update_dict: Dict[str, Any],
         enforce_date_lock: bool = False,
         enforce_must_first: bool = False,
+        enforce_done_lock: bool = False,
     ) -> Optional[TaskModel]:
         existing_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
         if not existing_doc:
@@ -411,6 +426,7 @@ class TaskService:
                 clean_updates["status"],
                 enforce_date_lock=enforce_date_lock,
                 enforce_must_first=enforce_must_first,
+                enforce_done_lock=enforce_done_lock,
             )
 
         now = datetime.utcnow()

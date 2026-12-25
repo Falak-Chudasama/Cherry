@@ -159,8 +159,8 @@ export const LiveFocusTimer: React.FC = () => {
           ) : (
             <Clock className="h-4 w-4 text-cherry-flesh" />
           )}
-          <span className="text-xs font-semibold uppercase tracking-wider text-stone-700 dark:text-stone-300">
-            {phase === 'break' ? 'Recovery Break (10m)' : 'Active Focus Block (60m)'}
+          <span className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+            {phase === 'break' ? 'Recovery break (10m)' : 'Active focus block (60m)'}
           </span>
         </div>
 
@@ -180,7 +180,7 @@ export const LiveFocusTimer: React.FC = () => {
           </button>
 
           <span
-            className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md uppercase border ${
+            className={`text-[11px] tabular-nums font-medium px-2 py-0.5 rounded-md border ${
               phase === 'focus'
                 ? isPaused
                   ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25'
@@ -188,7 +188,7 @@ export const LiveFocusTimer: React.FC = () => {
                 : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25'
             }`}
           >
-            {phase === 'focus' ? (isPaused ? 'PAUSED' : 'FOCUS ACTIVE') : 'BREAK ACTIVE'}
+            {phase === 'focus' ? (isPaused ? 'Paused' : 'Focus active') : 'Break active'}
           </span>
         </div>
       </div>
@@ -203,7 +203,7 @@ export const LiveFocusTimer: React.FC = () => {
       {/* Countdown and Action Buttons */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-baseline gap-3">
-          <span className="font-mono text-4xl sm:text-5xl font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
+          <span className="tabular-nums text-4xl sm:text-5xl font-bold tracking-tight text-stone-900 dark:text-stone-50">
             {formatTime(secondsRemaining)}
           </span>
           <span className="text-2xs font-medium text-stone-500">

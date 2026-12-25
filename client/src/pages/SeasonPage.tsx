@@ -266,12 +266,12 @@ export const SeasonPage: React.FC = () => {
                 <span className="font-bold text-stone-800 dark:text-stone-200">
                   Season Total Progress:
                 </span>
-                <span className="font-mono font-bold text-cherry-600 dark:text-cherry-300">
-                  {seasonSummary.totals.tasks_done} / {seasonSummary.totals.tasks_total} Tasks Done
+                <span className="tabular-nums font-semibold text-cherry-600 dark:text-cherry-300">
+                  {seasonSummary.totals.tasks_done} / {seasonSummary.totals.tasks_total} tasks done
                 </span>
               </div>
 
-              <div className="flex items-center gap-4 flex-wrap text-stone-600 dark:text-stone-400 font-mono">
+              <div className="flex items-center gap-4 flex-wrap text-stone-600 dark:text-stone-400 tabular-nums">
                 <span>JP: {seasonSummary.totals.jp_total}</span>
                 <span>Violations: {seasonSummary.totals.violations_count}</span>
                 <span>Focus: {Math.round((seasonSummary.totals.focus_minutes || 0) / 60)}h</span>
@@ -304,17 +304,17 @@ export const SeasonPage: React.FC = () => {
                           {period.name}
                         </h3>
                         {isPeriodActive && (
-                          <span className="px-2 py-0.5 rounded-full text-micro font-mono font-bold bg-cherry-500/15 text-cherry-600 dark:text-cherry-300">
-                            Active Now
+                          <span className="px-2 py-0.5 rounded-md text-micro font-medium bg-cherry-500/15 text-cherry-600 dark:text-cherry-300">
+                            Active now
                           </span>
                         )}
                         {isPeriodSurplus && (
-                          <span className="px-2 py-0.5 rounded-full text-micro font-mono font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                          <span className="px-2 py-0.5 rounded-md text-micro font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300">
                             Surplus
                           </span>
                         )}
                       </div>
-                      <p className="text-2xs font-mono text-stone-500 mt-0.5">
+                      <p className="text-2xs tabular-nums text-stone-500 mt-0.5">
                         {period.start_date} to {period.end_date}
                       </p>
                     </div>
@@ -324,30 +324,30 @@ export const SeasonPage: React.FC = () => {
 
                   {/* Period Real Summary Metrics */}
                   <div className="grid grid-cols-4 gap-2 pt-2 border-t border-black/5 dark:border-white/5 text-center">
-                    <div className="p-2 rounded-xl bg-stone-100/60 dark:bg-stone-900/60">
-                      <span className="block text-micro text-stone-400 uppercase font-sans">Tasks</span>
-                      <span className="font-mono text-xs font-bold text-stone-900 dark:text-white">
+                    <div className="p-2 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
+                      <span className="block text-micro text-stone-400 font-sans">Tasks</span>
+                      <span className="tabular-nums text-xs font-semibold text-stone-900 dark:text-white">
                         {period.tasks_done}/{period.tasks_total}
                       </span>
                     </div>
 
-                    <div className="p-2 rounded-xl bg-stone-100/60 dark:bg-stone-900/60">
-                      <span className="block text-micro text-stone-400 uppercase font-sans">JP</span>
-                      <span className={`font-mono text-xs font-bold ${period.jp_total > 50 ? 'text-rose-600' : 'text-stone-900 dark:text-white'}`}>
+                    <div className="p-2 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
+                      <span className="block text-micro text-stone-400 font-sans">JP</span>
+                      <span className={`tabular-nums text-xs font-semibold ${period.jp_total > 50 ? 'text-rose-600' : 'text-stone-900 dark:text-white'}`}>
                         {period.jp_total}
                       </span>
                     </div>
 
-                    <div className="p-2 rounded-xl bg-stone-100/60 dark:bg-stone-900/60">
-                      <span className="block text-micro text-stone-400 uppercase font-sans">Violations</span>
-                      <span className={`font-mono text-xs font-bold ${period.violations_count > 0 ? 'text-rose-600' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    <div className="p-2 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
+                      <span className="block text-micro text-stone-400 font-sans">Violations</span>
+                      <span className={`tabular-nums text-xs font-semibold ${period.violations_count > 0 ? 'text-rose-600' : 'text-emerald-600 dark:text-emerald-400'}`}>
                         {period.violations_count}
                       </span>
                     </div>
 
-                    <div className="p-2 rounded-xl bg-stone-100/60 dark:bg-stone-900/60">
-                      <span className="block text-micro text-stone-400 uppercase font-sans">Focus</span>
-                      <span className="font-mono text-xs font-bold text-stone-900 dark:text-white">
+                    <div className="p-2 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
+                      <span className="block text-micro text-stone-400 font-sans">Focus</span>
+                      <span className="tabular-nums text-xs font-semibold text-stone-900 dark:text-white">
                         {Math.round((period.focus_minutes || 0) / 60)}h
                       </span>
                     </div>
@@ -379,12 +379,12 @@ export const SeasonPage: React.FC = () => {
                 <span className="font-bold text-stone-800 dark:text-stone-200">
                   {selectedYear} Verse Totals:
                 </span>
-                <span className="font-mono font-bold text-cherry-600 dark:text-cherry-300">
-                  {verseSummary.totals.tasks_done} / {verseSummary.totals.tasks_total} Tasks Done
+                <span className="tabular-nums font-semibold text-cherry-600 dark:text-cherry-300">
+                  {verseSummary.totals.tasks_done} / {verseSummary.totals.tasks_total} tasks done
                 </span>
               </div>
 
-              <div className="flex items-center gap-4 flex-wrap text-stone-600 dark:text-stone-400 font-mono">
+              <div className="flex items-center gap-4 flex-wrap text-stone-600 dark:text-stone-400 tabular-nums">
                 <span>Violations: {verseSummary.totals.violations_count}</span>
                 <span>Focus: {Math.round((verseSummary.totals.focus_minutes || 0) / 60)}h</span>
               </div>
@@ -409,13 +409,13 @@ export const SeasonPage: React.FC = () => {
                       <h4 className="font-bold text-sm text-stone-900 dark:text-stone-100">
                         {m.month_name}
                       </h4>
-                      <span className="text-micro font-mono text-stone-400">
+                      <span className="text-micro tabular-nums text-stone-400">
                         Season {m.season_id}
                       </span>
                     </div>
 
                     {isCurrentMonth && (
-                      <span className="px-2 py-0.5 rounded-full text-micro font-mono font-bold bg-cherry-500/15 text-cherry-600 dark:text-cherry-300">
+                      <span className="px-2 py-0.5 rounded-md text-micro font-medium bg-cherry-500/15 text-cherry-600 dark:text-cherry-300">
                         Current
                       </span>
                     )}
@@ -424,21 +424,21 @@ export const SeasonPage: React.FC = () => {
                   <div className="grid grid-cols-3 gap-1.5 text-center text-micro pt-1 border-t border-black/5 dark:border-white/5">
                     <div className="p-1.5 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
                       <span className="block text-stone-400">Tasks</span>
-                      <span className="font-mono font-bold text-stone-800 dark:text-stone-200">
+                      <span className="tabular-nums font-semibold text-stone-800 dark:text-stone-200">
                         {m.tasks_done}/{m.tasks_total}
                       </span>
                     </div>
 
                     <div className="p-1.5 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
                       <span className="block text-stone-400">Violations</span>
-                      <span className="font-mono font-bold text-stone-800 dark:text-stone-200">
+                      <span className="tabular-nums font-semibold text-stone-800 dark:text-stone-200">
                         {m.violations_count}
                       </span>
                     </div>
 
                     <div className="p-1.5 rounded-lg bg-stone-100/60 dark:bg-stone-900/60">
                       <span className="block text-stone-400">Focus</span>
-                      <span className="font-mono font-bold text-stone-800 dark:text-stone-200">
+                      <span className="tabular-nums font-semibold text-stone-800 dark:text-stone-200">
                         {Math.round((m.focus_minutes || 0) / 60)}h
                       </span>
                     </div>

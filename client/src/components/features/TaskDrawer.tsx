@@ -8,6 +8,8 @@ import {
   Square,
   Calendar,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Flame,
   Clock,
@@ -21,7 +23,12 @@ import { api } from '../../lib/api';
 import { useToast } from '../ui/ToastProvider';
 import { useTheme } from '../ui/ThemeProvider';
 import { playEnter, playBack, playNotification, playFailed, playScroll } from '../../lib/sound';
-import { parsePeriodMeta, isTaskExpiredForToday } from '../../lib/calendar';
+import {
+  parsePeriodMeta,
+  getAdjacentPeriodId,
+  comparePeriodIds,
+  isTaskExpiredForToday,
+} from '../../lib/calendar';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 import { KanbanStatus, PeriodType, TaskTier } from '../../types';
 
@@ -113,9 +120,10 @@ export const TaskDrawer: React.FC = () => {
     existingTask?.quarter_id ||
     taskDrawerData?.period_id ||
     activeQuarterId;
-  const isReadOnly = Boolean(
-    taskDrawerData?.readOnly || (effectivePeriodId && effectivePeriodId !== activeQuarterId)
-  );
+  const isCompletedLocked = Boolean(mode === 'edit' && existingTask?.status === 'Done');
+  const isPastEffectivePeriod = comparePeriodIds(effectivePeriodId, activeQuarterId) < 0;
+  const isReadOnly = Boolean(taskDrawerData?.readOnly || isPastEffectivePeriod);
+  const canStepPrevPeriod = comparePeriodIds(effectivePeriodId, activeQuarterId) > 0;
 
   const {
     containerRef: tierContainerRef,
@@ -147,7 +155,7 @@ export const TaskDrawer: React.FC = () => {
   } = useSlidingIndicator(status, {
     deps: [isVisible, shouldRender],
     enabled: shouldRender,
-    disabled: isReadOnly,
+    disabled: isReadOnly || isCompletedLocked,
     itemColors: {
       'Not started': isDark ? '#F5F5F4' : '#1C1917',
       'In progress': '#0284C7',
@@ -259,7 +267,15 @@ export const TaskDrawer: React.FC = () => {
       setPeriodType(taskDrawerData?.period_type || pidMeta.type);
       const tDays = pidMeta.totalDays;
 
-      setTaskDays(pid === activeQuarterId ? [Math.min(todayDayNum, tDays)] : [1]);
+      if (taskDrawerData?.scheduled_days && taskDrawerData.scheduled_days.length > 0) {
+        const clamped = taskDrawerData.scheduled_days
+          .map((d) => Math.max(1, Math.min(tDays, d)))
+          .filter((v, i, arr) => arr.indexOf(v) === i)
+          .sort((a, b) => a - b);
+        setTaskDays(clamped.length > 0 ? clamped : [1]);
+      } else {
+        setTaskDays(pid === activeQuarterId ? [Math.min(todayDayNum, tDays)] : [1]);
+      }
 
       setSubtasks(
         taskDrawerData?.subtasks && taskDrawerData.subtasks.length > 0
@@ -295,7 +311,7 @@ export const TaskDrawer: React.FC = () => {
         return;
       }
 
-      if (!isVisible || isReadOnly) return;
+      if (!isVisible || isReadOnly || isCompletedLocked) return;
 
       const target = e.target as HTMLElement | null;
       const isEditingText =
@@ -319,7 +335,7 @@ export const TaskDrawer: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, isReadOnly, status]);
+  }, [isVisible, isReadOnly, isCompletedLocked, status]);
 
   const handleTaskDayClick = (dayNum: number, e: React.MouseEvent) => {
     if (isReadOnly) return;
@@ -444,6 +460,37 @@ export const TaskDrawer: React.FC = () => {
     return `D${days.join(', ')}`;
   };
 
+  const handleShiftPeriod = (delta: -1 | 1) => {
+    if (isReadOnly) return;
+    if (delta === -1 && !canStepPrevPeriod) return;
+    playScroll();
+    const nextPid = getAdjacentPeriodId(effectivePeriodId, delta);
+    const nextMeta = parsePeriodMeta(nextPid);
+    const nextMaxDays = nextMeta.totalDays;
+    setPeriodId(nextPid);
+    setPeriodType(nextMeta.type);
+    setTaskDays((prev) => {
+      const clamped = Array.from(
+        new Set(prev.map((d) => Math.max(1, Math.min(nextMaxDays, d))))
+      ).sort((a, b) => a - b);
+      return clamped.length > 0 ? clamped : [1];
+    });
+    setSubtasks((prev) =>
+      prev.map((st) => {
+        const days = st.selected_days || [st.start_day];
+        const clamped = Array.from(
+          new Set(days.map((d) => Math.max(1, Math.min(nextMaxDays, d))))
+        ).sort((a, b) => a - b);
+        return {
+          ...st,
+          selected_days: clamped.length > 0 ? clamped : [1],
+          start_day: clamped.length > 0 ? Math.min(...clamped) : 1,
+          end_day: clamped.length > 0 ? Math.max(...clamped) : 1,
+        };
+      })
+    );
+  };
+
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (isReadOnly) return;
@@ -467,6 +514,12 @@ export const TaskDrawer: React.FC = () => {
           is_completed: st.is_completed ?? false,
         }));
 
+      const pad2 = (n: number) => String(n).padStart(2, '0');
+      const firstSelectedDay = Math.min(...taskDays);
+      const computedCalDay =
+        periodMeta.startDay + Math.max(1, Math.min(totalDays, firstSelectedDay)) - 1;
+      const computedTargetDate = `${periodMeta.year}-${pad2(periodMeta.month)}-${pad2(computedCalDay)}`;
+
       const category = tier === 'Must Do' ? 'MUST' : tier === 'Should Do' ? 'SHOULD' : 'ROUTINE';
       const payload: any = {
         title: title.trim(),
@@ -478,8 +531,8 @@ export const TaskDrawer: React.FC = () => {
         period_id: effectivePeriodId,
         quarter_id: effectivePeriodId,
         period_type: periodType,
-        target_date: todayStr,
-        start_day: Math.min(...taskDays),
+        target_date: computedTargetDate,
+        start_day: firstSelectedDay,
         end_day: Math.max(...taskDays),
         scheduled_days: taskDays,
         subtasks: cleanSubtasks,
@@ -583,7 +636,7 @@ export const TaskDrawer: React.FC = () => {
           <div className="no-scrollbar flex-1 overflow-y-auto overflow-x-hidden p-5 space-y-4">
             {/* 1. Title */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400">
                 Title
               </label>
               <input
@@ -599,7 +652,7 @@ export const TaskDrawer: React.FC = () => {
 
             {/* 2. Sliding Tier Selector */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400">
                 Tier
               </label>
               <div
@@ -659,9 +712,16 @@ export const TaskDrawer: React.FC = () => {
 
             {/* 3. Sliding Status Selector */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                Status
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-stone-500 dark:text-stone-400">
+                  Status
+                </label>
+                {isCompletedLocked && (
+                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    Locked (Done)
+                  </span>
+                )}
+              </div>
               <div
                 ref={statusContainerRef}
                 className="relative grid grid-cols-3 gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]"
@@ -684,16 +744,23 @@ export const TaskDrawer: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={isReadOnly || (isExpiredTask && opt.id === 'Done')}
+                      disabled={
+                        isReadOnly ||
+                        (isCompletedLocked && opt.id !== 'Done') ||
+                        (isExpiredTask && opt.id === 'Done')
+                      }
                       ref={setStatusItemRef(opt.id)}
                       style={getStatusTextStyle(opt.id, activeHex, isDark ? '#E7E5E4' : '#000000')}
                       onClick={() => {
+                        if (isCompletedLocked && opt.id !== 'Done') return;
                         if (isExpiredTask && opt.id === 'Done') return;
                         playScroll();
                         setStatus(opt.id);
                       }}
                       title={
-                        isExpiredTask && opt.id === 'Done'
+                        isCompletedLocked && opt.id !== 'Done'
+                          ? 'Completed tasks stay Done and cannot be reopened'
+                          : isExpiredTask && opt.id === 'Done'
                           ? 'Expired past-day tasks cannot be marked Done from the future'
                           : undefined
                       }
@@ -711,11 +778,39 @@ export const TaskDrawer: React.FC = () => {
               </div>
             </div>
 
-            {/* 4. Schedule (Days + All days inline) */}
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                Schedule
-              </label>
+            {/* 4. Schedule (Period stepper + Days + All days inline) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-stone-500 dark:text-stone-400">
+                  Schedule
+                </label>
+
+                <div className="inline-flex items-center gap-1 rounded-full bg-stone-100/90 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29] p-0.5">
+                  <button
+                    type="button"
+                    disabled={isReadOnly || !canStepPrevPeriod}
+                    onClick={() => handleShiftPeriod(-1)}
+                    className="h-6 w-6 rounded-full flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-white dark:hover:bg-[#242421] disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                    title="Move to previous period"
+                    aria-label="Move to previous period"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="px-2 text-[11.5px] font-medium text-stone-700 dark:text-stone-200 tabular-nums select-none">
+                    {periodMeta.label} · {periodMeta.dateRange}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() => handleShiftPeriod(1)}
+                    className="h-6 w-6 rounded-full flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-white dark:hover:bg-[#242421] disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                    title="Postpone to next period"
+                    aria-label="Postpone to next period"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29]">
                   {dayPills.map((dayNum) => {
@@ -726,7 +821,7 @@ export const TaskDrawer: React.FC = () => {
                         type="button"
                         disabled={isReadOnly}
                         onClick={(e) => handleTaskDayClick(dayNum, e)}
-                        className={`w-7 h-7 rounded-full flex items-center justify-center font-mono text-[11px] font-semibold transition-colors select-none disabled:cursor-default ${
+                        className={`w-7 h-7 rounded-md flex items-center justify-center tabular-nums text-[11px] font-medium transition-colors select-none disabled:cursor-default ${
                           isSelected
                             ? 'bg-cherry-flesh text-white'
                             : 'text-black dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#252522]'
@@ -768,7 +863,7 @@ export const TaskDrawer: React.FC = () => {
 
             {/* 5. Notes */}
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              <label className="block text-xs font-medium text-stone-500 dark:text-stone-400">
                 Notes
               </label>
               <textarea
@@ -785,7 +880,7 @@ export const TaskDrawer: React.FC = () => {
             {(subtasks.length > 0 || !isReadOnly) && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider truncate">
+                  <h4 className="text-xs font-medium text-stone-500 dark:text-stone-400 truncate">
                     Subtasks {subtasks.length > 0 && `(${subtasks.length})`}
                   </h4>
 
@@ -819,7 +914,7 @@ export const TaskDrawer: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              disabled={isReadOnly}
+                              disabled={isReadOnly || isCompletedLocked}
                               onClick={() => handleToggleSubtaskCompletion(idx)}
                               className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition-colors shrink-0 disabled:cursor-default"
                               title="Toggle subtask completion"
@@ -851,7 +946,7 @@ export const TaskDrawer: React.FC = () => {
                                 playScroll();
                                 setActiveDayPickerIdx(isDayPickerOpen ? null : idx);
                               }}
-                              className={`h-6 px-2 rounded-full shrink-0 flex items-center gap-1 text-[10px] font-mono font-medium transition-colors disabled:cursor-default ${
+                              className={`h-6 px-2 rounded-md shrink-0 flex items-center gap-1 text-[11px] tabular-nums font-medium transition-colors disabled:cursor-default ${
                                 isDayPickerOpen
                                   ? 'bg-cherry-flesh text-white'
                                   : 'bg-stone-200/70 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400'
@@ -889,7 +984,7 @@ export const TaskDrawer: React.FC = () => {
                                       key={dayNum}
                                       type="button"
                                       onClick={(e) => handleDayPillClick(idx, dayNum, e)}
-                                      className={`w-6 h-6 rounded-full flex items-center justify-center font-mono text-[11px] font-semibold transition-colors select-none ${
+                                      className={`w-6 h-6 rounded-md flex items-center justify-center tabular-nums text-[11px] font-medium transition-colors select-none ${
                                         isSelected
                                           ? 'bg-cherry-flesh text-white'
                                           : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200/80 dark:hover:bg-[#252522]'
