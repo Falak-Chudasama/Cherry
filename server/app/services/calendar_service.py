@@ -4,9 +4,10 @@ Verse, Season, Quarter, SurplusPeriod, and Day.
 """
 import re
 from datetime import date, datetime
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Dict, Any
 from app.core.database import get_db
 from app.core import calendar as cal
+from app.core.config import settings as app_config
 from app.models.calendar_models import (
     VerseModel,
     SeasonModel,
@@ -14,6 +15,7 @@ from app.models.calendar_models import (
     SurplusPeriodModel,
     DayModel,
 )
+from app.services.settings_service import settings_service
 
 
 class CalendarService:
@@ -57,6 +59,8 @@ class CalendarService:
             verse_id=cal.get_verse_id(year),
             quarter_ids=quarter_ids,
             surplus_id=surplus_id,
+            scale_min=app_config.RATING_SCALE_MIN,
+            scale_max=app_config.RATING_SCALE_MAX,
             status="active",
         )
         await self.db.seasons.insert_one(season.model_dump())
@@ -72,24 +76,34 @@ class CalendarService:
         return season
 
     async def ensure_quarter_exists(self, year: int, month: int, quarter_num: int) -> QuarterModel:
-        """Ensure a Quarter record exists (exactly 7 days)."""
+        """Ensure a Quarter record exists (exactly 7 days) with snapshotted settings."""
         quarter_id = cal.get_quarter_id(year, month, quarter_num)
         doc = await self.db.quarters.find_one({"quarter_id": quarter_id})
         if doc:
             return QuarterModel(**doc)
+
+        cfg = await settings_service.get_settings()
+        season_id = cal.get_season_id(year, month)
+        season_doc = await self.db.seasons.find_one({"season_id": season_id})
+        scale_min = float(season_doc.get("scale_min", app_config.RATING_SCALE_MIN)) if season_doc else app_config.RATING_SCALE_MIN
+        scale_max = float(season_doc.get("scale_max", app_config.RATING_SCALE_MAX)) if season_doc else app_config.RATING_SCALE_MAX
 
         start_d, end_d = cal.get_quarter_date_range(year, month, quarter_num)
         day_ids = [cal.format_date(d) for d in cal.get_quarter_dates(year, month, quarter_num)]
 
         quarter = QuarterModel(
             quarter_id=quarter_id,
-            season_id=cal.get_season_id(year, month),
+            season_id=season_id,
             verse_id=cal.get_verse_id(year),
             quarter_num=quarter_num,
             start_date=cal.format_date(start_d),
             end_date=cal.format_date(end_d),
             day_ids=day_ids,
-            remaining_keys=3,
+            scale_min=scale_min,
+            scale_max=scale_max,
+            initial_keys=cfg.quarter_initial_keys,
+            remaining_keys=cfg.quarter_initial_keys,
+            jp_limit=cfg.quarter_jp_limit,
             total_violations=0,
             status="active",
         )
@@ -107,16 +121,28 @@ class CalendarService:
         if doc:
             return SurplusPeriodModel(**doc)
 
+        cfg = await settings_service.get_settings()
+        season_id = cal.get_season_id(year, month)
+        season_doc = await self.db.seasons.find_one({"season_id": season_id})
+        scale_min = float(season_doc.get("scale_min", app_config.RATING_SCALE_MIN)) if season_doc else app_config.RATING_SCALE_MIN
+        scale_max = float(season_doc.get("scale_max", app_config.RATING_SCALE_MAX)) if season_doc else app_config.RATING_SCALE_MAX
+
         start_d, end_d = cal.get_surplus_date_range(year, month)
         day_ids = [cal.format_date(d) for d in cal.get_surplus_dates(year, month)]
 
         surplus = SurplusPeriodModel(
             surplus_id=surplus_id,
-            season_id=cal.get_season_id(year, month),
+            season_id=season_id,
             verse_id=cal.get_verse_id(year),
             start_date=cal.format_date(start_d),
             end_date=cal.format_date(end_d),
             day_ids=day_ids,
+            scale_min=scale_min,
+            scale_max=scale_max,
+            initial_keys=cfg.surplus_initial_keys,
+            remaining_keys=cfg.surplus_initial_keys,
+            jp_limit=cfg.surplus_jp_limit,
+            total_violations=0,
             status="active",
         )
         await self.db.surplus_periods.insert_one(surplus.model_dump())
@@ -229,6 +255,126 @@ class CalendarService:
             {"$set": {"status": "closed", "closed_at": datetime.utcnow()}},
         )
         return res.modified_count > 0
+
+    async def ensure_period_exists(self, period_id: str) -> None:
+        """Ensure the Season and Quarter/Surplus record exists for any period_id."""
+        year, month, p_type = cal.parse_period_id(period_id)
+        await self.ensure_season_exists(year, month)
+        if p_type == "SURPLUS":
+            await self.ensure_surplus_exists(year, month)
+        else:
+            await self.ensure_quarter_exists(year, month, int(p_type[1]))
+
+    async def get_period_summary(self, period_id: str) -> Dict[str, Any]:
+        """Return full Quarter or Surplus summary metrics, JP/QK, rating, and notes."""
+        await self.ensure_period_exists(period_id)
+        year, month, p_type = cal.parse_period_id(period_id)
+        is_surplus = p_type == "SURPLUS"
+
+        if is_surplus:
+            p_doc = await self.db.surplus_periods.find_one({"surplus_id": period_id}) or {}
+        else:
+            p_doc = await self.db.quarters.find_one({"quarter_id": period_id}) or {}
+
+        tasks_cursor = self.db.tasks.find({
+            "$or": [{"period_id": period_id}, {"quarter_id": period_id}],
+            "deleted_at": None,
+        })
+        by_tier = {
+            "Routine": {"total": 0, "done": 0},
+            "Must Do": {"total": 0, "done": 0},
+            "Should Do": {"total": 0, "done": 0},
+        }
+        tasks_total = 0
+        tasks_done = 0
+        tasks_missed = 0
+        async for t in tasks_cursor:
+            tasks_total += 1
+            if t.get("status") == "Done":
+                tasks_done += 1
+            elif t.get("settled_missed_on"):
+                tasks_missed += 1
+            tier = t.get("tier") or "Must Do"
+            if tier in by_tier:
+                by_tier[tier]["total"] += 1
+                if t.get("status") == "Done":
+                    by_tier[tier]["done"] += 1
+
+        jp_cursor = self.db.junk_point_ledger.aggregate([
+            {"$match": {"$or": [{"period_id": period_id}, {"quarter_id": period_id}], "deleted_at": None}},
+            {"$group": {"_id": None, "total": {"$sum": "$jp_value"}, "count": {"$sum": 1}}},
+        ])
+        jp_res = await jp_cursor.to_list(length=1)
+        jp_total = round(float(jp_res[0]["total"]), 2) if jp_res else 0.0
+        jp_count = int(jp_res[0]["count"]) if jp_res else 0
+        jp_limit = float(p_doc.get("jp_limit", 20.0 if is_surplus else 50.0))
+
+        violations_count = await self.db.violations.count_documents({
+            "$or": [{"period_id": period_id}, {"quarter_id": period_id}],
+            "deleted_at": None,
+        })
+
+        day_ids = p_doc.get("day_ids", [])
+        bad_days_count = await self.db.days.count_documents({
+            "date_str": {"$in": day_ids},
+            "is_bad_day": True,
+        })
+
+        return {
+            "period_id": period_id,
+            "period_type": p_type,
+            "season_id": p_doc.get("season_id", cal.get_season_id(year, month)),
+            "start_date": p_doc.get("start_date"),
+            "end_date": p_doc.get("end_date"),
+            "status": p_doc.get("status", "active"),
+            "scale_min": p_doc.get("scale_min", 0.0),
+            "scale_max": p_doc.get("scale_max", 100.0),
+            "start_rating": p_doc.get("start_rating"),
+            "end_rating": p_doc.get("end_rating"),
+            "end_percent": p_doc.get("end_percent"),
+            "end_tier": p_doc.get("end_tier"),
+            "initial_keys": p_doc.get("initial_keys", 1 if is_surplus else 3),
+            "remaining_keys": p_doc.get("remaining_keys", 1 if is_surplus else 3),
+            "violations_count": violations_count,
+            "jp_total": jp_total,
+            "jp_limit": jp_limit,
+            "jp_remaining": round(max(0.0, jp_limit - jp_total), 2),
+            "jp_exceeded": jp_total > jp_limit,
+            "jp_entries_count": jp_count,
+            "tasks_total": tasks_total,
+            "tasks_done": tasks_done,
+            "tasks_missed": tasks_missed,
+            "tasks_by_tier": by_tier,
+            "bad_days_count": bad_days_count,
+            "notes": p_doc.get("notes", ""),
+            "summary_notes": p_doc.get("summary_notes", ""),
+        }
+
+    async def update_period_notes(
+        self,
+        period_id: str,
+        notes: Optional[str] = None,
+        summary_notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Update Quarter or Surplus notes and summary notes."""
+        await self.ensure_period_exists(period_id)
+        _, _, p_type = cal.parse_period_id(period_id)
+        now = datetime.utcnow()
+        updates: Dict[str, Any] = {}
+        if notes is not None:
+            updates["notes"] = notes
+            updates["field_timestamps.notes"] = now
+        if summary_notes is not None:
+            updates["summary_notes"] = summary_notes
+            updates["field_timestamps.summary_notes"] = now
+
+        if updates:
+            if p_type == "SURPLUS":
+                await self.db.surplus_periods.update_one({"surplus_id": period_id}, {"$set": updates})
+            else:
+                await self.db.quarters.update_one({"quarter_id": period_id}, {"$set": updates})
+
+        return await self.get_period_summary(period_id)
 
 
 calendar_service = CalendarService()

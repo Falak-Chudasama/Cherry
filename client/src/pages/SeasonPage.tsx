@@ -183,7 +183,7 @@ export const SeasonPage: React.FC = () => {
       {/* Header and Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-black/5 dark:border-white/10 pb-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50">
             {viewMode === 'verse' ? `${selectedYear} Verse Overview` : `${monthName} ${selectedYear} Season`}
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">

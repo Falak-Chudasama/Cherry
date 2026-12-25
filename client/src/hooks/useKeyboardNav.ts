@@ -30,6 +30,8 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
     closeTaskDrawer,
     isQuickCaptureOpen,
     closeQuickCapture,
+    isSettingsOpen,
+    closeSettings,
   } = useEcosystem();
 
   useEffect(() => {
@@ -49,6 +51,10 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
         }
         if (options?.isShortcutsOpen) {
           options.onToggleShortcutsModal?.();
+          return;
+        }
+        if (isSettingsOpen) {
+          closeSettings();
           return;
         }
         if (isQuickCaptureOpen) {
@@ -143,8 +149,10 @@ export function useKeyboardNav(options?: UseKeyboardNavOptions) {
     options,
     isTaskDrawerOpen,
     isQuickCaptureOpen,
+    isSettingsOpen,
     openTaskDrawer,
     closeTaskDrawer,
     closeQuickCapture,
+    closeSettings,
   ]);
 }

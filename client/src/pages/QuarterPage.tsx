@@ -15,12 +15,13 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { parsePeriodMeta, getBoundedAdjacentPeriods } from '../lib/calendar';
+import { parsePeriodMeta, getBoundedAdjacentPeriods, isTaskExpiredForToday } from '../lib/calendar';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useTheme } from '../components/ui/ThemeProvider';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
+import { PeriodSummaryNotes } from '../components/features/PeriodSummaryNotes';
 import { Task, KanbanStatus, TaskTier, PeriodType } from '../types';
 
 const KANBAN_COLUMNS: Array<{ status: KanbanStatus; label: string }> = [
@@ -276,6 +277,12 @@ export const QuarterPage: React.FC = () => {
     const task = tasks.find((t) => t.task_id === taskId);
     if (!task || task.status === targetStatus) return;
 
+    if (targetStatus === 'Done' && isTaskExpiredForToday(task, todayStr)) {
+      playFailed();
+      toast('error', 'Expired past-day tasks cannot be marked Done from the future.');
+      return;
+    }
+
     playScroll();
     const updateStatus = (list: Task[]) =>
       list.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t));
@@ -292,9 +299,9 @@ export const QuarterPage: React.FC = () => {
       await api.updateTaskStatus(taskId, targetStatus);
       playNotification();
       bumpWorkspaceRevision();
-    } catch {
+    } catch (err: any) {
       playFailed();
-      toast('error', 'Failed to update task column.');
+      toast('error', err?.message || 'Failed to update task column.');
       loadPeriodTasks();
     }
   };
@@ -503,7 +510,7 @@ export const QuarterPage: React.FC = () => {
             )}
           </div>
 
-          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-2.5">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-2.5">
             {periodMeta.label} Kanban
           </h1>
         </div>
@@ -759,6 +766,11 @@ export const QuarterPage: React.FC = () => {
                             <div className="flex items-center gap-1.5 flex-wrap">
                               {getTierBadge(task.tier)}
                               {getTaskDaysBadge(task)}
+                              {task.status !== 'Done' && isTaskExpiredForToday(task, todayStr) && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                                  Expired
+                                </span>
+                              )}
                             </div>
 
                             {task.description && (
@@ -834,6 +846,8 @@ export const QuarterPage: React.FC = () => {
           })}
         </div>
       )}
+
+      <PeriodSummaryNotes periodId={currentPeriodId} isActivePeriod={isActiveQuarter} />
     </main>
   );
 };

@@ -7,10 +7,14 @@ import { Header } from './components/layout/Header';
 import { DirectionalPageTransition } from './components/layout/DirectionalPageTransition';
 import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal';
 import { TaskDrawer } from './components/features/TaskDrawer';
+import { QuickCaptureModal } from './components/features/QuickCaptureModal';
+import { SettingsModal } from './components/features/SettingsModal';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
 
 import { DayPage } from './pages/DayPage';
 import { QuarterPage } from './pages/QuarterPage';
+import { ProfilePage } from './pages/ProfilePage';
+import { TemperamentHud } from './components/features/TemperamentHud';
 
 function LoadingFallback() {
   return (
@@ -40,6 +44,7 @@ function MainAppLayout() {
               <Route path="/" element={<DayPage />} />
               <Route path="/day" element={<Navigate to="/" replace />} />
               <Route path="/quarter" element={<QuarterPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </DirectionalPageTransition>
@@ -51,6 +56,9 @@ function MainAppLayout() {
         onClose={() => setShortcutsOpen(false)}
       />
       <TaskDrawer />
+      <QuickCaptureModal />
+      <SettingsModal />
+      <TemperamentHud />
     </div>
   );
 }

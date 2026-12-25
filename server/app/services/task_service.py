@@ -1,12 +1,13 @@
 """
 Task, Goal, and Routine domain service for Cherry.
-Enforces the 3-status Kanban model ("Not started", "In progress", "Done")
-and strict adherence rules without invented heuristics.
+Enforces the 3-status Kanban model ("Not started", "In progress", "Done"),
+Must-First Unlock, Anti-Cheat date locks, Day-1 Routine carry-over,
+soft-delete tombstones, and field-level timestamps.
 """
 import uuid
 import logging
 from datetime import date, datetime
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Tuple, Dict, Any, Literal
 from app.core.database import get_db
 from app.core import calendar as cal
 from app.models.task_models import (
@@ -18,6 +19,7 @@ from app.models.task_models import (
     KanbanStatus,
     PeriodType,
 )
+from app.services.rating_service import rating_service, get_task_last_scheduled_date
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,40 @@ class TaskService:
         cursor = self.db.goals.find({"quarter_id": quarter_id}).sort("priority", 1)
         return [GoalModel(**doc) async for doc in cursor]
 
+    # --- Validation Helpers (Anti-Cheat & Must-First Unlock) ---
+
+    async def _validate_completion_rules(
+        self,
+        task: TaskModel,
+        target_status: KanbanStatus,
+        enforce_date_lock: bool = False,
+        enforce_must_first: bool = False,
+    ) -> None:
+        if target_status != "Done" or task.status == "Done":
+            return
+
+        today = cal.today_local()
+        if enforce_date_lock:
+            last_d = get_task_last_scheduled_date(task)
+            if last_d is not None and last_d < today:
+                raise ValueError(
+                    f"Cannot mark '{task.title}' Done from the future (ended on {cal.format_date(last_d)})."
+                )
+
+        if enforce_must_first and (task.tier or "").lower() == "should do":
+            today_str = cal.format_date(today)
+            today_tasks = await self.get_tasks_for_day(today_str)
+            incomplete_musts = [
+                t.title for t in today_tasks
+                if t.task_id != task.task_id
+                and (t.tier or "").lower() == "must do"
+                and t.status != "Done"
+            ]
+            if incomplete_musts:
+                raise ValueError(
+                    "Complete all of today's Must Do tasks before completing Should Do tasks."
+                )
+
     # --- Kanban Tasks ---
 
     async def create_task(
@@ -64,12 +100,18 @@ class TaskService:
         end_day: Optional[int] = None,
         scheduled_days: Optional[List[int]] = None,
         subtasks: Optional[List[Dict[str, Any]]] = None,
+        task_id: Optional[str] = None,
+        routine_carry_status: Optional[str] = None,
+        source_routine_id: Optional[str] = None,
+        edited_at: Optional[datetime] = None,
     ) -> TaskModel:
-        task_id = str(uuid.uuid4())
+        t_id = task_id or str(uuid.uuid4())
+        now = edited_at or datetime.utcnow()
         built_subtasks: List[Subtask] = []
         if subtasks:
             for st in subtasks:
                 if isinstance(st, dict):
+                    s_days = st.get("selected_days") or st.get("scheduled_days")
                     built_subtasks.append(
                         Subtask(
                             subtask_id=st.get("subtask_id") or str(uuid.uuid4()),
@@ -77,7 +119,10 @@ class TaskService:
                             is_completed=st.get("is_completed", False),
                             start_day=int(st.get("start_day", 1)),
                             end_day=int(st.get("end_day", 7)),
+                            scheduled_days=s_days,
+                            selected_days=s_days,
                             completed_at=st.get("completed_at"),
+                            updated_at=now,
                         )
                     )
                 elif isinstance(st, str):
@@ -88,11 +133,23 @@ class TaskService:
                             is_completed=False,
                             start_day=1,
                             end_day=7,
+                            updated_at=now,
                         )
                     )
 
+        field_ts = {
+            "title": now,
+            "description": now,
+            "status": now,
+            "tier": now,
+            "priority": now,
+            "period_id": now,
+            "scheduled_days": now,
+            "subtasks": now,
+        }
+
         task = TaskModel(
-            task_id=task_id,
+            task_id=t_id,
             period_id=period_id,
             period_type=period_type,
             title=title,
@@ -107,6 +164,12 @@ class TaskService:
             end_day=end_day,
             scheduled_days=scheduled_days,
             subtasks=built_subtasks,
+            routine_carry_status=routine_carry_status,  # type: ignore[arg-type]
+            source_routine_id=source_routine_id,
+            field_timestamps=field_ts,
+            created_at=now,
+            updated_at=now,
+            completed_at=now if status == "Done" else None,
         )
 
         await self.db.tasks.insert_one(task.model_dump())
@@ -114,8 +177,15 @@ class TaskService:
         if target_date:
             await self.db.days.update_one(
                 {"date_str": target_date},
-                {"$addToSet": {"todo_ids": task_id}},
+                {"$addToSet": {"todo_ids": t_id}},
             )
+
+        if status == "Done":
+            await rating_service.apply_task_status_change(task, was_done=False, is_done=True, date_str=target_date)
+        elif (task.tier or "").lower() == "routine":
+            # Adding an undone routine today can revert an already-earned +1% all-routines bonus
+            today_str = cal.format_date(cal.today_local())
+            await rating_service.sync_daily_routine_bonus(today_str)
 
         return task
 
@@ -138,6 +208,7 @@ class TaskService:
                 end_day=item.get("end_day"),
                 scheduled_days=item.get("scheduled_days"),
                 subtasks=item.get("subtasks"),
+                task_id=item.get("task_id"),
             )
             results.append(t)
         return results
@@ -147,23 +218,30 @@ class TaskService:
             "$or": [
                 {"period_id": period_id},
                 {"quarter_id": period_id},  # backward compatibility
-            ]
+            ],
+            "deleted_at": None,
         }).sort("created_at", 1)
         return [TaskModel(**doc) async for doc in cursor]
 
     async def get_tasks_for_day(self, date_str: str) -> List[TaskModel]:
-        # Return tasks that are either explicitly of that day (day_in_period) or of all days.
         try:
             d = cal.parse_date(date_str)
             period_type, period_id = cal.get_period_for_day(d)
             day_in_period = cal.get_day_number_in_period(d)
-            total_days_in_period = 3 if (period_type == "SURPLUS" or "SURPLUS" in (period_id or "")) else 7
+            total_days_in_period = (
+                len(cal.get_surplus_dates(d.year, d.month))
+                if (period_type == "SURPLUS" or "SURPLUS" in (period_id or ""))
+                else 7
+            )
         except Exception:
             period_id = None
             day_in_period = None
             total_days_in_period = 7
 
-        query: Dict[str, Any] = {"$or": [{"target_date": date_str}]}
+        query: Dict[str, Any] = {
+            "$or": [{"target_date": date_str}],
+            "deleted_at": None,
+        }
 
         if period_id and day_in_period is not None:
             period_condition = {
@@ -182,7 +260,6 @@ class TaskService:
             if t.task_id in seen:
                 continue
 
-            # Requirement 1: Only tasks that are either of that day or of all days
             if day_in_period is not None:
                 days = t.scheduled_days
                 if days is None or len(days) == 0:
@@ -198,12 +275,12 @@ class TaskService:
                     )
                     is_that_day = day_in_period in days
                     if not (is_all_days or is_that_day):
-                        # Task is scheduled for other day(s), so skip for today
                         continue
                 else:
-                    # Untagged by day: check subtasks or target_date
                     subtask_days = []
                     for st in t.subtasks:
+                        if getattr(st, "deleted_at", None):
+                            continue
                         if st.start_day is not None and st.end_day is not None:
                             subtask_days.extend(range(st.start_day, st.end_day + 1))
                     if subtask_days:
@@ -218,65 +295,178 @@ class TaskService:
             tasks.append(t)
         return tasks
 
-    async def update_task_status(self, task_id: str, new_status: KanbanStatus) -> Optional[TaskModel]:
+    async def update_task_status(
+        self,
+        task_id: str,
+        new_status: KanbanStatus,
+        enforce_date_lock: bool = False,
+        enforce_must_first: bool = False,
+    ) -> Optional[TaskModel]:
+        existing_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
+        if not existing_doc:
+            return None
+        existing_task = TaskModel(**existing_doc)
+        await self._validate_completion_rules(
+            existing_task,
+            new_status,
+            enforce_date_lock=enforce_date_lock,
+            enforce_must_first=enforce_must_first,
+        )
+
+        now = datetime.utcnow()
         update_data: Dict[str, Any] = {
             "status": new_status,
-            "updated_at": datetime.utcnow(),
+            "updated_at": now,
+            "completed_at": now if new_status == "Done" else None,
+            "field_timestamps.status": now,
+            "field_timestamps.completed_at": now,
         }
-        if new_status == "Done":
-            update_data["completed_at"] = datetime.utcnow()
-        else:
-            update_data["completed_at"] = None
 
         res = await self.db.tasks.find_one_and_update(
-            {"task_id": task_id},
+            {"task_id": task_id, "deleted_at": None},
             {"$set": update_data},
             return_document=True,
         )
-        return TaskModel(**res) if res else None
+        if not res:
+            return None
+        updated = TaskModel(**res)
+        await rating_service.apply_task_status_change(
+            updated,
+            was_done=(existing_task.status == "Done"),
+            is_done=(new_status == "Done"),
+        )
+        return updated
 
-    async def toggle_subtask(self, task_id: str, subtask_id: str, is_completed: bool) -> Optional[TaskModel]:
-        task_doc = await self.db.tasks.find_one({"task_id": task_id})
+    async def toggle_subtask(
+        self,
+        task_id: str,
+        subtask_id: str,
+        is_completed: bool,
+        enforce_date_lock: bool = False,
+        enforce_must_first: bool = False,
+    ) -> Optional[TaskModel]:
+        task_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
         if not task_doc:
             return None
 
         task = TaskModel(**task_doc)
+        was_done = (task.status == "Done")
+        now = datetime.utcnow()
+
         for st in task.subtasks:
             if st.subtask_id == subtask_id:
                 st.is_completed = is_completed
-                st.completed_at = datetime.utcnow() if is_completed else None
+                st.completed_at = now if is_completed else None
+                st.updated_at = now
 
-        any_done = any(st.is_completed for st in task.subtasks)
-        all_done = all(st.is_completed for st in task.subtasks) if task.subtasks else False
+        any_done = any(st.is_completed for st in task.subtasks if not st.deleted_at)
+        all_done = all(st.is_completed for st in task.subtasks if not st.deleted_at) if task.subtasks else False
 
+        next_status = task.status
         if all_done and task.subtasks:
-            task.status = "Done"
-            task.completed_at = datetime.utcnow()
+            next_status = "Done"
         elif any_done:
-            task.status = "In progress"
-            task.completed_at = None
-        else:
-            if task.subtasks:
-                task.status = "Not started"
-                task.completed_at = None
+            next_status = "In progress"
+        elif task.subtasks:
+            next_status = "Not started"
 
-        task.updated_at = datetime.utcnow()
+        await self._validate_completion_rules(
+            task,
+            next_status,
+            enforce_date_lock=enforce_date_lock,
+            enforce_must_first=enforce_must_first,
+        )
+
+        task.status = next_status
+        task.completed_at = now if next_status == "Done" else None
+        task.updated_at = now
+        task.field_timestamps["subtasks"] = now
+        task.field_timestamps["status"] = now
+        task.field_timestamps["completed_at"] = now
+
         await self.db.tasks.replace_one({"task_id": task_id}, task.model_dump())
+        await rating_service.apply_task_status_change(
+            task,
+            was_done=was_done,
+            is_done=(task.status == "Done"),
+        )
         return task
 
-    async def update_task(self, task_id: str, update_dict: Dict[str, Any]) -> Optional[TaskModel]:
-        update_dict["updated_at"] = datetime.utcnow()
+    async def update_task(
+        self,
+        task_id: str,
+        update_dict: Dict[str, Any],
+        enforce_date_lock: bool = False,
+        enforce_must_first: bool = False,
+    ) -> Optional[TaskModel]:
+        existing_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
+        if not existing_doc:
+            return None
+        existing_task = TaskModel(**existing_doc)
+
+        clean_updates = {k: v for k, v in update_dict.items() if k not in ("_id", "task_id", "field_timestamps")}
+        if "status" in clean_updates:
+            await self._validate_completion_rules(
+                existing_task,
+                clean_updates["status"],
+                enforce_date_lock=enforce_date_lock,
+                enforce_must_first=enforce_must_first,
+            )
+
+        now = datetime.utcnow()
+        clean_updates["updated_at"] = now
+        for k in list(clean_updates.keys()):
+            if k != "updated_at":
+                clean_updates[f"field_timestamps.{k}"] = now
+
+        if "status" in clean_updates:
+            clean_updates["completed_at"] = now if clean_updates["status"] == "Done" else None
+            clean_updates["field_timestamps.completed_at"] = now
+
         res = await self.db.tasks.find_one_and_update(
-            {"task_id": task_id},
-            {"$set": update_dict},
+            {"task_id": task_id, "deleted_at": None},
+            {"$set": clean_updates},
             return_document=True,
         )
-        return TaskModel(**res) if res else None
+        if not res:
+            return None
+        updated = TaskModel(**res)
+        tier_changed = "tier" in clean_updates
+        schedule_changed = any(k in clean_updates for k in ("scheduled_days", "start_day", "end_day"))
+        if "status" in clean_updates:
+            await rating_service.apply_task_status_change(
+                updated,
+                was_done=(existing_task.status == "Done"),
+                is_done=(updated.status == "Done"),
+            )
+        elif (
+            (tier_changed or schedule_changed)
+            and (
+                (existing_task.tier or "").lower() == "routine"
+                or (updated.tier or "").lower() == "routine"
+            )
+        ):
+            await rating_service.sync_daily_routine_bonus(cal.format_date(cal.today_local()))
+        return updated
 
     async def delete_task(self, task_id: str) -> bool:
-        res = await self.db.tasks.delete_one({"task_id": task_id})
+        existing_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
+        was_routine = bool(existing_doc and (existing_doc.get("tier") or "").lower() == "routine")
+        now = datetime.utcnow()
+        res = await self.db.tasks.update_one(
+            {"task_id": task_id, "deleted_at": None},
+            {
+                "$set": {
+                    "deleted_at": now,
+                    "updated_at": now,
+                    "field_timestamps.deleted_at": now,
+                }
+            },
+        )
         await self.db.days.update_many({}, {"$pull": {"todo_ids": task_id}})
-        return res.deleted_count > 0
+        if res.modified_count > 0 and was_routine:
+            await rating_service.sync_daily_routine_bonus(cal.format_date(cal.today_local()))
+        return res.modified_count > 0
 
     async def carry_over_tasks(
         self,
@@ -285,17 +475,15 @@ class TaskService:
         to_period_type: PeriodType = "Q1",
         task_ids: Optional[List[str]] = None,
     ) -> List[TaskModel]:
-        """
-        Explicit user carry-over of unfinished tasks from a completed period to the next period.
-        Never auto-moves or auto-deletes tasks without user initiation.
-        """
         query: Dict[str, Any] = {
             "$or": [{"period_id": from_period_id}, {"quarter_id": from_period_id}],
             "status": {"$ne": "Done"},
+            "deleted_at": None,
         }
         if task_ids:
             query["task_id"] = {"$in": task_ids}
 
+        now = datetime.utcnow()
         cursor = self.db.tasks.find(query)
         carried_tasks = []
         async for doc in cursor:
@@ -306,7 +494,8 @@ class TaskService:
                     "$set": {
                         "period_id": to_period_id,
                         "period_type": to_period_type,
-                        "updated_at": datetime.utcnow(),
+                        "updated_at": now,
+                        "field_timestamps.period_id": now,
                     }
                 },
             )
@@ -314,10 +503,117 @@ class TaskService:
             t.period_type = to_period_type
             carried_tasks.append(t)
 
-        logger.info(f"Carried over {len(carried_tasks)} tasks from {from_period_id} to {to_period_id}.")
+        logger.info("Carried over %d tasks from %s to %s.", len(carried_tasks), from_period_id, to_period_id)
         return carried_tasks
 
-    # --- Routines ---
+    # --- Day-1 Routine Carry-Over (Keep / Edit / Remove on Day 1 only) ---
+
+    async def ensure_day1_routine_carryover(self, period_id: str) -> List[TaskModel]:
+        """
+        When entering a new Quarter or Surplus period, carry over previous period's
+        Routine tasks onto Day 1 ONLY (scheduled_days=[1], routine_carry_status='day1_pending')
+        so the user can Keep, Edit, or Remove each one on Day 1.
+        Must Do & Should Do start clean-slate.
+        """
+        year, month, p_type = cal.parse_period_id(period_id)
+        is_surplus = p_type == "SURPLUS"
+
+        if is_surplus:
+            p_doc = await self.db.surplus_periods.find_one({"surplus_id": period_id})
+        else:
+            p_doc = await self.db.quarters.find_one({"quarter_id": period_id})
+
+        if p_doc and p_doc.get("day1_routines_initialized"):
+            return []
+
+        prev_period_id = cal.get_previous_period_id(period_id)
+        prev_cursor = self.db.tasks.find({
+            "$or": [{"period_id": prev_period_id}, {"quarter_id": prev_period_id}],
+            "tier": "Routine",
+            "deleted_at": None,
+            "routine_carry_status": {"$ne": "day1_pending"},
+        }).sort("created_at", 1)
+
+        existing_cursor = self.db.tasks.find({
+            "$or": [{"period_id": period_id}, {"quarter_id": period_id}],
+            "tier": "Routine",
+            "deleted_at": None,
+        })
+        existing_titles = {doc.get("title", "").strip().lower() async for doc in existing_cursor}
+
+        period_start_d, _ = cal.get_period_date_range(period_id)
+        day1_str = cal.format_date(period_start_d)
+
+        created: List[TaskModel] = []
+        async for doc in prev_cursor:
+            prev_t = TaskModel(**doc)
+            if prev_t.title.strip().lower() in existing_titles:
+                continue
+            existing_titles.add(prev_t.title.strip().lower())
+            new_t = await self.create_task(
+                period_id=period_id,
+                period_type=p_type,
+                title=prev_t.title,
+                description=prev_t.description or "",
+                tier="Routine",
+                priority=prev_t.priority or "Low",
+                status="Not started",
+                target_date=day1_str,
+                start_day=1,
+                end_day=1,
+                scheduled_days=[1],
+                routine_carry_status="day1_pending",
+                source_routine_id=prev_t.task_id,
+            )
+            created.append(new_t)
+
+        if is_surplus:
+            await self.db.surplus_periods.update_one(
+                {"surplus_id": period_id},
+                {"$set": {"day1_routines_initialized": True}},
+            )
+        else:
+            await self.db.quarters.update_one(
+                {"quarter_id": period_id},
+                {"$set": {"day1_routines_initialized": True}},
+            )
+        return created
+
+    async def decide_day1_routine(
+        self,
+        task_id: str,
+        action: Literal["keep", "remove"],
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        scheduled_days: Optional[List[int]] = None,
+    ) -> Optional[TaskModel]:
+        doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
+        if not doc:
+            return None
+        task = TaskModel(**doc)
+
+        if action == "remove":
+            await self.delete_task(task_id)
+            return task
+
+        period_dates = cal.get_period_dates(task.period_id)
+        total_days = len(period_dates) if period_dates else 7
+        target_days = scheduled_days if (scheduled_days and len(scheduled_days) > 0) else list(range(1, total_days + 1))
+
+        updates: Dict[str, Any] = {
+            "routine_carry_status": "kept",
+            "scheduled_days": target_days,
+            "start_day": min(target_days),
+            "end_day": max(target_days),
+        }
+        if title is not None:
+            updates["title"] = title.strip()
+        if description is not None:
+            updates["description"] = description.strip()
+
+        return await self.update_task(task_id, updates)
+
+    # --- Routines (Backend Definition + Occurrences) ---
 
     async def create_routine_definition(
         self,
@@ -326,22 +622,27 @@ class TaskService:
         quarter_id: Optional[str] = None,
         days_of_week: Optional[List[int]] = None,
         scheduled_dates: Optional[List[str]] = None,
+        routine_id: Optional[str] = None,
     ) -> RoutineDefinitionModel:
-        routine_id = str(uuid.uuid4())
+        r_id = routine_id or str(uuid.uuid4())
+        now = datetime.utcnow()
         routine = RoutineDefinitionModel(
-            routine_id=routine_id,
+            routine_id=r_id,
             quarter_id=quarter_id,
             title=title,
             description=description,
             days_of_week=days_of_week if days_of_week is not None else [0, 1, 2, 3, 4, 5, 6],
             scheduled_dates=scheduled_dates or [],
             is_active=True,
+            field_timestamps={"title": now, "description": now, "is_active": now},
+            created_at=now,
+            updated_at=now,
         )
         await self.db.routine_definitions.insert_one(routine.model_dump())
         return routine
 
     async def get_active_routines(self, quarter_id: Optional[str] = None) -> List[RoutineDefinitionModel]:
-        q: Dict[str, Any] = {"is_active": True}
+        q: Dict[str, Any] = {"is_active": True, "deleted_at": None}
         if quarter_id:
             q["$or"] = [{"quarter_id": quarter_id}, {"quarter_id": None}]
         cursor = self.db.routine_definitions.find(q)
@@ -359,7 +660,7 @@ class TaskService:
                 continue
 
             existing = await self.db.routine_occurrences.find_one(
-                {"routine_id": r.routine_id, "date_str": date_str}
+                {"routine_id": r.routine_id, "date_str": date_str, "deleted_at": None}
             )
             if existing:
                 occurrences.append(RoutineOccurrenceModel(**existing))
@@ -382,29 +683,41 @@ class TaskService:
         return occurrences
 
     async def complete_routine_occurrence(self, occurrence_id: str, is_completed: bool = True) -> Optional[RoutineOccurrenceModel]:
+        now = datetime.utcnow()
         res = await self.db.routine_occurrences.find_one_and_update(
-            {"occurrence_id": occurrence_id},
+            {"occurrence_id": occurrence_id, "deleted_at": None},
             {
                 "$set": {
                     "is_completed": is_completed,
-                    "completed_at": datetime.utcnow() if is_completed else None,
+                    "completed_at": now if is_completed else None,
                     "missed": not is_completed,
+                    "updated_at": now,
+                    "field_timestamps.is_completed": now,
                 }
             },
             return_document=True,
         )
-        return RoutineOccurrenceModel(**res) if res else None
+        if not res:
+            return None
+        occ = RoutineOccurrenceModel(**res)
+        await rating_service.sync_daily_routine_bonus(occ.date_str)
+        return occ
 
     async def delete_routine_occurrence(self, occurrence_id: str) -> bool:
-        res = await self.db.routine_occurrences.delete_one({"occurrence_id": occurrence_id})
+        existing_doc = await self.db.routine_occurrences.find_one({"occurrence_id": occurrence_id, "deleted_at": None})
+        date_str = existing_doc.get("date_str") if existing_doc else None
+        now = datetime.utcnow()
+        res = await self.db.routine_occurrences.update_one(
+            {"occurrence_id": occurrence_id, "deleted_at": None},
+            {"$set": {"deleted_at": now, "updated_at": now}},
+        )
         await self.db.days.update_many({}, {"$pull": {"routine_ids": occurrence_id}})
-        return res.deleted_count > 0
+        if res.modified_count > 0 and date_str:
+            await rating_service.sync_daily_routine_bonus(date_str)
+        return res.modified_count > 0
 
     async def check_routine_adherence(self, date_str: str) -> Tuple[bool, List[str]]:
-        """
-        Adherence summary: returns (all_completed: bool, missed_routine_titles: List[str]).
-        """
-        cursor = self.db.routine_occurrences.find({"date_str": date_str})
+        cursor = self.db.routine_occurrences.find({"date_str": date_str, "deleted_at": None})
         missed = []
         async for doc in cursor:
             occ = RoutineOccurrenceModel(**doc)
@@ -415,19 +728,26 @@ class TaskService:
         return all_completed, missed
 
     async def check_all_routines_skipped(self, date_str: str) -> Tuple[bool, int, int]:
-        """
-        Exact Rule Evaluation (Spec Principle 9):
-        Were ALL configured routine tasks skipped for this day?
-        Returns: (all_skipped: bool, total_count: int, completed_count: int).
-        Only triggers violation if total_count > 0 AND completed_count == 0.
-        """
-        cursor = self.db.routine_occurrences.find({"date_str": date_str})
+        cursor = self.db.routine_occurrences.find({"date_str": date_str, "deleted_at": None})
         total = 0
         completed = 0
         async for doc in cursor:
             total += 1
             if doc.get("is_completed"):
                 completed += 1
+
+        # Also count Routine-tier tasks scheduled for this date if any exist
+        try:
+            d = cal.parse_date(date_str)
+            _, period_id = cal.get_period_for_day(d)
+            day_tasks = await self.get_tasks_for_day(date_str)
+            for t in day_tasks:
+                if t.period_id == period_id and (t.tier or "").lower() == "routine":
+                    total += 1
+                    if t.status == "Done":
+                        completed += 1
+        except Exception:
+            pass
 
         all_skipped = (total > 0 and completed == 0)
         return all_skipped, total, completed

@@ -22,6 +22,9 @@ from app.routes import (
     feedback,
     lemon,
     lifecycle,
+    settings as settings_route,
+    rating,
+    sync,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -85,6 +88,9 @@ app.include_router(accountability.router)
 app.include_router(feedback.router)
 app.include_router(lemon.router)
 app.include_router(lifecycle.router)
+app.include_router(settings_route.router)
+app.include_router(rating.router)
+app.include_router(sync.router)
 
 
 @app.get("/")

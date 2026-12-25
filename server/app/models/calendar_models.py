@@ -2,7 +2,7 @@
 Calendar domain models for Cherry.
 Hierarchy: Day -> Quarter -> Season -> Verse
 """
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Dict
 from pydantic import BaseModel, Field
 from datetime import datetime
 
@@ -24,6 +24,12 @@ class SeasonModel(BaseModel):
     verse_id: str
     quarter_ids: List[str] = Field(default_factory=list)  # exactly 4
     surplus_id: Optional[str] = None  # None if month has 28 days
+    scale_min: float = 0.0
+    scale_max: float = 100.0
+    start_rating: Optional[float] = None
+    end_rating: Optional[float] = None
+    end_percent: Optional[float] = None
+    end_tier: Optional[str] = None
     status: Literal["active", "closed"] = "active"
     created_at: datetime = Field(default_factory=datetime.utcnow)
     closed_at: Optional[datetime] = None
@@ -39,8 +45,21 @@ class QuarterModel(BaseModel):
     day_ids: List[str] = Field(default_factory=list)  # exactly 7 days
     plan_version: int = 1
     active_plan_id: Optional[str] = None
+    scale_min: float = 0.0
+    scale_max: float = 100.0
+    initial_keys: int = 3
     remaining_keys: int = 3
+    jp_limit: float = 50.0
     total_violations: int = 0
+    start_rating: Optional[float] = None
+    end_rating: Optional[float] = None
+    end_percent: Optional[float] = None
+    end_tier: Optional[str] = None
+    notes: str = ""
+    summary_notes: str = ""
+    day1_routines_initialized: bool = False
+    field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
+    deleted_at: Optional[datetime] = None
     status: Literal["active", "closed"] = "active"
     created_at: datetime = Field(default_factory=datetime.utcnow)
     closed_at: Optional[datetime] = None
@@ -53,6 +72,21 @@ class SurplusPeriodModel(BaseModel):
     start_date: str  # e.g. "2026-11-29"
     end_date: str    # e.g. "2026-11-30"
     day_ids: List[str] = Field(default_factory=list)  # days 29..end
+    scale_min: float = 0.0
+    scale_max: float = 100.0
+    initial_keys: int = 1
+    remaining_keys: int = 1
+    jp_limit: float = 20.0
+    total_violations: int = 0
+    start_rating: Optional[float] = None
+    end_rating: Optional[float] = None
+    end_percent: Optional[float] = None
+    end_tier: Optional[str] = None
+    notes: str = ""
+    summary_notes: str = ""
+    day1_routines_initialized: bool = False
+    field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
+    deleted_at: Optional[datetime] = None
     status: Literal["active", "closed"] = "active"
     created_at: datetime = Field(default_factory=datetime.utcnow)
     closed_at: Optional[datetime] = None
@@ -67,6 +101,12 @@ class DayModel(BaseModel):
     status: Literal["active", "closed"] = "active"
     is_bad_day: bool = False
     bad_day_reasons: List[str] = Field(default_factory=list)
+    app_opened: bool = False
+    app_opened_sources: List[str] = Field(default_factory=list)
+    end_rating: Optional[float] = None
+    end_percent: Optional[float] = None
+    end_tier: Optional[str] = None
+    settled_at: Optional[datetime] = None
     todo_ids: List[str] = Field(default_factory=list)
     routine_ids: List[str] = Field(default_factory=list)
     focus_session_ids: List[str] = Field(default_factory=list)

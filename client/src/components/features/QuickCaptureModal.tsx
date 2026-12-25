@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { X, CheckSquare, Utensils, AlertTriangle, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, CheckSquare, Utensils, AlertTriangle, ArrowRight, KeyRound } from 'lucide-react';
 import { useEcosystem, type QuickCaptureTab } from '../../context/EcosystemContext';
 import { useToast } from '../ui/ToastProvider';
 import { useTheme } from '../ui/ThemeProvider';
 import { api } from '../../lib/api';
-import { playEnter, playFailed, playScroll } from '../../lib/sound';
+import { playEnter, playBack, playFailed, playScroll } from '../../lib/sound';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
+import { Rule } from '../../types';
 
 export const QuickCaptureModal: React.FC = () => {
   const {
@@ -17,6 +18,8 @@ export const QuickCaptureModal: React.FC = () => {
     activePeriodType,
     todayStr,
     junkPoints,
+    junkPointLimit,
+    periodAccountability,
     bumpWorkspaceRevision,
   } = useEcosystem();
 
@@ -39,23 +42,50 @@ export const QuickCaptureModal: React.FC = () => {
     },
   });
 
-  // Sync internal activeTab with context whenever quickCaptureTab changes
-  React.useEffect(() => {
+  useEffect(() => {
     setActiveTab(quickCaptureTab);
   }, [quickCaptureTab]);
 
-  // Form states
+  // Task quick capture state
   const [taskTitle, setTaskTitle] = useState('');
   const [taskPriority, setTaskPriority] = useState<string>('P2');
+
+  // 4-field JP form state (no presets)
   const [foodItem, setFoodItem] = useState('');
-  const [jpValue, setJpValue] = useState<string>('5');
-  const [ruleId, setRuleId] = useState('rule-no-games');
+  const [baseScore, setBaseScore] = useState<string>('5');
+  const [modifiers, setModifiers] = useState<string>('0');
+  const [servings, setServings] = useState<string>('1');
+  const [jpNotes, setJpNotes] = useState('');
+
+  // Violation state
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [ruleId, setRuleId] = useState('no_games');
   const [violationEvidence, setViolationEvidence] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!isQuickCaptureOpen) return;
+    api
+      .getSettingsRules(false)
+      .then((list) => {
+        setRules(list || []);
+        if (list && list.length > 0 && !list.some((r) => r.rule_id === ruleId)) {
+          setRuleId(list[0].rule_id);
+        }
+      })
+      .catch(() => {});
+  }, [isQuickCaptureOpen]);
+
   if (!isQuickCaptureOpen) return null;
 
-  const remainingJp = Math.max(0, 50 - junkPoints);
+  const remainingJp = Math.max(0, Math.round((junkPointLimit - junkPoints) * 100) / 100);
+  const remainingKeys = periodAccountability?.remaining_keys ?? 3;
+
+  const parsedBase = parseFloat(baseScore) || 0;
+  const parsedMods = parseFloat(modifiers) || 0;
+  const parsedServings = parseFloat(servings) || 0;
+  const previewJp = Math.round(Math.max(0, (parsedBase + parsedMods) * parsedServings) * 100) / 100;
+  const willExceedLimit = junkPoints + previewJp > junkPointLimit;
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,28 +131,48 @@ export const QuickCaptureModal: React.FC = () => {
   const handleLogDiet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!foodItem.trim()) return;
-    const numJp = parseFloat(jpValue);
-    if (isNaN(numJp) || numJp <= 0) {
-      toast('error', 'Please enter a valid JP value greater than 0');
+    if (isNaN(parsedBase) || parsedBase < 0 || parsedBase > 10) {
+      toast('error', 'Base Score must be between 0 and 10.');
+      return;
+    }
+    if (isNaN(parsedServings) || parsedServings <= 0) {
+      toast('error', 'Servings must be greater than 0.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      await api.addJunkPoint({
+      const res = await api.addJunkPoint({
         food_item: foodItem.trim(),
-        jp_value: numJp,
+        base_score: parsedBase,
+        modifiers: parsedMods,
+        servings: parsedServings,
         date_str: todayStr,
         period_id: activeQuarterId,
+        notes: jpNotes.trim(),
       });
       playEnter();
-      toast('success', `Logged ${foodItem.trim()} (+${numJp} JP)`);
+      const loggedJp = res?.entry?.jp_value ?? previewJp;
+      if (res?.entry?.exceeded_limit) {
+        toast(
+          'error',
+          remainingKeys > 0
+            ? `Logged ${foodItem.trim()} (+${loggedJp} JP). Exceeded ${junkPointLimit} JP limit — 1 QK spent.`
+            : `Logged ${foodItem.trim()} (+${loggedJp} JP). 0 QKs left — -5% rating penalty applied.`
+        );
+      } else {
+        toast('success', `Logged ${foodItem.trim()} (+${loggedJp} JP)`);
+      }
       bumpWorkspaceRevision();
       setFoodItem('');
+      setBaseScore('5');
+      setModifiers('0');
+      setServings('1');
+      setJpNotes('');
       closeQuickCapture();
     } catch (err: any) {
       playFailed();
-      toast('error', err.message || 'Failed to log diet');
+      toast('error', err.message || 'Failed to log JP entry');
     } finally {
       setIsSubmitting(false);
     }
@@ -132,20 +182,22 @@ export const QuickCaptureModal: React.FC = () => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      const ruleNames: Record<string, string> = {
-        'rule-no-games': 'No video games on focus days',
-        'rule-50-jp': 'Exceeded 50 Junk Points limit',
-        'rule-routines': 'Skipped all routine tasks',
-      };
-      await api.recordViolation({
+      const matched = rules.find((r) => r.rule_id === ruleId);
+      const res = await api.recordViolation({
         rule_id: ruleId,
-        rule_name: ruleNames[ruleId] || ruleId,
+        rule_name: matched?.name || ruleId,
         evidence: violationEvidence.trim() || 'Logged via Quick Capture',
         date_str: todayStr,
         period_id: activeQuarterId,
       });
       playEnter();
-      toast('success', 'Recorded rule violation');
+      if (res.qk_spent && res.qk_spent > 0) {
+        toast('info', `Recorded violation "${res.rule_name}" — 1 Quarter Key spent.`);
+      } else if (res.rating_penalty && res.rating_penalty > 0) {
+        toast('error', `Recorded violation "${res.rule_name}" (0 QKs left: -${res.rating_penalty} pts).`);
+      } else {
+        toast('info', `Recorded violation "${res.rule_name}".`);
+      }
       bumpWorkspaceRevision();
       setViolationEvidence('');
       closeQuickCapture();
@@ -160,7 +212,10 @@ export const QuickCaptureModal: React.FC = () => {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 animate-fade-in"
-      onClick={closeQuickCapture}
+      onClick={() => {
+        playBack();
+        closeQuickCapture();
+      }}
     >
       <div
         className="w-full max-w-md rounded-xl bg-white dark:bg-[#181816] border border-stone-200 dark:border-[#2C2C29] p-5 shadow-2xl animate-scale-in"
@@ -211,7 +266,7 @@ export const QuickCaptureModal: React.FC = () => {
               }`}
             >
               <Utensils className="h-3.5 w-3.5" />
-              <span>Diet / JP</span>
+              <span>Junk Points</span>
             </button>
 
             <button
@@ -235,7 +290,10 @@ export const QuickCaptureModal: React.FC = () => {
 
           <button
             type="button"
-            onClick={closeQuickCapture}
+            onClick={() => {
+              playBack();
+              closeQuickCapture();
+            }}
             className="h-7 w-7 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
           >
             <X className="h-4 w-4" />
@@ -246,7 +304,7 @@ export const QuickCaptureModal: React.FC = () => {
         {activeTab === 'task' && (
           <form onSubmit={handleCreateTask} className="mt-4 space-y-4">
             <div>
-              <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
                 Task Title
               </label>
               <input
@@ -261,7 +319,7 @@ export const QuickCaptureModal: React.FC = () => {
 
             <div className="flex items-center justify-between gap-3">
               <div>
-                <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
                   Priority
                 </label>
                 <div className="flex items-center gap-1">
@@ -283,7 +341,7 @@ export const QuickCaptureModal: React.FC = () => {
               </div>
 
               <div className="text-right">
-                <span className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
                   Target Period
                 </span>
                 <span className="inline-block px-2.5 py-1 rounded-xl text-xs font-mono font-semibold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
@@ -306,14 +364,14 @@ export const QuickCaptureModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={closeQuickCapture}
-                  className="px-3.5 py-2 rounded-2xl text-xs font-semibold text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition"
+                  className="btn-secondary h-8 px-3.5"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={!taskTitle.trim() || isSubmitting}
-                  className="px-4 py-2 rounded-2xl text-xs font-bold bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-xs hover:opacity-90 disabled:opacity-40 transition"
+                  className="btn-primary h-8 px-4"
                 >
                   {isSubmitting ? 'Adding...' : 'Add Task'}
                 </button>
@@ -322,98 +380,170 @@ export const QuickCaptureModal: React.FC = () => {
           </form>
         )}
 
-        {/* Tab 2: Diet / Junk Points Quick Capture */}
+        {/* Tab 2: 4-Field Junk Points Capture */}
         {activeTab === 'diet' && (
-          <form onSubmit={handleLogDiet} className="mt-4 space-y-4">
-            <div className="flex items-center justify-between p-3 rounded-2xl bg-amber-500/10 dark:bg-amber-400/10 border border-amber-500/20 text-xs">
-              <span className="font-medium text-amber-800 dark:text-amber-300">
-                Period Budget: 50 JP
+          <form onSubmit={handleLogDiet} className="mt-4 space-y-3.5">
+            <div
+              className={`flex items-center justify-between p-3 rounded-lg border text-xs ${
+                junkPoints > junkPointLimit
+                  ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              <span className="font-medium">
+                {activeQuarterId} Budget: {junkPointLimit} JP
               </span>
-              <span className="font-bold font-mono text-amber-900 dark:text-amber-200">
-                {remainingJp} JP Remaining
+              <span className="font-bold font-mono">
+                {junkPoints} / {junkPointLimit} ({remainingJp} left)
               </span>
             </div>
 
             <div>
-              <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Food Item
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                Item
               </label>
               <input
                 type="text"
                 autoFocus
                 value={foodItem}
                 onChange={(e) => setFoodItem(e.target.value)}
-                placeholder="e.g. Samosa, Soda, Biscuit"
-                className="box-input w-full h-10 px-3.5 rounded-lg text-sm font-medium focus:outline-none focus:border-cherry-flesh"
+                placeholder="e.g. Loaded Fries, Soda, Pizza..."
+                className="box-input w-full h-9 px-3 rounded-lg text-sm font-medium focus:outline-none focus:border-cherry-flesh"
               />
             </div>
 
-            <div>
-              <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Junk Points Value (Numeric)
-              </label>
-              <div className="flex items-center gap-2">
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                  Base Score (0–10)
+                </label>
                 <input
                   type="number"
-                  min="0.5"
+                  min="0"
+                  max="10"
                   step="0.5"
-                  value={jpValue}
-                  onChange={(e) => setJpValue(e.target.value)}
-                  className="box-input w-24 h-10 px-3.5 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
+                  value={baseScore}
+                  onChange={(e) => setBaseScore(e.target.value)}
+                  className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
                 />
-                <span className="text-xs text-stone-500 dark:text-stone-400">
-                  Enter exact agreed JP cost for this food item.
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                  Modifiers (+N)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={modifiers}
+                  onChange={(e) => setModifiers(e.target.value)}
+                  className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                  Servings (×N)
+                </label>
+                <input
+                  type="number"
+                  min="0.25"
+                  step="0.25"
+                  value={servings}
+                  onChange={(e) => setServings(e.target.value)}
+                  className="box-input w-full h-9 px-3 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-cherry-flesh"
+                />
+              </div>
+            </div>
+
+            <div className="box-card rounded-lg px-3 py-2 flex items-center justify-between text-xs">
+              <span className="text-stone-500 dark:text-stone-400 font-mono">
+                ({parsedBase} + {parsedMods}) × {parsedServings}
+              </span>
+              <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
+                = {previewJp} JP
+              </span>
+            </div>
+
+            {willExceedLimit && previewJp > 0 && (
+              <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {remainingKeys > 0
+                    ? `Exceeds period limit — logs a violation & spends 1 QK (${remainingKeys} left).`
+                    : 'Exceeds limit with 0 QKs left — deducts -5% rating.'}
                 </span>
               </div>
+            )}
+
+            <div>
+              <input
+                type="text"
+                value={jpNotes}
+                onChange={(e) => setJpNotes(e.target.value)}
+                placeholder="Optional note (extra salty, sugary, colors...)"
+                className="box-input w-full h-8 px-3 rounded-lg text-xs focus:outline-none focus:border-cherry-flesh"
+              />
             </div>
 
             <div className="pt-2 flex items-center justify-end gap-2 border-t border-black/5 dark:border-white/10">
               <button
                 type="button"
                 onClick={closeQuickCapture}
-                className="px-3.5 py-2 rounded-2xl text-xs font-semibold text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition"
+                className="btn-secondary h-8 px-3.5"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={!foodItem.trim() || isSubmitting}
-                className="px-4 py-2 rounded-2xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs disabled:opacity-40 transition"
+                className="h-8 px-4 rounded-full text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-45 transition-colors"
               >
-                {isSubmitting ? 'Logging...' : 'Log Food (+JP)'}
+                {isSubmitting ? 'Logging...' : `Log +${previewJp} JP`}
               </button>
             </div>
           </form>
         )}
 
-        {/* Tab 3: Personal Rule Violation Quick Capture */}
+        {/* Tab 3: Violation / Bad Habit Capture */}
         {activeTab === 'violation' && (
           <form onSubmit={handleRecordViolation} className="mt-4 space-y-4">
+            <div className="flex items-center justify-between p-3 rounded-lg bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29] text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-stone-700 dark:text-stone-300">
+                <KeyRound className="h-3.5 w-3.5 text-cherry-flesh" />
+                <span>Quarter Keys Remaining</span>
+              </span>
+              <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
+                {remainingKeys} {remainingKeys > 0 ? '(Shield active)' : '(0 left: -5% rating)'}
+              </span>
+            </div>
+
             <div>
-              <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Personal Rule Violated
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                Rule / Bad Habit Violated
               </label>
               <select
                 value={ruleId}
                 onChange={(e) => setRuleId(e.target.value)}
                 className="box-input w-full h-10 px-3 rounded-lg text-xs font-medium focus:outline-none focus:border-cherry-flesh"
               >
-                <option value="rule-no-games">No video games on focus days</option>
-                <option value="rule-50-jp">Exceeded 50 Junk Points limit</option>
-                <option value="rule-routines">Skipped all routine tasks</option>
-                <option value="custom">Other personal rule infraction</option>
+                {rules.map((r) => (
+                  <option key={r.rule_id} value={r.rule_id}>
+                    {r.name}
+                  </option>
+                ))}
+                <option value="custom">Other unproductive habit / rule breach</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-2xs font-bold uppercase tracking-wider text-stone-400 mb-1">
-                Evidence / Note (Optional)
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-400 mb-1">
+                Evidence / What happened
               </label>
               <textarea
                 rows={2}
                 value={violationEvidence}
                 onChange={(e) => setViolationEvidence(e.target.value)}
-                placeholder="What happened? Brief honest reflection..."
+                placeholder="e.g. Watched a movie, broke No Games..."
                 className="box-input w-full p-3 rounded-lg text-xs font-medium focus:outline-none focus:border-cherry-flesh"
               />
             </div>
@@ -422,14 +552,14 @@ export const QuickCaptureModal: React.FC = () => {
               <button
                 type="button"
                 onClick={closeQuickCapture}
-                className="px-3.5 py-2 rounded-2xl text-xs font-semibold text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition"
+                className="btn-secondary h-8 px-3.5"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-2xl text-xs font-bold bg-cherry-flesh hover:bg-cherry-700 text-white shadow-xs disabled:opacity-40 transition"
+                className="btn-primary h-8 px-4"
               >
                 {isSubmitting ? 'Recording...' : 'Record Violation'}
               </button>

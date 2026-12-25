@@ -90,9 +90,21 @@ class DatabaseManager:
             await target_db.quarter_key_ledger.create_index([("quarter_id", ASCENDING)])
             await target_db.junk_point_ledger.create_index([("entry_id", ASCENDING)], unique=True)
             await target_db.junk_point_ledger.create_index([("date_str", ASCENDING)])
+            await target_db.junk_point_ledger.create_index([("period_id", ASCENDING)])
             await target_db.violations.create_index([("violation_id", ASCENDING)], unique=True)
+            await target_db.violations.create_index([("period_id", ASCENDING)])
             await target_db.rules.create_index([("rule_id", ASCENDING)], unique=True)
             await target_db.food_jp_mappings.create_index([("food_name", ASCENDING)], unique=True)
+
+            # Settings, Profile & Rating Engine
+            await target_db.app_settings.create_index([("settings_id", ASCENDING)], unique=True)
+            await target_db.profile_state.create_index([("profile_id", ASCENDING)], unique=True)
+            await target_db.rating_events.create_index([("event_id", ASCENDING)], unique=True)
+            await target_db.rating_events.create_index([("date_str", ASCENDING)])
+            await target_db.rating_events.create_index([("period_id", ASCENDING)])
+            await target_db.daily_rating_snapshots.create_index([("date_str", ASCENDING)], unique=True)
+            await target_db.daily_rating_snapshots.create_index([("period_id", ASCENDING)])
+            await target_db.app_opens.create_index([("date_str", ASCENDING)], unique=True)
 
             # Focus & Pomodoro
             await target_db.pomodoro_sessions.create_index([("session_id", ASCENDING)], unique=True)
@@ -115,6 +127,10 @@ class DatabaseManager:
             # Notifications
             await target_db.notifications.create_index([("notification_id", ASCENDING)], unique=True)
             await target_db.notifications.create_index([("target_date", ASCENDING)])
+
+            # Offline Sync Operations Ledger (idempotent retry protection)
+            await target_db.sync_ops.create_index([("op_id", ASCENDING)], unique=True)
+            await target_db.sync_ops.create_index([("processed_at", ASCENDING)])
 
             logger.info("MongoDB indexes verified successfully.")
         except Exception as e:

@@ -3,7 +3,7 @@ Task, Goal, and Routine models for Cherry.
 Conforms strictly to the 3-status Kanban model ("Not started", "In progress", "Done")
 and the Quarter System Master Spec.
 """
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Dict
 from pydantic import BaseModel, Field
 from datetime import datetime
 import uuid
@@ -13,6 +13,7 @@ KanbanStatus = Literal["Not started", "In progress", "Done"]
 PeriodType = Literal["Q1", "Q2", "Q3", "Q4", "SURPLUS"]
 TaskCategory = Literal["ROUTINE", "MUST", "SHOULD"]
 TaskStatus = KanbanStatus  # Backward compatibility alias
+RoutineCarryStatus = Literal["day1_pending", "kept"]
 
 
 class Subtask(BaseModel):
@@ -21,7 +22,11 @@ class Subtask(BaseModel):
     is_completed: bool = False
     start_day: int = 1
     end_day: int = 7
+    scheduled_days: Optional[List[int]] = None
+    selected_days: Optional[List[int]] = None
     completed_at: Optional[datetime] = None
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    deleted_at: Optional[datetime] = None
 
 
 class TaskModel(BaseModel):
@@ -41,6 +46,11 @@ class TaskModel(BaseModel):
     end_day: Optional[int] = None
     scheduled_days: Optional[List[int]] = None
     subtasks: List[Subtask] = Field(default_factory=list)
+    routine_carry_status: Optional[RoutineCarryStatus] = None
+    source_routine_id: Optional[str] = None
+    settled_missed_on: Optional[str] = None  # YYYY-MM-DD when expiration penalty was applied
+    field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
+    deleted_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
     completed_at: Optional[datetime] = None
@@ -65,7 +75,10 @@ class RoutineDefinitionModel(BaseModel):
     days_of_week: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
     scheduled_dates: List[str] = Field(default_factory=list)
     is_active: bool = True
+    field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
+    deleted_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
 class RoutineOccurrenceModel(BaseModel):
@@ -77,3 +90,6 @@ class RoutineOccurrenceModel(BaseModel):
     completed_at: Optional[datetime] = None
     missed: bool = False
     notes: Optional[str] = None
+    field_timestamps: Dict[str, datetime] = Field(default_factory=dict)
+    deleted_at: Optional[datetime] = None
+    updated_at: datetime = Field(default_factory=datetime.utcnow)

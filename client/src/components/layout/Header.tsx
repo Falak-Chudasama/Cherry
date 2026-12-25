@@ -1,8 +1,8 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Moon, Sun, HelpCircle } from 'lucide-react';
+import { Moon, Sun, HelpCircle, Settings } from 'lucide-react';
 import { useTheme } from '../ui/ThemeProvider';
 import { useEcosystem } from '../../context/EcosystemContext';
-import { playPageNav } from '../../lib/sound';
+import { playPageNav, playEnter } from '../../lib/sound';
 import { NAV_ROUTES, normalizeNavPath } from '../../lib/routes';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 
@@ -14,7 +14,7 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const { activePeriodType } = useEcosystem();
+  const { activePeriodType, openSettings } = useEcosystem();
 
   const activePath = normalizeNavPath(location.pathname);
 
@@ -102,6 +102,19 @@ export function Header({ onOpenShortcuts }: HeaderProps) {
 
         {/* Right: Utility Controls */}
         <div className="justify-self-end flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              playEnter();
+              openSettings();
+            }}
+            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
+            aria-label="Settings"
+            title="Settings & Rules"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+
           {onOpenShortcuts && (
             <button
               type="button"

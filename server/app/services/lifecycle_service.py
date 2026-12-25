@@ -21,6 +21,7 @@ from app.services.accountability_service import accountability_service
 from app.services.focus_service import focus_service
 from app.services.feedback_service import feedback_service
 from app.services.plan_service import plan_service
+from app.services.rating_service import rating_service
 from app.models.lifecycle_models import LifecycleJobModel, LifecycleStatus, LifecycleOpType, NotificationModel
 
 logger = logging.getLogger(__name__)
@@ -88,10 +89,13 @@ class LifecycleService:
         # 1. Recover active Pomodoro sessions across restart
         await focus_service.reconcile_active_sessions_on_startup()
 
-        # 2. Ensure current hierarchy exists for today
+        # 2. Ensure current hierarchy & profile epoch exist for today
+        await rating_service.get_or_init_profile(epoch_date=today_str)
         await calendar_service.ensure_verse_exists(today.year)
         await calendar_service.ensure_season_exists(today.year, today.month)
         await calendar_service.ensure_day_exists(today)
+        _, today_period_id = cal.get_period_for_day(today)
+        await task_service.ensure_day1_routine_carryover(today_period_id)
 
         # 3. Find historical anchor date (earliest recorded day or default to start of current month)
         earliest_day = await self.db.days.find_one({}, sort=[("date_str", 1)])
@@ -238,6 +242,10 @@ class LifecycleService:
                     )
                     logger.info(f"Verse {verse_id} closed at year end.")
 
+        # 9. Settle daily rating & period transitions if this date is strictly in the past
+        if target_d < cal.today_local():
+            await rating_service.settle_day(target_d)
+
     # --- Job Execution Handlers ---
 
     async def _execute_feedback_job(self, job: LifecycleJobModel) -> None:
@@ -275,16 +283,11 @@ class LifecycleService:
         target_str = job.calendar_date
 
         try:
-            # Check routine adherence
-            routines_ok, missed_routines = await task_service.check_routine_adherence(target_str)
+            # Bad Day rule: ALL configured routine tasks undone
+            all_skipped, total_routines, _ = await task_service.check_all_routines_skipped(target_str)
             bad_day_reasons = []
-            if not routines_ok:
-                bad_day_reasons.append(f"Missed scheduled routine(s): {', '.join(missed_routines)}")
-
-            # Check Junk Points limit
-            jp_total = await accountability_service.get_daily_junk_points_total(target_str)
-            if jp_total > settings.JUNK_POINT_LIMIT:
-                bad_day_reasons.append(f"Exceeded Junk Point limit: {jp_total} JP (limit {settings.JUNK_POINT_LIMIT})")
+            if all_skipped and total_routines > 0:
+                bad_day_reasons.append(f"All {total_routines} routine task(s) left undone")
 
             is_bad = len(bad_day_reasons) > 0
 
@@ -373,16 +376,20 @@ class LifecycleService:
                 actions_taken.append(f"executed_closure:{today_str}")
 
         # 2. 00:00 Transition & Hierarchy Assurance
+        await rating_service.get_or_init_profile(epoch_date=today_str)
         await calendar_service.ensure_verse_exists(today_d.year)
         await calendar_service.ensure_season_exists(today_d.year, today_d.month)
         await calendar_service.ensure_day_exists(today_d)
+        _, today_period_id = cal.get_period_for_day(today_d)
+        await task_service.ensure_day1_routine_carryover(today_period_id)
         await task_service.generate_routine_occurrences_for_day(today_d)
 
-        # Check yesterday's closure if not already closed
+        # Check yesterday's closure & rating settlement if not already completed
         yesterday_d = today_d - timedelta(days=1)
         yesterday_str = cal.format_date(yesterday_d)
         yesterday_doc = await self.db.days.find_one({"date_str": yesterday_str})
-        if yesterday_doc and yesterday_doc.get("status") != "closed":
+        yesterday_snap = await self.db.daily_rating_snapshots.find_one({"date_str": yesterday_str})
+        if (yesterday_doc and yesterday_doc.get("status") != "closed") or (yesterday_doc and not yesterday_snap):
             await self._catch_up_date(yesterday_d)
             actions_taken.append(f"catch_up_yesterday:{yesterday_str}")
 

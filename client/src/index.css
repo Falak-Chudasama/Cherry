@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* --- Local Font Definitions (Host Grotesk & Unbounded) --- */
+/* --- Local Font Definitions (Host Grotesk & Newsreader) --- */
 
 @font-face {
   font-family: 'Host Grotesk';
@@ -21,10 +21,18 @@
 }
 
 @font-face {
-  font-family: 'Unbounded';
-  src: url('/fonts/Unbounded/Unbounded-VariableFont_wght.ttf') format('truetype-variations');
-  font-weight: 200 900;
+  font-family: 'Newsreader';
+  src: url('/fonts/Newsreader/Newsreader-VariableFont_opsz,wght.ttf') format('truetype-variations');
+  font-weight: 200 800;
   font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Newsreader';
+  src: url('/fonts/Newsreader/Newsreader-Italic-VariableFont_opsz,wght.ttf') format('truetype-variations');
+  font-weight: 200 800;
+  font-style: italic;
   font-display: swap;
 }
 
@@ -60,10 +68,10 @@
     overflow-x: hidden;
   }
 
-  /* Unbounded is strictly display-only for brand wordmarks and prominent hero typography */
+  /* Newsreader display styling for brand wordmarks and prominent hero typography */
   .font-display {
-    font-family: 'Unbounded', sans-serif;
-    letter-spacing: -0.03em;
+    font-family: 'Newsreader', Georgia, serif;
+    letter-spacing: -0.025em;
   }
 
   button, input, select, textarea {

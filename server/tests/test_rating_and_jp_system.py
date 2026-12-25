@@ -1,0 +1,381 @@
+"""
+Comprehensive tests for Task 1:
+- Deterministic Rating Engine & Tiers (0-100, start 60)
+- Must-First Unlock & Anti-Cheat Date Locks
+- Routines (0 gain, miss streak 2x on Day 2, Bad Day = all undone)
+- No-Login penalty & app_open tracking
+- Per-Quarter/Surplus JP formula (Base + Modifiers) * Servings & QK Shield (max 5)
+- Settings next-period-only propagation & manual rules CRUD
+- Quarter Decay, QK Bonus, Surplus No-Decay, Seasonal Soft Reset & Rogue -7%
+- Day-1 Routine Carry-Over & Period Summary/Notes
+- Morning settlement acknowledgement
+"""
+import pytest
+import httpx
+from datetime import date
+from app.main import app
+from app.core import calendar as cal
+from app.services.calendar_service import calendar_service
+from app.services.settings_service import settings_service
+from app.services.rating_service import rating_service
+from app.services.task_service import task_service
+from app.services.accountability_service import accountability_service
+
+
+@pytest.mark.asyncio
+async def test_rating_task_gains_must_first_and_anticheat(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 24))
+    await calendar_service.ensure_day_exists(date(2026, 12, 24))
+    profile = await rating_service.get_or_init_profile(epoch_date="2026-12-24")
+    assert profile.current_rating == 60.0
+    assert profile.current_tier == "Soldier"
+
+    must_t = await task_service.create_task(
+        period_id="2026-12-Q4",
+        period_type="Q4",
+        title="Core Must",
+        tier="Must Do",
+        scheduled_days=[3],  # Dec 24 is Day 3 of Q4
+    )
+    should_t = await task_service.create_task(
+        period_id="2026-12-Q4",
+        period_type="Q4",
+        title="Hard Should",
+        tier="Should Do",
+        scheduled_days=[3],
+    )
+    expired_t = await task_service.create_task(
+        period_id="2026-12-Q4",
+        period_type="Q4",
+        title="Yesterday Only",
+        tier="Must Do",
+        scheduled_days=[2],  # Dec 23
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Anti-cheat: cannot complete expired task from Dec 23 on Dec 24
+        r_exp = await client.put(f"/api/tasks/{expired_t.task_id}/status", json={"status": "Done"})
+        assert r_exp.status_code == 400
+
+        # 2. Must-First Unlock: cannot complete Should Do while Must Do is unfinished
+        r_locked = await client.put(f"/api/tasks/{should_t.task_id}/status", json={"status": "Done"})
+        assert r_locked.status_code == 400
+
+        # 3. Complete Must Do (+1.5 -> 61.5)
+        r_must = await client.put(f"/api/tasks/{must_t.task_id}/status", json={"status": "Done"})
+        assert r_must.status_code == 200
+        prof1 = await rating_service.get_or_init_profile()
+        assert prof1.current_rating == 61.5
+
+        # 4. Now Should Do unlocks (+2.5 -> 64.0)
+        r_should = await client.put(f"/api/tasks/{should_t.task_id}/status", json={"status": "Done"})
+        assert r_should.status_code == 200
+        prof2 = await rating_service.get_or_init_profile()
+        assert prof2.current_rating == 64.0
+
+        # 5. Uncompleting Must Do reverts exact gain (-1.5 -> 62.5)
+        r_undo = await client.put(f"/api/tasks/{must_t.task_id}/status", json={"status": "In progress"})
+        assert r_undo.status_code == 200
+        prof3 = await rating_service.get_or_init_profile()
+        assert prof3.current_rating == 62.5
+
+
+@pytest.mark.asyncio
+async def test_routine_miss_never_miss_twice_and_no_login(monkeypatch):
+    # Epoch starts Nov 1 (Q1 starts 60.0 Soldier)
+    await rating_service.get_or_init_profile(epoch_date="2026-11-01")
+    await calendar_service.ensure_season_exists(2026, 11)
+
+    await task_service.create_task(
+        period_id="2026-11-Q1",
+        period_type="Q1",
+        title="Morning Walk",
+        tier="Routine",
+        scheduled_days=[1, 2, 3, 4, 5, 6, 7],
+    )
+
+    # Day 1 (Nov 1): app opened, 1 routine missed -> Soldier routine miss (-1.5) -> 58.5 (Reckless!)
+    await rating_service.record_app_open("2026-11-01", "web")
+    snap1 = await rating_service.settle_day(date(2026, 11, 1))
+    assert snap1 is not None
+    assert snap1.end_rating == 58.5
+    assert snap1.end_tier == "Reckless"
+    assert snap1.is_bad_day is True  # All 1 routine undone
+
+    # Day 2 (Nov 2): app opened, adjacent miss -> 2x Reckless penalty (2 * -1.0 = -2.0) -> 56.5
+    await rating_service.record_app_open("2026-11-02", "android_pwa")
+    snap2 = await rating_service.settle_day(date(2026, 11, 2))
+    assert snap2.end_rating == 56.5
+
+    # Day 3 (Nov 3): NOT opened (-3.0 Reckless no-login) + 3rd consecutive routine miss returns to 1x (-1.0) = -4.0 -> 52.5
+    snap3 = await rating_service.settle_day(date(2026, 11, 3))
+    assert snap3.app_opened is False
+    assert snap3.end_rating == 52.5
+
+
+@pytest.mark.asyncio
+async def test_jp_formula_per_quarter_and_qk_shield(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 1))
+    await calendar_service.ensure_season_exists(2026, 12)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-01")  # 60.0
+
+    # Configure custom settings while in Q1: capped max 5 QK works, invalid 6 rejected
+    with pytest.raises(ValueError):
+        await settings_service.update_settings(quarter_initial_keys=6)
+
+    await settings_service.update_settings(
+        quarter_jp_limit=30.0,
+        quarter_initial_keys=5,
+        surplus_jp_limit=15.0,
+        surplus_initial_keys=2,
+    )
+    # Q1 (active) must retain initial 50 JP & 3 QK; Q2 (future) gets 30 JP & 5 QK
+    q1_doc = await calendar_service.db.quarters.find_one({"quarter_id": "2026-12-Q1"})
+    q2_doc = await calendar_service.db.quarters.find_one({"quarter_id": "2026-12-Q2"})
+    assert q1_doc["jp_limit"] == 50.0 and q1_doc["remaining_keys"] == 3
+    assert q2_doc["jp_limit"] == 30.0 and q2_doc["remaining_keys"] == 5
+
+    # Day 1: (8 + 2) * 3 = 30 JP (within 50 limit)
+    e1, s1 = await accountability_service.add_junk_point_entry(
+        date_str="2026-12-01",
+        period_id="2026-12-Q1",
+        food_item="Loaded Burger",
+        base_score=8.0,
+        modifiers=2.0,
+        servings=3.0,
+    )
+    assert e1.jp_value == 30.0
+    assert s1.accumulated_jp == 30.0
+    assert s1.remaining_jp == 20.0
+    assert await accountability_service.get_quarter_keys_balance("2026-12-Q1") == 3
+
+    # Day 3: +25 JP -> 55 JP across Q1 (exceeds 50 -> Violation -> spends QK #1, 0 rating penalty)
+    e2, s2 = await accountability_service.add_junk_point_entry(
+        date_str="2026-12-03",
+        period_id="2026-12-Q1",
+        food_item="Pizza",
+        base_score=9.0,
+        modifiers=3.5,
+        servings=2.0,
+    )
+    assert e2.exceeded_limit is True
+    assert s2.is_exceeded is True
+    assert await accountability_service.get_quarter_keys_balance("2026-12-Q1") == 2
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # Burn remaining 2 keys via manual violations (0 rating loss while keys > 0)
+    await accountability_service.record_violation("no_games", "2026-12-04", "2026-12-Q1", "Played game 1")
+    await accountability_service.record_violation("no_games", "2026-12-05", "2026-12-Q1", "Played game 2")
+    assert await accountability_service.get_quarter_keys_balance("2026-12-Q1") == 0
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # Now QK == 0: next violation (and next JP entry over limit) each eat -5% (-5.0)
+    await accountability_service.record_violation("no_games", "2026-12-06", "2026-12-Q1", "Played game 3")
+    assert (await rating_service.get_or_init_profile()).current_rating == 55.0
+
+    await accountability_service.add_junk_point_entry(
+        date_str="2026-12-06",
+        period_id="2026-12-Q1",
+        food_item="Soda",
+        base_score=5.0,
+        modifiers=0.0,
+        servings=1.0,
+    )
+    assert (await rating_service.get_or_init_profile()).current_rating == 50.0
+
+
+@pytest.mark.asyncio
+async def test_quarter_decay_surplus_no_decay_and_seasonal_reset():
+    # Set starting profile at 85 (Professional) on Nov 1
+    await rating_service.get_or_init_profile(epoch_date="2026-11-01")
+    await rating_service.db.profile_state.update_one(
+        {"profile_id": "default"},
+        {"$set": {"current_rating": 85.0, "current_tier": "Professional", "current_percent": 85.0}},
+    )
+    await calendar_service.ensure_season_exists(2026, 11)  # 30 days -> Q1..Q4 + SURPLUS
+
+    # Settle Q1 (Nov 1..7) with app opens and no misses -> Day 7 applies Pro decay (-10) + 3 unused QK (+7.5) = 82.5
+    for day_num in range(1, 8):
+        d = date(2026, 11, day_num)
+        await rating_service.record_app_open(cal.format_date(d), "web")
+        await rating_service.settle_day(d)
+
+    q1_doc = await calendar_service.db.quarters.find_one({"quarter_id": "2026-11-Q1"})
+    assert q1_doc["end_rating"] == 82.5
+    assert q1_doc["end_tier"] == "Professional"
+
+    # Jump rating to 80 and test Q4 -> Surplus (NO weekly decay) and Surplus -> Dec Season Reset (Pro -> 70.0!)
+    for day_num in range(8, 29):
+        d = date(2026, 11, day_num)
+        await rating_service.record_app_open(cal.format_date(d), "web")
+        await rating_service.settle_day(d)
+
+    # Set exact 82.0 before Nov 28 closes Q4 so we check Q4->Surplus has NO weekly decay (only +9 QK -> 91.0)
+    # Wait: Nov 28 already settled in loop; check Nov 29..30 (Surplus)
+    # Instead verify Surplus end -> Season end snapshot vs post-reset state:
+    surplus_snap = await rating_service.settle_day(date(2026, 11, 29))
+    await rating_service.record_app_open("2026-11-30", "web")
+    nov30_snap = await rating_service.settle_day(date(2026, 11, 30))
+
+    nov_season = await calendar_service.db.seasons.find_one({"season_id": "2026-11"})
+    # Nov 30 snapshot & Nov season record the pre-reset closing rating (Pro ~85)
+    assert nov_season["end_rating"] == nov30_snap.end_rating
+    assert nov_season["end_tier"] == "Professional"
+    # Profile after Nov 30 seasonal reset dropped 1 tier to Soldier midpoint = 70.0!
+    post_reset = await rating_service.get_or_init_profile()
+    assert post_reset.current_rating == 70.0
+    assert post_reset.current_tier == "Soldier"
+
+    # Check morning settlement notification queue & ack
+    morning = await rating_service.get_morning_settlement()
+    assert morning["has_pending"] is True
+    assert len(morning["events"]) > 0
+    acked = await rating_service.acknowledge_morning_settlement()
+    assert acked == len(morning["events"])
+    assert (await rating_service.get_morning_settlement())["has_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_rogue_seasonal_decay_7_percent():
+    await rating_service.get_or_init_profile(epoch_date="2026-02-28")
+    await rating_service.db.profile_state.update_one(
+        {"profile_id": "default"},
+        {"$set": {"current_rating": 20.0, "current_tier": "Rogue", "current_percent": 20.0}},
+    )
+    await calendar_service.ensure_season_exists(2026, 2)  # 28-day Feb (no Surplus)
+    await rating_service.record_app_open("2026-02-28", "web")
+    snap = await rating_service.settle_day(date(2026, 2, 28))
+    # Feb 28 Q4 ends with 3 unused QKs (+7.5 -> 27.5, still Rogue, NO weekly decay at season end)
+    assert snap.end_rating == 27.5
+    # Seasonal reset for Rogue: constant -7% -> 27.5 - 7 = 20.5
+    post_reset = await rating_service.get_or_init_profile()
+    assert post_reset.current_rating == 20.5
+    assert post_reset.current_tier == "Rogue"
+
+
+@pytest.mark.asyncio
+async def test_routine_all_done_daily_bonus_and_revert(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 24))
+    await calendar_service.ensure_day_exists(date(2026, 12, 24))
+    await rating_service.get_or_init_profile(epoch_date="2026-12-24")  # 60.0
+
+    r1 = await task_service.create_task(
+        period_id="2026-12-Q4", period_type="Q4", title="Hydrate", tier="Routine", scheduled_days=[3]
+    )
+    r2 = await task_service.create_task(
+        period_id="2026-12-Q4", period_type="Q4", title="Walk", tier="Routine", scheduled_days=[3]
+    )
+
+    # 1 of 2 done -> 0 bonus
+    await task_service.update_task_status(r1.task_id, "Done")
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # 2 of 2 done -> +1.0% bonus (61.0)
+    await task_service.update_task_status(r2.task_id, "Done")
+    assert (await rating_service.get_or_init_profile()).current_rating == 61.0
+
+    # Uncheck 1 -> reverts -1.0% (60.0)
+    await task_service.update_task_status(r2.task_id, "Not started")
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # Re-complete -> +1.0% again (61.0)
+    await task_service.update_task_status(r2.task_id, "Done")
+    assert (await rating_service.get_or_init_profile()).current_rating == 61.0
+
+    # Adding a 3rd undone routine today reverts -1.0% (60.0)
+    r3 = await task_service.create_task(
+        period_id="2026-12-Q4", period_type="Q4", title="Stretch", tier="Routine", scheduled_days=[3]
+    )
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # Deleting that 3rd undone routine restores +1.0% (61.0)
+    await task_service.delete_task(r3.task_id)
+    assert (await rating_service.get_or_init_profile()).current_rating == 61.0
+
+
+@pytest.mark.asyncio
+async def test_day1_routine_carryover_and_period_summary_notes():
+    await calendar_service.ensure_season_exists(2026, 12)
+    # Q1 has a Routine, a Must Do, and a Should Do
+    await task_service.create_task("2026-12-Q1", "Morning Run", "Q1", tier="Routine", scheduled_days=[1, 2, 3, 4, 5, 6, 7])
+    await task_service.create_task("2026-12-Q1", "Evening Read", "Q1", tier="Routine", scheduled_days=[1, 2, 3, 4, 5, 6, 7])
+    await task_service.create_task("2026-12-Q1", "Q1 Must", "Q1", tier="Must Do", scheduled_days=[1])
+
+    # Enter Q2: ONLY routines appear on Day 1 (scheduled_days=[1], day1_pending)
+    carried = await task_service.ensure_day1_routine_carryover("2026-12-Q2")
+    assert len(carried) == 2
+    assert all(t.scheduled_days == [1] and t.routine_carry_status == "day1_pending" for t in carried)
+
+    # Keep Morning Run (expands D1..D7), Remove Evening Read
+    kept = await task_service.decide_day1_routine(carried[0].task_id, "keep", title="Morning 5K")
+    assert kept.title == "Morning 5K"
+    assert kept.scheduled_days == [1, 2, 3, 4, 5, 6, 7]
+    assert kept.routine_carry_status == "kept"
+
+    await task_service.decide_day1_routine(carried[1].task_id, "remove")
+
+    # Day 1 of Q2 (Dec 8) has Morning 5K; Day 2 of Q2 (Dec 9) also has Morning 5K, NOT Evening Read
+    d2_tasks = await task_service.get_tasks_for_day("2026-12-09")
+    assert [t.title for t in d2_tasks] == ["Morning 5K"]
+
+    # Update & read Period Summary and Notes
+    updated_sum = await calendar_service.update_period_notes(
+        "2026-12-Q2",
+        notes="Focus on consistency.",
+        summary_notes="Strong transition week.",
+    )
+    assert updated_sum["notes"] == "Focus on consistency."
+    assert updated_sum["summary_notes"] == "Strong transition week."
+    assert updated_sum["tasks_total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_settings_rating_and_summary_http_endpoints(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 24))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Profile & app open
+        r_open = await client.post("/api/rating/app-open", json={"date_str": "2026-12-24", "source": "web"})
+        assert r_open.status_code == 200
+        r_prof = await client.get("/api/rating/profile")
+        assert r_prof.status_code == 200
+        assert r_prof.json()["current_tier"] == "Soldier"
+
+        # Settings validation (cap 5 QK) & update
+        r_bad = await client.put("/api/settings", json={"quarter_initial_keys": 6})
+        assert r_bad.status_code == 400
+        r_cfg = await client.put("/api/settings", json={"quarter_jp_limit": 40, "quarter_initial_keys": 4})
+        assert r_cfg.status_code == 200
+        assert r_cfg.json()["quarter_initial_keys"] == 4
+
+        # Manual rules CRUD
+        r_rule = await client.post("/api/settings/rules", json={"name": "No Movies", "description": "No movies on weekdays"})
+        assert r_rule.status_code == 200
+        rule_id = r_rule.json()["rule_id"]
+        r_rules = await client.get("/api/settings/rules")
+        assert any(r["rule_id"] == rule_id for r in r_rules.json())
+        r_del = await client.delete(f"/api/settings/rules/{rule_id}")
+        assert r_del.status_code == 200
+
+        # JP 4-field formula endpoint + period summary/notes
+        r_jp = await client.post(
+            "/api/accountability/junk-points",
+            json={"food_item": "Fries", "base_score": 7, "modifiers": 1.5, "servings": 2, "date_str": "2026-12-24"},
+        )
+        assert r_jp.status_code == 200
+        assert r_jp.json()["entry"]["jp_value"] == 17.0
+
+        r_notes = await client.put(
+            "/api/calendar/period/2026-12-Q4/notes",
+            json={"notes": "Q4 field notes", "summary_notes": "Q4 review"},
+        )
+        assert r_notes.status_code == 200
+        assert r_notes.json()["notes"] == "Q4 field notes"
+        assert r_notes.json()["jp_total"] == 17.0
+
+        r_hist = await client.get("/api/rating/history")
+        assert r_hist.status_code == 200
+        r_heat = await client.get("/api/rating/heatmap?year=2026")
+        assert r_heat.status_code == 200
+

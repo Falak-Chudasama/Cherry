@@ -230,3 +230,69 @@ def is_season_closing_day(d: date) -> bool:
 def is_verse_closing_day(d: date) -> bool:
     """Returns True if this calendar date is Dec 31."""
     return d.month == 12 and d.day == 31
+
+
+def parse_period_id(period_id: str) -> Tuple[int, int, PeriodType]:
+    """
+    Parse a stable period ID ('YYYY-MM-Q1..Q4' or 'YYYY-MM-SURPLUS')
+    into (year, month, period_type).
+    """
+    parts = period_id.split("-")
+    if len(parts) != 3:
+        raise ValueError(f"Invalid period_id format: {period_id}")
+    year = int(parts[0])
+    month = int(parts[1])
+    tag = parts[2].upper()
+    if tag not in ("Q1", "Q2", "Q3", "Q4", "SURPLUS"):
+        raise ValueError(f"Invalid period type in period_id: {period_id}")
+    return year, month, tag  # type: ignore[return-value]
+
+
+def get_period_date_range(period_id: str) -> Tuple[date, date]:
+    """Return inclusive (start_date, end_date) for any Quarter or Surplus period ID."""
+    year, month, p_type = parse_period_id(period_id)
+    if p_type == "SURPLUS":
+        res = get_surplus_date_range(year, month)
+        if res is None:
+            raise ValueError(f"Month {year}-{month:02d} has no Surplus Period.")
+        return res
+    q_num = int(p_type[1])
+    return get_quarter_date_range(year, month, q_num)
+
+
+def get_period_dates(period_id: str) -> List[date]:
+    """Return all calendar dates belonging to a Quarter or Surplus period ID."""
+    start_d, end_d = get_period_date_range(period_id)
+    return get_date_sequence(start_d, end_d)
+
+
+def get_previous_period_id(period_id: str) -> str:
+    """Return the immediately preceding Quarter or Surplus period ID."""
+    year, month, p_type = parse_period_id(period_id)
+    if p_type == "SURPLUS":
+        return get_quarter_id(year, month, 4)
+    q_num = int(p_type[1])
+    if q_num > 1:
+        return get_quarter_id(year, month, q_num - 1)
+    prev_year = year - 1 if month == 1 else year
+    prev_month = 12 if month == 1 else month - 1
+    if get_days_in_month(prev_year, prev_month) > 28:
+        return get_surplus_id(prev_year, prev_month)
+    return get_quarter_id(prev_year, prev_month, 4)
+
+
+def get_next_period_id(period_id: str) -> str:
+    """Return the immediately following Quarter or Surplus period ID."""
+    year, month, p_type = parse_period_id(period_id)
+    if p_type == "Q4":
+        if get_days_in_month(year, month) > 28:
+            return get_surplus_id(year, month)
+        next_year = year + 1 if month == 12 else year
+        next_month = 1 if month == 12 else month + 1
+        return get_quarter_id(next_year, next_month, 1)
+    if p_type == "SURPLUS":
+        next_year = year + 1 if month == 12 else year
+        next_month = 1 if month == 12 else month + 1
+        return get_quarter_id(next_year, next_month, 1)
+    q_num = int(p_type[1])
+    return get_quarter_id(year, month, q_num + 1)

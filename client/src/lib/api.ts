@@ -14,6 +14,11 @@ import {
   JunkPointSummary,
   Rule,
   Violation,
+  AppSettings,
+  PeriodAccountability,
+  PeriodSummary,
+  ProfileState,
+  MorningSettlement,
 } from "../types";
 
 const BASE_URL =
@@ -46,6 +51,12 @@ export const api = {
   getDay: (dateStr: string) => request<{ day: Day; period_type: PeriodType; period_id: string }>(`/api/calendar/date/${dateStr}`),
   getAvailablePeriods: () => request<{ periods: string[] }>("/api/calendar/periods"),
   getQuarter: (quarterId: string) => request<Quarter>(`/api/calendar/quarter/${quarterId}`),
+  getPeriodSummary: (periodId: string) => request<PeriodSummary>(`/api/calendar/period/${periodId}/summary`),
+  updatePeriodNotes: (periodId: string, payload: { notes?: string; summary_notes?: string }) =>
+    request<PeriodSummary>(`/api/calendar/period/${periodId}/notes`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   getSeasonSummary: (seasonId: string) => request<any>(`/api/calendar/season/${seasonId}/summary`),
   getVerseSummary: (year: number) => request<any>(`/api/calendar/verse/${year}/summary`),
 
@@ -121,6 +132,14 @@ export const api = {
     request<{ deleted: boolean; occurrence_id: string }>(`/api/tasks/routines/occurrences/${occurrenceId}`, {
       method: "DELETE",
     }),
+  decideDay1Routine: (
+    taskId: string,
+    payload: { action: "keep" | "remove"; title?: string; description?: string; scheduled_days?: number[] }
+  ) =>
+    request<{ action: string; task: Task }>(`/api/tasks/${taskId}/routine-decision`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Focus & Pomodoro
   getFocusStatus: () => request<FocusState>("/api/focus/status"),
@@ -158,7 +177,10 @@ export const api = {
   getPeriodJunkPoints: (periodId: string) => request<JunkPointSummary>(`/api/accountability/junk-points/period/${periodId}`),
   addJunkPoint: (payload: {
     food_item: string;
-    jp_value: number;
+    jp_value?: number;
+    base_score?: number;
+    modifiers?: number;
+    servings?: number;
     date_str?: string;
     period_id?: string;
     notes?: string;
@@ -175,10 +197,50 @@ export const api = {
   deleteFoodMapping: (mappingId: string) =>
     request<any>(`/api/accountability/food-mappings/${mappingId}`, { method: "DELETE" }),
 
-  // Quarter Keys
-  getQuarterAccountability: (quarterId: string) => request<any>(`/api/accountability/quarter/${quarterId}`),
+  // Quarter Keys & Period Accountability
+  getPeriodAccountability: (periodId: string) =>
+    request<PeriodAccountability>(`/api/accountability/period/${periodId}`),
+  getQuarterAccountability: (quarterId: string) =>
+    request<PeriodAccountability>(`/api/accountability/quarter/${quarterId}`),
   spendQuarterKey: (payload: { quarter_id: string; date_str: string; reason: string; violation_id?: string }) =>
     request<any>("/api/accountability/keys/spend", { method: "POST", body: JSON.stringify(payload) }),
+
+  // Settings & Manual Rules
+  getSettings: () => request<AppSettings>("/api/settings"),
+  updateSettings: (payload: {
+    quarter_jp_limit?: number;
+    quarter_initial_keys?: number;
+    surplus_jp_limit?: number;
+    surplus_initial_keys?: number;
+  }) => request<AppSettings>("/api/settings", { method: "PUT", body: JSON.stringify(payload) }),
+  getSettingsRules: (includeInactive: boolean = false) =>
+    request<Rule[]>(`/api/settings/rules?include_inactive=${includeInactive}`),
+  createRule: (payload: { name: string; description?: string; is_active?: boolean }) =>
+    request<Rule>("/api/settings/rules", { method: "POST", body: JSON.stringify(payload) }),
+  updateRule: (ruleId: string, payload: { name?: string; description?: string; is_active?: boolean }) =>
+    request<Rule>(`/api/settings/rules/${ruleId}`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteRule: (ruleId: string) =>
+    request<{ deleted: boolean; rule_id: string }>(`/api/settings/rules/${ruleId}`, { method: "DELETE" }),
+
+  // Profile, Rating & Heatmap
+  getProfile: () => request<ProfileState>("/api/rating/profile"),
+  recordAppOpen: (payload?: { date_str?: string; source?: string }) =>
+    request<any>("/api/rating/app-open", { method: "POST", body: JSON.stringify(payload || { source: "web" }) }),
+  getMorningSettlement: () => request<MorningSettlement>("/api/rating/morning-settlement"),
+  ackMorningSettlement: (eventIds?: string[]) =>
+    request<{ acknowledged: number }>("/api/rating/morning-settlement/ack", {
+      method: "POST",
+      body: JSON.stringify({ event_ids: eventIds }),
+    }),
+  getRatingHistory: () => request<{ quarters: any[]; seasons: any[] }>("/api/rating/history"),
+  getHeatmap: (year?: number) =>
+    request<any[]>(year !== undefined ? `/api/rating/heatmap?year=${year}` : "/api/rating/heatmap"),
+  getRatingEvents: (limit: number = 50, periodId?: string) =>
+    request<any[]>(
+      periodId
+        ? `/api/rating/events?limit=${limit}&period_id=${encodeURIComponent(periodId)}`
+        : `/api/rating/events?limit=${limit}`
+    ),
 
   // Feedback & Reflection
   getDailyFeedback: (dateStr: string, regenerate: boolean = false) =>

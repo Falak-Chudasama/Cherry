@@ -5,7 +5,7 @@ and explicit carry-over.
 """
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from app.core import calendar as cal
 from app.services.task_service import task_service
 from app.models.task_models import KanbanStatus, PeriodType
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
 
 
 class CreateTaskPayload(BaseModel):
+    task_id: Optional[str] = None
     period_id: Optional[str] = None
     quarter_id: Optional[str] = None
     title: str
@@ -93,20 +94,37 @@ class CreateRoutinePayload(BaseModel):
     scheduled_dates: Optional[List[str]] = None
 
 
+class RoutineDecisionPayload(BaseModel):
+    action: Literal["keep", "remove"]
+    title: Optional[str] = None
+    description: Optional[str] = None
+    scheduled_days: Optional[List[int]] = None
+
+
 @router.get("/period/{period_id}")
 async def get_period_tasks(period_id: str):
+    try:
+        _, today_period_id = cal.get_period_for_day(cal.today_local())
+        if period_id == today_period_id:
+            await task_service.ensure_day1_routine_carryover(period_id)
+    except Exception:
+        pass
     tasks = await task_service.get_tasks_for_period(period_id)
     return [t.model_dump() for t in tasks]
 
 
 @router.get("/day/{date_str}")
 async def get_day_tasks(date_str: str):
-    tasks = await task_service.get_tasks_for_day(date_str)
     try:
         d = cal.parse_date(date_str)
+        if d == cal.today_local():
+            _, p_id = cal.get_period_for_day(d)
+            await task_service.ensure_day1_routine_carryover(p_id)
         routines = await task_service.generate_routine_occurrences_for_day(d)
     except Exception:
         routines = []
+
+    tasks = await task_service.get_tasks_for_day(date_str)
 
     all_adhered, missed = await task_service.check_routine_adherence(date_str)
     all_skipped, total_routines, completed_routines = await task_service.check_all_routines_skipped(date_str)
@@ -126,6 +144,7 @@ async def get_day_tasks(date_str: str):
 @router.post("")
 async def create_task(payload: CreateTaskPayload):
     task = await task_service.create_task(
+        task_id=payload.task_id,
         period_id=payload.period_id,
         title=payload.title,
         period_type=payload.period_type,
@@ -149,6 +168,7 @@ async def batch_create_tasks(payload: BatchCreateTasksPayload):
     created = []
     for item in payload.tasks:
         t = await task_service.create_task(
+            task_id=item.task_id,
             period_id=item.period_id,
             title=item.title,
             period_type=item.period_type,
@@ -170,7 +190,15 @@ async def batch_create_tasks(payload: BatchCreateTasksPayload):
 
 @router.put("/{task_id}/status")
 async def update_status(task_id: str, payload: UpdateStatusPayload):
-    task = await task_service.update_task_status(task_id, payload.status)
+    try:
+        task = await task_service.update_task_status(
+            task_id,
+            payload.status,
+            enforce_date_lock=True,
+            enforce_must_first=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not task:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task.model_dump()
@@ -178,7 +206,16 @@ async def update_status(task_id: str, payload: UpdateStatusPayload):
 
 @router.put("/{task_id}/subtask/{subtask_id}")
 async def toggle_subtask(task_id: str, subtask_id: str, payload: ToggleSubtaskPayload):
-    task = await task_service.toggle_subtask(task_id, subtask_id, payload.is_completed)
+    try:
+        task = await task_service.toggle_subtask(
+            task_id,
+            subtask_id,
+            payload.is_completed,
+            enforce_date_lock=True,
+            enforce_must_first=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not task:
         raise HTTPException(status_code=404, detail="Task or subtask not found.")
     return task.model_dump()
@@ -186,10 +223,35 @@ async def toggle_subtask(task_id: str, subtask_id: str, payload: ToggleSubtaskPa
 
 @router.put("/{task_id}")
 async def update_task(task_id: str, payload: Dict[str, Any]):
-    task = await task_service.update_task(task_id, payload)
+    try:
+        task = await task_service.update_task(
+            task_id,
+            payload,
+            enforce_date_lock=True,
+            enforce_must_first=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not task:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task.model_dump()
+
+
+@router.post("/{task_id}/routine-decision")
+async def decide_day1_routine(task_id: str, payload: RoutineDecisionPayload):
+    task = await task_service.decide_day1_routine(
+        task_id=task_id,
+        action=payload.action,
+        title=payload.title,
+        description=payload.description,
+        scheduled_days=payload.scheduled_days,
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Routine task not found.")
+    return {
+        "action": payload.action,
+        "task": task.model_dump(),
+    }
 
 
 @router.delete("/{task_id}")

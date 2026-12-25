@@ -2,6 +2,7 @@ export type KanbanStatus = "Not started" | "In progress" | "Done";
 export type TaskCategory = "ROUTINE" | "MUST" | "SHOULD";
 export type TaskTier = "Must Do" | "Should Do" | "Routine";
 export type PeriodType = "Q1" | "Q2" | "Q3" | "Q4" | "SURPLUS";
+export type TierName = "Professional" | "Soldier" | "Reckless" | "Rogue";
 
 export interface Subtask {
   subtask_id: string;
@@ -35,9 +36,166 @@ export interface Task {
   end_day?: number;
   scheduled_days?: number[];
   subtasks: Subtask[];
+  routine_carry_status?: "day1_pending" | "kept" | null;
+  source_routine_id?: string;
+  settled_missed_on?: string;
   created_at?: string;
   updated_at?: string;
   completed_at?: string;
+}
+
+export interface JunkPointEntry {
+  entry_id: string;
+  date_str: string;
+  period_id: string;
+  food_item: string;
+  base_score?: number | null;
+  modifiers?: number | null;
+  servings?: number | null;
+  jp_value: number;
+  notes?: string;
+  exceeded_limit?: boolean;
+  timestamp?: string;
+}
+
+export interface JunkPointSummary {
+  scope: "day" | "period";
+  identifier: string;
+  limit: number;
+  accumulated_jp: number;
+  remaining_jp: number;
+  is_exceeded?: boolean;
+  entries: JunkPointEntry[];
+}
+
+export interface Rule {
+  rule_id: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  is_system?: boolean;
+}
+
+export interface Violation {
+  violation_id: string;
+  rule_id: string;
+  rule_name: string;
+  date_str: string;
+  period_id: string;
+  evidence: string;
+  notes?: string;
+  source?: "manual" | "jp_overage";
+  jp_entry_id?: string;
+  qk_spent?: number;
+  rating_penalty?: number;
+  is_confirmed: boolean;
+  timestamp: string;
+}
+
+export interface QuarterKeyLedgerEntry {
+  tx_id: string;
+  quarter_id: string;
+  date_str: string;
+  delta: number;
+  balance_after: number;
+  reason: string;
+  violation_id?: string;
+  timestamp: string;
+}
+
+export interface PeriodAccountability {
+  period_id: string;
+  quarter_id: string;
+  remaining_keys: number;
+  initial_keys: number;
+  junk_point_limit: number;
+  jp_summary: JunkPointSummary;
+  ledger: QuarterKeyLedgerEntry[];
+  violations: Violation[];
+}
+
+export interface AppSettings {
+  settings_id: string;
+  quarter_jp_limit: number;
+  quarter_initial_keys: number;
+  surplus_jp_limit: number;
+  surplus_initial_keys: number;
+  updated_at?: string;
+}
+
+export interface PeriodSummary {
+  period_id: string;
+  period_type: PeriodType;
+  season_id: string;
+  start_date?: string;
+  end_date?: string;
+  status: "active" | "closed";
+  scale_min: number;
+  scale_max: number;
+  start_rating?: number | null;
+  end_rating?: number | null;
+  end_percent?: number | null;
+  end_tier?: TierName | null;
+  initial_keys: number;
+  remaining_keys: number;
+  violations_count: number;
+  jp_total: number;
+  jp_limit: number;
+  jp_remaining: number;
+  jp_exceeded: boolean;
+  jp_entries_count: number;
+  tasks_total: number;
+  tasks_done: number;
+  tasks_missed: number;
+  tasks_by_tier: Record<string, { total: number; done: number }>;
+  bad_days_count: number;
+  notes: string;
+  summary_notes: string;
+}
+
+export interface ProfileState {
+  profile_id: string;
+  current_rating: number;
+  current_tier: TierName;
+  current_percent: number;
+  scale_min: number;
+  scale_max: number;
+  peak_rating: number;
+  peak_percent: number;
+  peak_tier: TierName;
+  tier_color: string;
+  tier_colors: Record<TierName, string>;
+  bands: Record<TierName, { min: number; max: number }>;
+  rating_epoch_date?: string | null;
+  last_settled_date?: string | null;
+}
+
+export interface RatingEvent {
+  event_id: string;
+  date_str: string;
+  period_id: string;
+  season_id: string;
+  event_type: string;
+  delta: number;
+  percent_delta: number;
+  rating_before: number;
+  rating_after: number;
+  tier_before: TierName;
+  tier_after: TierName;
+  source_id?: string;
+  description: string;
+  is_overnight_settlement: boolean;
+  created_at: string;
+}
+
+export interface MorningSettlement {
+  has_pending: boolean;
+  gain_total: number;
+  loss_total: number;
+  net_delta: number;
+  tier_before?: TierName | null;
+  tier_after?: TierName | null;
+  events: RatingEvent[];
 }
 
 export interface RoutineDefinition {

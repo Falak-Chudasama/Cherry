@@ -397,3 +397,42 @@ export const sound = {
   play: (cat: SoundCategory) => playSound(cat),
   toggle: () => toggleSound(),
 };
+
+export type TemperamentSoundKind = 'high' | 'low' | 'rogue';
+
+const TEMPERAMENT_SFX: Record<TemperamentSoundKind, string> = {
+  high: '/sfx/high-temperament.mp3',
+  low: '/sfx/low-temperament.mp3',
+  rogue: '/sfx/rogue-temperament.mp3',
+};
+
+const temperamentAudioCache: Partial<Record<TemperamentSoundKind, HTMLAudioElement>> = {};
+
+/**
+ * Play profile temperament SFX (high, low, or rogue-transition).
+ * Plays once per trigger regardless of micro-interaction SFX mute flag,
+ * while still honoring explicit user audio mute ('m' key).
+ */
+export function playTemperamentSound(kind: TemperamentSoundKind): void {
+  if (typeof window === 'undefined' || isSoundMuted()) {
+    return;
+  }
+  try {
+    let audio = temperamentAudioCache[kind];
+    if (!audio) {
+      audio = new Audio(TEMPERAMENT_SFX[kind]);
+      audio.preload = 'auto';
+      audio.volume = 0.65;
+      temperamentAudioCache[kind] = audio;
+    } else {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+    const promise = audio.play();
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(() => {});
+    }
+  } catch {
+    // Fail silently if browser blocks autoplay prior to user gesture
+  }
+}

@@ -21,7 +21,7 @@ import { api } from '../../lib/api';
 import { useToast } from '../ui/ToastProvider';
 import { useTheme } from '../ui/ThemeProvider';
 import { playEnter, playBack, playNotification, playFailed, playScroll } from '../../lib/sound';
-import { parsePeriodMeta } from '../../lib/calendar';
+import { parsePeriodMeta, isTaskExpiredForToday } from '../../lib/calendar';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
 import { KanbanStatus, PeriodType, TaskTier } from '../../types';
 
@@ -159,6 +159,12 @@ export const TaskDrawer: React.FC = () => {
     },
   });
 
+  const isExpiredTask = Boolean(
+    mode === 'edit' &&
+      existingTask &&
+      existingTask.status !== 'Done' &&
+      isTaskExpiredForToday(existingTask, todayStr)
+  );
   const periodMeta = parsePeriodMeta(effectivePeriodId);
   const isSurplus = periodMeta.type === 'SURPLUS' || periodType === 'SURPLUS';
   const totalDays = effectivePeriodId ? periodMeta.totalDays : isSurplus ? 3 : 7;
@@ -456,11 +462,13 @@ export const TaskDrawer: React.FC = () => {
           title: st.title.trim(),
           start_day: st.start_day,
           end_day: st.end_day,
+          selected_days: st.selected_days,
+          scheduled_days: st.selected_days,
           is_completed: st.is_completed ?? false,
         }));
 
       const category = tier === 'Must Do' ? 'MUST' : tier === 'Should Do' ? 'SHOULD' : 'ROUTINE';
-      const payload = {
+      const payload: any = {
         title: title.trim(),
         description: description.trim(),
         tier,
@@ -476,6 +484,9 @@ export const TaskDrawer: React.FC = () => {
         scheduled_days: taskDays,
         subtasks: cleanSubtasks,
       };
+      if (mode === 'edit' && existingTask?.routine_carry_status === 'day1_pending') {
+        payload.routine_carry_status = 'kept';
+      }
 
       if (mode === 'edit' && existingTask?.task_id) {
         await api.updateTask(existingTask.task_id, payload);
@@ -673,14 +684,20 @@ export const TaskDrawer: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={isReadOnly}
+                      disabled={isReadOnly || (isExpiredTask && opt.id === 'Done')}
                       ref={setStatusItemRef(opt.id)}
                       style={getStatusTextStyle(opt.id, activeHex, isDark ? '#E7E5E4' : '#000000')}
                       onClick={() => {
+                        if (isExpiredTask && opt.id === 'Done') return;
                         playScroll();
                         setStatus(opt.id);
                       }}
-                      className={`relative z-10 h-8 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-300 ease-out select-none disabled:cursor-default ${
+                      title={
+                        isExpiredTask && opt.id === 'Done'
+                          ? 'Expired past-day tasks cannot be marked Done from the future'
+                          : undefined
+                      }
+                      className={`relative z-10 h-8 px-2 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-300 ease-out select-none disabled:opacity-45 disabled:cursor-not-allowed ${
                         isSelected
                           ? activeText
                           : 'text-black dark:text-stone-200 hover:text-black/75 dark:hover:text-white'

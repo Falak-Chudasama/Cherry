@@ -3,11 +3,17 @@ Calendar System Routes for Cherry.
 Hierarchy: Day -> Quarter -> Season -> Verse
 """
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 from typing import Optional
 from app.core import calendar as cal
 from app.services.calendar_service import calendar_service
 
 router = APIRouter(prefix="/api/calendar", tags=["Calendar"])
+
+
+class UpdatePeriodNotesPayload(BaseModel):
+    notes: Optional[str] = None
+    summary_notes: Optional[str] = None
 
 
 @router.get("/today")
@@ -87,17 +93,17 @@ async def get_season_summary(season_id: str):
         if not q_doc:
             continue
         
-        tasks_total = await db.tasks.count_documents({"$or": [{"period_id": q_id}, {"quarter_id": q_id}]})
-        tasks_done = await db.tasks.count_documents({"$or": [{"period_id": q_id}, {"quarter_id": q_id}], "status": "Done"})
+        tasks_total = await db.tasks.count_documents({"$or": [{"period_id": q_id}, {"quarter_id": q_id}], "deleted_at": None})
+        tasks_done = await db.tasks.count_documents({"$or": [{"period_id": q_id}, {"quarter_id": q_id}], "status": "Done", "deleted_at": None})
         
         jp_cursor = db.junk_point_ledger.aggregate([
-            {"$match": {"period_id": q_id}},
+            {"$match": {"period_id": q_id, "deleted_at": None}},
             {"$group": {"_id": None, "total": {"$sum": "$jp_value"}}}
         ])
         jp_res = await jp_cursor.to_list(length=1)
         jp_total = float(jp_res[0]["total"]) if jp_res else 0.0
 
-        violations_count = await db.violations.count_documents({"period_id": q_id})
+        violations_count = await db.violations.count_documents({"period_id": q_id, "deleted_at": None})
 
         day_ids = q_doc.get("day_ids", [])
         focus_cursor = db.pomodoro_sessions.aggregate([
@@ -127,17 +133,17 @@ async def get_season_summary(season_id: str):
     if surplus_id:
         s_doc = await db.surplus_periods.find_one({"surplus_id": surplus_id})
         if s_doc:
-            tasks_total = await db.tasks.count_documents({"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}]})
-            tasks_done = await db.tasks.count_documents({"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}], "status": "Done"})
+            tasks_total = await db.tasks.count_documents({"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}], "deleted_at": None})
+            tasks_done = await db.tasks.count_documents({"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}], "status": "Done", "deleted_at": None})
             
             jp_cursor = db.junk_point_ledger.aggregate([
-                {"$match": {"period_id": surplus_id}},
+                {"$match": {"period_id": surplus_id, "deleted_at": None}},
                 {"$group": {"_id": None, "total": {"$sum": "$jp_value"}}}
             ])
             jp_res = await jp_cursor.to_list(length=1)
             jp_total = float(jp_res[0]["total"]) if jp_res else 0.0
 
-            violations_count = await db.violations.count_documents({"period_id": surplus_id})
+            violations_count = await db.violations.count_documents({"period_id": surplus_id, "deleted_at": None})
 
             day_ids = s_doc.get("day_ids", [])
             focus_cursor = db.pomodoro_sessions.aggregate([
@@ -208,19 +214,21 @@ async def get_verse_summary(year: int):
             "$or": [
                 {"period_id": {"$regex": f"^{season_id}"}},
                 {"quarter_id": {"$regex": f"^{season_id}"}},
-            ]
+            ],
+            "deleted_at": None,
         })
         tasks_done = await db.tasks.count_documents({
             "$or": [
                 {"period_id": {"$regex": f"^{season_id}"}},
                 {"quarter_id": {"$regex": f"^{season_id}"}},
             ],
-            "status": "Done"
+            "status": "Done",
+            "deleted_at": None,
         })
 
         # JP
         jp_cursor = db.junk_point_ledger.aggregate([
-            {"$match": {"period_id": {"$regex": f"^{season_id}"}}},
+            {"$match": {"period_id": {"$regex": f"^{season_id}"}, "deleted_at": None}},
             {"$group": {"_id": None, "total": {"$sum": "$jp_value"}}}
         ])
         jp_res = await jp_cursor.to_list(length=1)
@@ -228,7 +236,8 @@ async def get_verse_summary(year: int):
 
         # Violations
         violations_count = await db.violations.count_documents({
-            "period_id": {"$regex": f"^{season_id}"}
+            "period_id": {"$regex": f"^{season_id}"},
+            "deleted_at": None,
         })
 
         # Focus
@@ -262,3 +271,31 @@ async def get_verse_summary(year: int):
             "focus_minutes": sum(m["focus_minutes"] for m in months_data),
         }
     }
+
+
+@router.get("/period/{period_id}/summary")
+async def get_period_summary(period_id: str):
+    try:
+        return await calendar_service.get_period_summary(period_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/quarter/{quarter_id}/summary")
+async def get_quarter_summary(quarter_id: str):
+    try:
+        return await calendar_service.get_period_summary(quarter_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.put("/period/{period_id}/notes")
+async def update_period_notes(period_id: str, payload: UpdatePeriodNotesPayload):
+    try:
+        return await calendar_service.update_period_notes(
+            period_id=period_id,
+            notes=payload.notes,
+            summary_notes=payload.summary_notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

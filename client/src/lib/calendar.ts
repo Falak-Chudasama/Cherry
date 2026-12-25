@@ -49,14 +49,13 @@ export function getCurrentLocalPeriodInfo(now: Date = new Date()): {
   else if (day <= 28) periodType = 'Q4';
   else periodType = 'SURPLUS';
 
-  // Active quarter tracks Q1-Q4 (matching backend get_active_quarter which maps SURPLUS -> Q4)
-  const quarterType: PeriodType = periodType === 'SURPLUS' ? 'Q4' : periodType;
-  const activeQuarterId = `${year}-${mm}-${quarterType}`;
+  // Active period tracks Q1-Q4 or SURPLUS directly
+  const activeQuarterId = `${year}-${mm}-${periodType}`;
 
   return {
     todayStr,
     activeQuarterId,
-    activePeriodType: quarterType,
+    activePeriodType: periodType,
     year,
     month,
   };
@@ -230,4 +229,58 @@ export function getBoundedAdjacentPeriods(
     }
   }
   return { prevPeriodId, nextPeriodId };
+}
+
+export function isTaskExpiredForToday(
+  task: {
+    period_id?: string;
+    quarter_id?: string;
+    target_date?: string;
+    scheduled_days?: number[];
+    start_day?: number;
+    end_day?: number;
+    subtasks?: Array<{
+      start_day?: number;
+      end_day?: number;
+      scheduled_days?: number[];
+      selected_days?: number[];
+    }>;
+  },
+  todayStr: string
+): boolean {
+  const pid = task.period_id || task.quarter_id;
+  if (!pid) return false;
+  const match = pid.match(PERIOD_REGEX);
+  if (!match) return false;
+
+  const meta = parsePeriodMeta(pid);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dayNumToDateStr = (dayNum: number) => {
+    const calDay = meta.startDay + Math.max(1, Math.min(meta.totalDays, dayNum)) - 1;
+    return `${meta.year}-${pad(meta.month)}-${pad(calDay)}`;
+  };
+
+  let maxDayNum: number | null = null;
+  if (task.scheduled_days && task.scheduled_days.length > 0) {
+    maxDayNum = Math.max(...task.scheduled_days);
+  } else if (task.end_day !== undefined) {
+    maxDayNum = task.end_day;
+  } else if (task.subtasks && task.subtasks.length > 0) {
+    const subDays = task.subtasks.flatMap((st) => {
+      if (st.selected_days && st.selected_days.length > 0) return st.selected_days;
+      if (st.scheduled_days && st.scheduled_days.length > 0) return st.scheduled_days;
+      if (st.end_day !== undefined) return [st.end_day];
+      return [];
+    });
+    if (subDays.length > 0) {
+      maxDayNum = Math.max(...subDays);
+    }
+  }
+
+  const lastDateStr =
+    maxDayNum !== null
+      ? dayNumToDateStr(maxDayNum)
+      : task.target_date || dayNumToDateStr(meta.totalDays);
+
+  return lastDateStr < todayStr;
 }

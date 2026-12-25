@@ -7,8 +7,15 @@ import {
   Flame,
   Repeat,
   Trash2,
+  Lock,
+  Utensils,
+  AlertTriangle,
+  KeyRound,
+  Check,
+  X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { isTaskExpiredForToday } from '../lib/calendar';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
 import { useTheme } from '../components/ui/ThemeProvider';
@@ -22,11 +29,15 @@ export const DayPage: React.FC = () => {
   const {
     todayStr,
     openTaskDrawer,
+    openQuickCapture,
     isTaskDrawerOpen,
     workspaceRevision,
     bumpWorkspaceRevision,
     cachedDayTasks,
     setCachedDayTasks,
+    junkPoints,
+    junkPointLimit,
+    periodAccountability,
   } = useEcosystem();
 
   const { push: toast } = useToast();
@@ -185,13 +196,31 @@ export const DayPage: React.FC = () => {
 
   const cycleTaskStatus = async (task: Task, e: React.MouseEvent) => {
     e.stopPropagation();
-    playScroll();
+
+    if (task.status !== 'Done' && isTaskExpiredForToday(task, todayStr)) {
+      playFailed();
+      toast('error', 'Expired past-day tasks cannot be marked Done from the future.');
+      return;
+    }
+
     const nextStatus: KanbanStatus =
       task.status === 'Not started'
         ? 'In progress'
         : task.status === 'In progress'
         ? 'Done'
         : 'Not started';
+
+    if (
+      nextStatus === 'Done' &&
+      (task.tier || '').toLowerCase() === 'should do' &&
+      hasIncompleteMustToday
+    ) {
+      playFailed();
+      toast('error', "Finish today's Must Do tasks before completing Should Do tasks.");
+      return;
+    }
+
+    playScroll();
 
     setDelayedSortMap((prev) => ({
       ...prev,
@@ -219,10 +248,32 @@ export const DayPage: React.FC = () => {
       setCachedDayTasks((prev) => prev.map((t) => (t.task_id === task.task_id ? updated : t)));
       playNotification();
       bumpWorkspaceRevision();
-    } catch {
+    } catch (err: any) {
       playFailed();
-      toast('error', 'Failed to update task status.');
+      toast('error', err?.message || 'Failed to update task status.');
       loadTasks();
+    }
+  };
+
+  const handleDay1RoutineDecision = async (
+    task: Task,
+    action: 'keep' | 'remove',
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    try {
+      await api.decideDay1Routine(task.task_id, { action });
+      if (action === 'keep') {
+        playNotification();
+        toast('success', `Kept "${task.title}" for this period.`);
+      } else {
+        playNotification();
+        toast('info', `Removed "${task.title}" from this period.`);
+      }
+      bumpWorkspaceRevision();
+    } catch (err: any) {
+      playFailed();
+      toast('error', err?.message || 'Failed to update routine.');
     }
   };
 
@@ -306,6 +357,11 @@ export const DayPage: React.FC = () => {
     [todayTasks, delayedSortMap]
   );
 
+  const hasIncompleteMustToday = useMemo(
+    () => mustDoTasks.some((t) => t.status !== 'Done'),
+    [mustDoTasks]
+  );
+
   const completedCount = useMemo(
     () => todayTasks.filter((t) => t.status === 'Done').length,
     [todayTasks]
@@ -338,6 +394,9 @@ export const DayPage: React.FC = () => {
   const renderTaskCard = (task: Task) => {
     const isDone = task.status === 'Done';
     const isInProgress = task.status === 'In progress';
+    const isShouldLocked =
+      !isDone && (task.tier || '').toLowerCase() === 'should do' && hasIncompleteMustToday;
+    const isDay1Pending = task.routine_carry_status === 'day1_pending';
     const subtasks = task.subtasks || [];
     const doneSubtasks = subtasks.filter((s) => s.is_completed).length;
     const daysBadge = getTaskDaysBadge(task);
@@ -357,10 +416,16 @@ export const DayPage: React.FC = () => {
                 type="button"
                 onClick={(e) => cycleTaskStatus(task, e)}
                 className="mt-0.5 text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 transition-colors shrink-0"
-                title="Cycle status"
+                title={
+                  isShouldLocked
+                    ? "Finish today's Must Do tasks before completing Should Do"
+                    : 'Cycle status'
+                }
               >
                 {isDone ? (
                   <CheckSquare className="h-4 w-4 text-emerald-500" />
+                ) : isShouldLocked ? (
+                  <Lock className="h-4 w-4 text-orange-400" />
                 ) : isInProgress ? (
                   <Clock className="h-4 w-4 text-sky-500" />
                 ) : (
@@ -401,6 +466,37 @@ export const DayPage: React.FC = () => {
             <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 pl-6 leading-relaxed">
               {task.description}
             </p>
+          )}
+
+          {isDay1Pending && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-2 ml-6 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-purple-500/10 border border-purple-500/20"
+            >
+              <span className="text-[11px] font-medium text-purple-700 dark:text-purple-300">
+                Day 1 Carry-Over
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => handleDay1RoutineDecision(task, 'keep', e)}
+                  className="h-6 px-2 rounded text-[11px] font-semibold bg-emerald-500 text-white hover:bg-emerald-600 inline-flex items-center gap-1"
+                  title="Keep for this period"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>Keep</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleDay1RoutineDecision(task, 'remove', e)}
+                  className="h-6 px-2 rounded text-[11px] font-semibold bg-stone-200 dark:bg-[#2C2C29] text-stone-700 dark:text-stone-200 hover:bg-rose-500 hover:text-white inline-flex items-center gap-1"
+                  title="Remove for this period"
+                >
+                  <X className="h-3 w-3" />
+                  <span>Drop</span>
+                </button>
+              </div>
+            </div>
           )}
 
           {subtasks.length > 0 && (
@@ -524,22 +620,110 @@ export const DayPage: React.FC = () => {
           <p className="text-xs font-mono font-medium text-stone-500 dark:text-stone-400">
             {dayMeta.periodName} · Day {dayMeta.dayInPeriod}
           </p>
-          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-1">
+          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-1">
             {dayMeta.formattedDate}
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            playEnter();
-            openTaskDrawer({ mode: 'create' });
-          }}
-          className="focus-ring btn-primary self-start sm:self-auto"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>New Task</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              playEnter();
+              openQuickCapture('diet');
+            }}
+            className="focus-ring btn-secondary"
+            title="Log Junk Points"
+          >
+            <Utensils className="h-3.5 w-3.5 text-amber-600" />
+            <span>Log JP</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playEnter();
+              openQuickCapture('violation');
+            }}
+            className="focus-ring btn-secondary"
+            title="Log Violation / Bad Habit"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
+            <span>Violation</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playEnter();
+              openTaskDrawer({ mode: 'create' });
+            }}
+            className="focus-ring btn-primary"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New Task</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Period Accountability Strip (JP Budget + Quarter Keys + Violations) */}
+      <div className="box-panel rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 flex-wrap text-xs">
+        <div className="flex items-center gap-4 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              playEnter();
+              openQuickCapture('diet');
+            }}
+            className="inline-flex items-center gap-2 hover:opacity-80 transition-opacity"
+          >
+            <Utensils className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+            <span className="text-stone-500 dark:text-stone-400 font-medium">Period JP:</span>
+            <span
+              className={`font-mono font-bold ${
+                junkPoints > junkPointLimit
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-stone-900 dark:text-stone-100'
+              }`}
+            >
+              {junkPoints} / {junkPointLimit}
+            </span>
+          </button>
+
+          <span className="h-3.5 w-px bg-stone-200 dark:bg-[#2C2C29] hidden sm:block" />
+
+          <div className="inline-flex items-center gap-2">
+            <KeyRound className="h-3.5 w-3.5 text-cherry-flesh shrink-0" />
+            <span className="text-stone-500 dark:text-stone-400 font-medium">Quarter Keys:</span>
+            <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
+              {periodAccountability?.remaining_keys ?? 3} / {periodAccountability?.initial_keys ?? 3}
+            </span>
+          </div>
+
+          <span className="h-3.5 w-px bg-stone-200 dark:bg-[#2C2C29] hidden sm:block" />
+
+          <button
+            type="button"
+            onClick={() => {
+              playEnter();
+              openQuickCapture('violation');
+            }}
+            className="inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+            <span className="text-stone-500 dark:text-stone-400 font-medium">Violations:</span>
+            <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
+              {periodAccountability?.violations?.length ?? 0}
+            </span>
+          </button>
+        </div>
+
+        {hasIncompleteMustToday && shouldDoTasks.length > 0 && (
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-orange-600 dark:text-orange-400">
+            <Lock className="h-3 w-3 shrink-0" />
+            <span>Must-First active: finish Must Dos to unlock Should Dos</span>
+          </span>
+        )}
       </div>
 
       {/* Unified Divided Summary Strip */}

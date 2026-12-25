@@ -20,8 +20,12 @@ class SpendKeyPayload(BaseModel):
 
 
 class AddJunkPointPayload(BaseModel):
+    entry_id: Optional[str] = None
     food_item: str
-    jp_value: float
+    jp_value: Optional[float] = None
+    base_score: Optional[float] = None
+    modifiers: Optional[float] = 0.0
+    servings: Optional[float] = None
     date_str: Optional[str] = None
     period_id: Optional[str] = None
     notes: Optional[str] = ""
@@ -30,6 +34,9 @@ class AddJunkPointPayload(BaseModel):
 class UpdateJunkPointPayload(BaseModel):
     food_item: Optional[str] = None
     jp_value: Optional[float] = None
+    base_score: Optional[float] = None
+    modifiers: Optional[float] = None
+    servings: Optional[float] = None
     notes: Optional[str] = None
 
 
@@ -40,6 +47,7 @@ class FoodMappingPayload(BaseModel):
 
 
 class RecordViolationPayload(BaseModel):
+    violation_id: Optional[str] = None
     rule_id: str
     evidence: str
     date_str: Optional[str] = None
@@ -85,6 +93,7 @@ async def record_violation(payload: RecordViolationPayload):
         evidence=payload.evidence,
         rule_name=payload.rule_name,
         notes=payload.notes or "",
+        violation_id=payload.violation_id,
     )
     return viol.model_dump()
 
@@ -119,13 +128,21 @@ async def add_junk_point_entry(payload: AddJunkPointPayload):
     if not period_id:
         _, period_id = cal.get_period_for_day(date_val)
 
-    entry, summary = await accountability_service.add_junk_point_entry(
-        date_str=date_str,
-        period_id=period_id,
-        food_item=payload.food_item,
-        jp_value=payload.jp_value,
-        notes=payload.notes or "",
-    )
+    try:
+        entry, summary = await accountability_service.add_junk_point_entry(
+            date_str=date_str,
+            period_id=period_id,
+            food_item=payload.food_item,
+            jp_value=payload.jp_value,
+            base_score=payload.base_score,
+            modifiers=payload.modifiers,
+            servings=payload.servings,
+            notes=payload.notes or "",
+            entry_id=payload.entry_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     return {
         "entry": entry.model_dump(),
         "summary": summary.model_dump(),
@@ -135,7 +152,10 @@ async def add_junk_point_entry(payload: AddJunkPointPayload):
 @router.put("/junk-points/{entry_id}")
 async def update_junk_point_entry(entry_id: str, payload: UpdateJunkPointPayload):
     updates = {k: v for k, v in payload.model_dump().items() if v is not None}
-    entry = await accountability_service.update_junk_point_entry(entry_id, updates)
+    try:
+        entry = await accountability_service.update_junk_point_entry(entry_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not entry:
         raise HTTPException(status_code=404, detail="Junk point entry not found.")
     return entry.model_dump()
@@ -177,21 +197,30 @@ async def delete_food_mapping(mapping_id: str):
 
 # --- Quarter Keys (Preserved Constants & Transparent Ledger) ---
 
-@router.get("/quarter/{quarter_id}")
-async def get_quarter_accountability(quarter_id: str):
-    balance = await accountability_service.get_quarter_keys_balance(quarter_id)
-    ledger = await accountability_service.get_quarter_key_ledger(quarter_id)
-    violations = await accountability_service.get_period_violations(quarter_id)
+@router.get("/period/{period_id}")
+async def get_period_accountability(period_id: str):
+    _, jp_limit, initial_keys = await accountability_service._get_period_doc_and_limits(period_id)
+    balance = await accountability_service.get_quarter_keys_balance(period_id)
+    ledger = await accountability_service.get_quarter_key_ledger(period_id)
+    violations = await accountability_service.get_period_violations(period_id)
+    jp_summary = await accountability_service.get_period_junk_points(period_id)
 
     return {
-        "quarter_id": quarter_id,
+        "period_id": period_id,
+        "quarter_id": period_id,
         "remaining_keys": balance,
-        "initial_keys": settings.QUARTER_KEYS_INITIAL,
-        "junk_point_limit": settings.JUNK_POINT_LIMIT,
+        "initial_keys": initial_keys,
+        "junk_point_limit": jp_limit,
+        "jp_summary": jp_summary.model_dump(),
         "duration_setting_sec": settings.DURATION_SETTING,
         "ledger": [tx.model_dump() for tx in ledger],
         "violations": [v.model_dump() for v in violations],
     }
+
+
+@router.get("/quarter/{quarter_id}")
+async def get_quarter_accountability(quarter_id: str):
+    return await get_period_accountability(quarter_id)
 
 
 @router.post("/keys/spend")

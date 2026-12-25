@@ -29,8 +29,16 @@ class Settings(BaseSettings):
 
     # Core Accountability Constants (Prompt Section 6)
     JUNK_POINT_LIMIT: int = 50
+    SURPLUS_JUNK_POINT_LIMIT: int = 20
     QUARTER_KEYS_INITIAL: int = 3
+    SURPLUS_KEYS_INITIAL: int = 1
+    QUARTER_KEYS_MAX: int = 5
     DURATION_SETTING: int = 30  # Preserved as configurable 30 seconds
+
+    # Profile & Rating Defaults (0 - 100 initial scale, starting at 60)
+    RATING_SCALE_MIN: float = 0.0
+    RATING_SCALE_MAX: float = 100.0
+    RATING_INITIAL: float = 60.0
 
     # Focus & Pomodoro Defaults
     FOCUS_DURATION_MINUTES: int = 60
