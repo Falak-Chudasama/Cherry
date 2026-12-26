@@ -317,6 +317,8 @@ Navigate Cherry at terminal velocity without touching your mouse:
 - [ ] **Tier-based profile decoration** — Decorate the profile page and avatar based on the current tier (**Professional**, **Soldier**, **Reckless**, **Rogue**).
 - [ ] **Popup polish** — Polish modals/popups across the app for tighter visual consistency and hierarchy.
 - [ ] **Webapp polish** — General visual and UX polish pass on the webapp.
+- [ ] **Automatic syncing engine** — Build out a reliable, automatic background syncing engine between Cherry Android and the server.
+- [ ] **Period visual themes** — Add visual themes for each Season, Quarter, and Surplus Period.
 
 ---
 
