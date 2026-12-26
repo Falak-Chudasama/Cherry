@@ -308,6 +308,16 @@ Navigate Cherry at terminal velocity without touching your mouse:
 - Build dedicated native Kotlin Android client (`android-client/`) wired to `POST /api/sync` with widgets and background WorkManager sync.
 - Expose Cherry `/api/sync` via Nginx (`127.0.0.1:9001`) + Tailscale Serve when ready for mobile setup.
 
+### V2 Updates & Patches
+
+- [ ] **Android Profile page parity** — Bring the Android Profile screen fully in line with the webapp Profile page.
+- [ ] **Widgets cleanup** — Remove or fix the Android home screen widgets.
+- [ ] **Task simplification & color segregation** — Simplify task cards further with clearer color-based segregation by tier/type.
+- [ ] **Quarter-scoped Activity log & period-close logs** — Show activity logs for only the current Quarter or Surplus Period, emit a notification/log for any past period's point gain, loss, or decay calculated strictly once the previous period ends, and tag each log entry by day of the Quarter/Period (e.g., `Day 3`) rather than calendar date.
+- [ ] **Tier-based profile decoration** — Decorate the profile page and avatar based on the current tier (**Professional**, **Soldier**, **Reckless**, **Rogue**).
+- [ ] **Popup polish** — Polish modals/popups across the app for tighter visual consistency and hierarchy.
+- [ ] **Webapp polish** — General visual and UX polish pass on the webapp.
+
 ---
 
 ## License
