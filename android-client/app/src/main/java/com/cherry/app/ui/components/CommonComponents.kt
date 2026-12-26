@@ -1,7 +1,9 @@
 package com.cherry.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +14,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,23 +39,35 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -63,7 +80,11 @@ import com.cherry.app.domain.Tier
 import com.cherry.app.ui.theme.HostGrotesk
 import com.cherry.app.ui.theme.LocalCherryPalette
 import com.cherry.app.ui.theme.Newsreader
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 fun tierPngRes(tier: Tier): Int = when (tier) {
     Tier.PROFESSIONAL -> R.drawable.tier_professional
@@ -289,45 +310,190 @@ fun SegmentedPills(
     modifier: Modifier = Modifier,
     activeColors: Map<String, Color> = emptyMap(),
 ) {
+    if (options.isEmpty()) return
+
     val p = LocalCherryPalette.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val defaultActiveBg = if (p.isDark) Color(0xFFF5F5F4) else Color(0xFF1C1917)
-    Row(
+    val defaultActiveFg = if (p.isDark) Color(0xFF141413) else Color.White
+
+    val count = options.size
+    val maxIdx = (count - 1).coerceAtLeast(0).toFloat()
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+
+    val springSpec = remember {
+        spring<Float>(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.82f)
+    }
+
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var lastHapticIdx by remember { mutableIntStateOf(selectedIndex) }
+    val indicatorPos = remember { Animatable(selectedIndex.toFloat()) }
+
+    val currentOptions by rememberUpdatedState(options)
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+
+    LaunchedEffect(selectedIndex, count) {
+        if (!isDragging) {
+            val target = selectedIndex.toFloat().coerceIn(0f, maxIdx)
+            indicatorPos.animateTo(target, springSpec)
+            lastHapticIdx = selectedIndex
+        }
+    }
+
+    val gapPx = with(density) { 2.dp.toPx() }
+    val segWidthPx = if (trackWidthPx > 0f) {
+        ((trackWidthPx - gapPx * (count - 1)) / count).coerceAtLeast(1f)
+    } else {
+        0f
+    }
+    val stridePx = segWidthPx + gapPx
+
+    fun activeBgFor(idx: Int): Color {
+        val opt = options[idx.coerceIn(0, options.lastIndex)]
+        return activeColors[opt] ?: defaultActiveBg
+    }
+
+    fun activeFgFor(idx: Int): Color {
+        val opt = options[idx.coerceIn(0, options.lastIndex)]
+        return if (activeColors.containsKey(opt)) Color.White else defaultActiveFg
+    }
+
+    val pos = indicatorPos.value.coerceIn(0f, maxIdx)
+    val lowIdx = floor(pos).toInt().coerceIn(0, options.lastIndex)
+    val highIdx = ceil(pos).toInt().coerceIn(0, options.lastIndex)
+    val frac = (pos - lowIdx).coerceIn(0f, 1f)
+    val pillBg = lerp(activeBgFor(lowIdx), activeBgFor(highIdx), frac)
+
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(p.surfaceElevated)
             .border(1.dp, p.border, RoundedCornerShape(50))
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        options.forEach { opt ->
-            val active = opt == selected
-            val targetBg = if (active) (activeColors[opt] ?: defaultActiveBg) else Color.Transparent
-            val hasCustomBg = active && activeColors.containsKey(opt)
-            val targetFg = when {
-                !active -> p.textMuted
-                hasCustomBg -> Color.White
-                p.isDark -> Color(0xFF141413)
-                else -> Color.White
-            }
-            val bg by animateColorAsState(targetBg, tween(200), label = "segBg")
-            val fg by animateColorAsState(targetFg, tween(200), label = "segFg")
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(50))
-                    .background(bg)
-                    .clickable { onSelect(opt) }
-                    .padding(vertical = 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = opt,
-                    fontFamily = HostGrotesk,
-                    fontSize = 12.5.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = fg,
-                    maxLines = 1,
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged {
+                    trackWidthPx = it.width.toFloat()
+                    trackHeightPx = it.height.toFloat()
+                }
+                .pointerInput(count) {
+                    if (count <= 1) return@pointerInput
+                    var anchorWithinPillPx = 0f
+                    var grabbedPill = false
+                    var dragOriginX = 0f
+                    var dragAccumX = 0f
+                    var dragPosFloat = 0f
+
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            val w = size.width.toFloat()
+                            val segW = ((w - gapPx * (count - 1)) / count).coerceAtLeast(1f)
+                            val stride = segW + gapPx
+                            val pillLeft = indicatorPos.value * stride
+                            grabbedPill = startOffset.x in pillLeft..(pillLeft + segW)
+                            anchorWithinPillPx = if (grabbedPill) startOffset.x - pillLeft else segW / 2f
+                            dragOriginX = startOffset.x
+                            dragAccumX = 0f
+                            dragPosFloat = indicatorPos.value.coerceIn(0f, (count - 1).toFloat())
+                            lastHapticIdx = dragPosFloat.roundToInt().coerceIn(0, count - 1)
+                            isDragging = true
+                            if (!grabbedPill) {
+                                val nextPos = ((startOffset.x - anchorWithinPillPx) / stride)
+                                    .coerceIn(0f, (count - 1).toFloat())
+                                dragPosFloat = nextPos
+                                scope.launch { indicatorPos.snapTo(nextPos) }
+                                val crossed = nextPos.roundToInt().coerceIn(0, count - 1)
+                                if (crossed != lastHapticIdx) {
+                                    lastHapticIdx = crossed
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val w = size.width.toFloat()
+                            val segW = ((w - gapPx * (count - 1)) / count).coerceAtLeast(1f)
+                            val stride = segW + gapPx
+                            dragAccumX += dragAmount
+                            val targetLeft = (dragOriginX + dragAccumX) - anchorWithinPillPx
+                            val nextPos = (targetLeft / stride).coerceIn(0f, (count - 1).toFloat())
+                            dragPosFloat = nextPos
+                            scope.launch { indicatorPos.snapTo(nextPos) }
+                            val crossed = nextPos.roundToInt().coerceIn(0, count - 1)
+                            if (crossed != lastHapticIdx) {
+                                lastHapticIdx = crossed
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            val target = dragPosFloat.roundToInt().coerceIn(0, count - 1)
+                            isDragging = false
+                            scope.launch { indicatorPos.animateTo(target.toFloat(), springSpec) }
+                            if (target != currentSelectedIndex) {
+                                currentOnSelect(currentOptions[target])
+                            }
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            scope.launch {
+                                indicatorPos.animateTo(currentSelectedIndex.toFloat(), springSpec)
+                            }
+                        },
+                    )
+                },
+        ) {
+            // Single sliding active pill following finger with spring snap
+            if (segWidthPx > 0f && trackHeightPx > 0f) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((pos * stridePx).roundToInt(), 0) }
+                        .width(with(density) { segWidthPx.toDp() })
+                        .height(with(density) { trackHeightPx.toDp() })
+                        .clip(RoundedCornerShape(50))
+                        .background(pillBg),
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                options.forEachIndexed { idx, opt ->
+                    val proximity = (1f - abs(idx - pos)).coerceIn(0f, 1f)
+                    val fg = lerp(p.textMuted, activeFgFor(idx), proximity)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                if (idx != selectedIndex) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelect(opt)
+                            }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = opt,
+                            fontFamily = HostGrotesk,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (proximity > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

@@ -1,32 +1,31 @@
 package com.cherry.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -37,18 +36,32 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.cherry.app.data.local.JsonCodecs
 import com.cherry.app.data.local.PeriodEntity
 import com.cherry.app.data.local.TaskEntity
@@ -61,6 +74,7 @@ import com.cherry.app.ui.components.TierDot
 import com.cherry.app.ui.theme.HostGrotesk
 import com.cherry.app.ui.theme.LocalCherryPalette
 import com.cherry.app.ui.theme.Newsreader
+import kotlinx.coroutines.delay
 
 @Composable
 fun TodayScreen(
@@ -76,6 +90,10 @@ fun TodayScreen(
     onEditNotes: () -> Unit,
 ) {
     val p = LocalCherryPalette.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val lazyListState = rememberLazyListState()
+
     val today = remember { CherryCalendar.todayLocal() }
     val todayStr = remember(today) { CherryCalendar.formatDate(today) }
     val (_, currentPid) = remember { CherryCalendar.getPeriodForDay(today) }
@@ -109,7 +127,7 @@ fun TodayScreen(
             "Should" -> todayTasks.filter { it.tier.equals("Should Do", ignoreCase = true) }
             else -> todayTasks
         }
-        val list = if (tierFilter == "All") {
+        if (tierFilter == "All") {
             // In All view, group In progress -> Not started -> Done (sorted within group by orderIndex)
             byTier.sortedWith(
                 compareBy<TaskEntity> {
@@ -121,20 +139,173 @@ fun TodayScreen(
                 }.thenBy { it.orderIndex }
             )
         } else {
-            byTier.filter { LocalRatingEngine.getEffectiveStatus(it, todayStr) == statusTab }.sortedBy { it.orderIndex }
+            byTier.filter { LocalRatingEngine.getEffectiveStatus(it, todayStr) == statusTab }
+                .sortedBy { it.orderIndex }
         }
-        list
+    }
+
+    // Drag-and-drop reorder state (grouped strictly within same effective status, never into Done)
+    var workingOrder by remember { mutableStateOf(filteredTasks) }
+    var pendingOrderIds by remember { mutableStateOf<List<String>?>(null) }
+    var draggingTaskId by remember { mutableStateOf<String?>(null) }
+    var draggingStatus by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var didOrderChange by remember { mutableStateOf(false) }
+    var listBounds by remember { mutableStateOf<Rect?>(null) }
+    var edgeAutoScrollVelocity by remember { mutableFloatStateOf(0f) }
+    val itemHeights = remember { mutableStateMapOf<String, Float>() }
+    val rowBoundsMap = remember { mutableStateMapOf<String, Rect>() }
+
+    LaunchedEffect(filteredTasks, draggingTaskId) {
+        if (draggingTaskId == null) {
+            val filteredIds = filteredTasks.map { it.taskId }
+            val pending = pendingOrderIds
+            if (pending == null || filteredIds == pending || filteredIds.toSet() != pending.toSet()) {
+                workingOrder = filteredTasks
+                pendingOrderIds = null
+            }
+        }
+    }
+
+    val itemGapPx = with(density) { 12.dp.toPx() }
+    val edgeZonePx = with(density) { 56.dp.toPx() }
+    val maxScrollStepPx = with(density) { 6.dp.toPx() }
+
+    val currentWorkingOrder by rememberUpdatedState(workingOrder)
+    val currentTodayTasks by rememberUpdatedState(todayTasks)
+    val currentTierFilter by rememberUpdatedState(tierFilter)
+    val currentOnReorder by rememberUpdatedState(onReorderTasks)
+
+    fun trySwapActiveItem() {
+        val activeId = draggingTaskId ?: return
+        val activeStatus = draggingStatus ?: return
+        val list = workingOrder
+        val currentIdx = list.indexOfFirst { it.taskId == activeId }
+        if (currentIdx == -1) return
+        val draggedHeight = itemHeights[activeId] ?: return
+
+        // Move DOWN within same status group
+        val nextIdx = currentIdx + 1
+        if (nextIdx < list.size &&
+            LocalRatingEngine.getEffectiveStatus(list[nextIdx], todayStr) == activeStatus
+        ) {
+            val nextHeight = itemHeights[list[nextIdx].taskId] ?: draggedHeight
+            val threshold = (draggedHeight + nextHeight) / 2f + itemGapPx
+            if (dragOffsetY > threshold) {
+                val mutable = list.toMutableList()
+                val tmp = mutable[nextIdx]
+                mutable[nextIdx] = mutable[currentIdx]
+                mutable[currentIdx] = tmp
+                workingOrder = mutable
+                dragOffsetY -= (nextHeight + itemGapPx)
+                didOrderChange = true
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                return
+            }
+        }
+
+        // Move UP within same status group
+        val prevIdx = currentIdx - 1
+        if (prevIdx >= 0 &&
+            LocalRatingEngine.getEffectiveStatus(list[prevIdx], todayStr) == activeStatus
+        ) {
+            val prevHeight = itemHeights[list[prevIdx].taskId] ?: draggedHeight
+            val threshold = (draggedHeight + prevHeight) / 2f + itemGapPx
+            if (dragOffsetY < -threshold) {
+                val mutable = list.toMutableList()
+                val tmp = mutable[prevIdx]
+                mutable[prevIdx] = mutable[currentIdx]
+                mutable[currentIdx] = tmp
+                workingOrder = mutable
+                dragOffsetY += (prevHeight + itemGapPx)
+                didOrderChange = true
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+
+    fun updateEdgeScroll(fingerRootY: Float) {
+        val b = listBounds
+        edgeAutoScrollVelocity = if (b == null) {
+            0f
+        } else {
+            when {
+                fingerRootY > b.bottom - edgeZonePx -> {
+                    val ratio = ((fingerRootY - (b.bottom - edgeZonePx)) / edgeZonePx).coerceIn(0.25f, 1f)
+                    maxScrollStepPx * ratio
+                }
+                fingerRootY < b.top + edgeZonePx -> {
+                    val ratio = (((b.top + edgeZonePx) - fingerRootY) / edgeZonePx).coerceIn(0.25f, 1f)
+                    -maxScrollStepPx * ratio
+                }
+                else -> 0f
+            }
+        }
+    }
+
+    LaunchedEffect(draggingTaskId != null) {
+        while (draggingTaskId != null) {
+            val vel = edgeAutoScrollVelocity
+            if (vel != 0f) {
+                val consumed = lazyListState.scrollBy(vel)
+                if (consumed != 0f) {
+                    dragOffsetY += consumed
+                    trySwapActiveItem()
+                }
+            }
+            delay(16L)
+        }
+        edgeAutoScrollVelocity = 0f
+    }
+
+    fun finishDrag() {
+        val changed = didOrderChange
+        val subsetIds = currentWorkingOrder.map { it.taskId }
+        draggingTaskId = null
+        draggingStatus = null
+        dragOffsetY = 0f
+        didOrderChange = false
+        edgeAutoScrollVelocity = 0f
+        if (changed) {
+            pendingOrderIds = subsetIds
+            val finalIds = if (currentTierFilter == "All") {
+                subsetIds
+            } else {
+                val subsetSet = subsetIds.toSet()
+                val fullGrouped = currentTodayTasks.sortedWith(
+                    compareBy<TaskEntity> {
+                        when (LocalRatingEngine.getEffectiveStatus(it, todayStr)) {
+                            "In progress" -> 0
+                            "Not started" -> 1
+                            else -> 2
+                        }
+                    }.thenBy { it.orderIndex }
+                )
+                val iter = subsetIds.iterator()
+                fullGrouped.map { t ->
+                    if (t.taskId in subsetSet && iter.hasNext()) iter.next() else t.taskId
+                }
+            }
+            currentOnReorder(finalIds)
+        }
+    }
+
+    val statusGroupCounts = remember(workingOrder, todayStr) {
+        workingOrder.groupingBy { LocalRatingEngine.getEffectiveStatus(it, todayStr) }.eachCount()
     }
 
     LazyColumn(
+        state = lazyListState,
+        userScrollEnabled = draggingTaskId == null,
         modifier = Modifier
             .fillMaxSize()
-            .background(p.bg),
+            .background(p.bg)
+            .onGloballyPositioned { listBounds = it.boundsInRoot() },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Date Header
-        item {
+        item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = CherryCalendar.formatHeaderDate(today),
@@ -154,7 +325,7 @@ fun TodayScreen(
 
         // Pinned Notes Card (full width end-to-end, hidden when empty)
         if (noticeItems.isNotEmpty()) {
-            item {
+            item(key = "notes") {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = p.surface,
@@ -203,7 +374,7 @@ fun TodayScreen(
         }
 
         // Quarter keys, JP Log, Violations — exact webapp styling (emerald / amber / rose)
-        item {
+        item(key = "metrics") {
             val emeraldFg = if (p.isDark) Color(0xFF6EE7B7) else Color(0xFF059669)
             val emeraldBg = if (p.isDark) Color(0x1A10B981) else Color(0xB3ECFDF5)
             val emeraldBorder = if (p.isDark) Color(0x3310B981) else Color(0xB3A7F3D0)
@@ -220,7 +391,7 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -228,13 +399,13 @@ fun TodayScreen(
                     border = BorderStroke(1.dp, emeraldBorder),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Rounded.Key, null, tint = emeraldFg, modifier = Modifier.size(13.dp))
-                        Text("Quarter keys", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = emeraldFg.copy(alpha = 0.85f))
-                        Text("$keysRemaining / $keysInitial", fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = emeraldFg)
+                        Icon(Icons.Rounded.Key, null, tint = emeraldFg, modifier = Modifier.size(12.dp))
+                        Text("Quarter keys", fontFamily = HostGrotesk, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = emeraldFg.copy(alpha = 0.85f))
+                        Text("$keysRemaining / $keysInitial", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = emeraldFg)
                     }
                 }
                 Surface(
@@ -245,13 +416,13 @@ fun TodayScreen(
                 ) {
                     val fg = if (jpOver) roseFg else amberFg
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Rounded.Restaurant, null, tint = fg, modifier = Modifier.size(13.dp))
-                        Text("JP Log", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = fg.copy(alpha = 0.85f))
-                        Text("${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)}", fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                        Icon(Icons.Rounded.Restaurant, null, tint = fg, modifier = Modifier.size(12.dp))
+                        Text("JP Log", fontFamily = HostGrotesk, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = fg.copy(alpha = 0.85f))
+                        Text("${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)}", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = fg)
                     }
                 }
                 Surface(
@@ -261,20 +432,20 @@ fun TodayScreen(
                     modifier = Modifier.clickable(onClick = onOpenViolation),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Rounded.WarningAmber, null, tint = roseFg, modifier = Modifier.size(13.dp))
-                        Text("Violations", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = roseFg.copy(alpha = 0.85f))
-                        Text(violationsCount.toString(), fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = roseFg)
+                        Icon(Icons.Rounded.WarningAmber, null, tint = roseFg, modifier = Modifier.size(12.dp))
+                        Text("Violations", fontFamily = HostGrotesk, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = roseFg.copy(alpha = 0.85f))
+                        Text(violationsCount.toString(), fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = roseFg)
                     }
                 }
             }
         }
 
-        // Color-accurate Tier Filter Pills
-        item {
+        // Color-accurate Draggable Tier Filter Pills
+        item(key = "filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SegmentedPills(
                     options = listOf("All", "Routine", "Must", "Should"),
@@ -293,8 +464,8 @@ fun TodayScreen(
             }
         }
 
-        if (filteredTasks.isEmpty()) {
-            item {
+        if (workingOrder.isEmpty()) {
+            item(key = "empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -310,7 +481,7 @@ fun TodayScreen(
                 }
             }
         } else {
-            itemsIndexed(filteredTasks, key = { _, t -> t.taskId }) { idx, task ->
+            items(workingOrder, key = { it.taskId }) { task ->
                 val effStatus = LocalRatingEngine.getEffectiveStatus(task, todayStr)
                 val isDone = effStatus == "Done"
                 val isLockedShould = openMustsExist &&
@@ -327,9 +498,12 @@ fun TodayScreen(
                         today = today,
                     )
                 }
-                val canReorder = tierFilter == "All" && effStatus == "Not started"
-                val sameGroupPrev = canReorder && idx > 0 && LocalRatingEngine.getEffectiveStatus(filteredTasks[idx - 1], todayStr) == "Not started"
-                val sameGroupNext = canReorder && idx < filteredTasks.lastIndex && LocalRatingEngine.getEffectiveStatus(filteredTasks[idx + 1], todayStr) == "Not started"
+                val isDragging = draggingTaskId == task.taskId
+                val canDrag = !isDone && (statusGroupCounts[effStatus] ?: 0) > 1
+                val dragModifier = if (!isDragging) Modifier.animateItem() else Modifier
+
+                val currentEffStatus by rememberUpdatedState(effStatus)
+                val currentCanDrag by rememberUpdatedState(canDrag)
 
                 TodayTaskRow(
                     task = task,
@@ -337,22 +511,40 @@ fun TodayScreen(
                     badge = badge,
                     isLockedShould = isLockedShould,
                     isAllMode = tierFilter == "All",
-                    showMoveUp = sameGroupPrev,
-                    showMoveDown = sameGroupNext,
-                    onMoveUp = {
-                        val mutable = filteredTasks.map { it.taskId }.toMutableList()
-                        val tmp = mutable[idx - 1]
-                        mutable[idx - 1] = mutable[idx]
-                        mutable[idx] = tmp
-                        onReorderTasks(mutable)
-                    },
-                    onMoveDown = {
-                        val mutable = filteredTasks.map { it.taskId }.toMutableList()
-                        val tmp = mutable[idx + 1]
-                        mutable[idx + 1] = mutable[idx]
-                        mutable[idx] = tmp
-                        onReorderTasks(mutable)
-                    },
+                    isDragging = isDragging,
+                    dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                    modifier = dragModifier
+                        .zIndex(if (isDragging) 10f else 0f)
+                        .onSizeChanged { itemHeights[task.taskId] = it.height.toFloat() }
+                        .onGloballyPositioned { rowBoundsMap[task.taskId] = it.boundsInRoot() }
+                        .pointerInput(task.taskId) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { localOffset ->
+                                    if (!currentCanDrag) return@detectDragGesturesAfterLongPress
+                                    draggingTaskId = task.taskId
+                                    draggingStatus = currentEffStatus
+                                    dragOffsetY = 0f
+                                    didOrderChange = false
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val rowTop = rowBoundsMap[task.taskId]?.top ?: 0f
+                                    updateEdgeScroll(rowTop + localOffset.y)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    if (draggingTaskId != task.taskId) return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    dragOffsetY += dragAmount.y
+                                    trySwapActiveItem()
+                                    val rowTop = rowBoundsMap[task.taskId]?.top ?: 0f
+                                    updateEdgeScroll(rowTop + change.position.y)
+                                },
+                                onDragEnd = {
+                                    if (draggingTaskId == task.taskId) finishDrag()
+                                },
+                                onDragCancel = {
+                                    if (draggingTaskId == task.taskId) finishDrag()
+                                },
+                            )
+                        },
                     onPrimaryAction = {
                         if (isDone) return@TodayTaskRow
                         if (tierFilter == "All") {
@@ -380,10 +572,9 @@ private fun TodayTaskRow(
     badge: com.cherry.app.domain.DaysLeftBadge?,
     isLockedShould: Boolean,
     isAllMode: Boolean,
-    showMoveUp: Boolean,
-    showMoveDown: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
+    isDragging: Boolean,
+    dragOffsetY: Float,
+    modifier: Modifier = Modifier,
     onPrimaryAction: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -391,17 +582,28 @@ private fun TodayTaskRow(
     val isDone = effectiveStatus == "Done"
     val subtasks = remember(task.subtasksJson) { JsonCodecs.decodeSubtasks(task.subtasksJson) }
     val doneSub = subtasks.count { it.is_completed }
+    val liftElevation by animateDpAsState(if (isDragging) 10.dp else 0.dp, tween(140), label = "dragElev")
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = p.surface,
+        color = if (isDragging) p.surfaceElevated else p.surface,
         border = BorderStroke(
-            1.dp,
-            if (effectiveStatus == "In progress") p.accent.copy(alpha = 0.25f) else p.border,
+            if (isDragging) 1.5.dp else 1.dp,
+            when {
+                isDragging -> p.accent
+                effectiveStatus == "In progress" -> p.accent.copy(alpha = 0.25f)
+                else -> p.border
+            },
         ),
-        modifier = Modifier
+        shadowElevation = liftElevation,
+        modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .graphicsLayer {
+                translationY = dragOffsetY
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+            }
+            .clickable(enabled = !isDragging, onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -432,7 +634,7 @@ private fun TodayTaskRow(
                         },
                         CircleShape,
                     )
-                    .clickable(enabled = !isDone && !isLockedShould, onClick = onPrimaryAction),
+                    .clickable(enabled = !isDone && !isLockedShould && !isDragging, onClick = onPrimaryAction),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
@@ -483,35 +685,6 @@ private fun TodayTaskRow(
                                 fontSize = 11.sp,
                                 color = p.textMuted,
                             )
-                        }
-                    }
-                }
-            }
-
-            if (showMoveUp || showMoveDown) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (showMoveUp) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(p.surfaceElevated)
-                                .clickable(onClick = onMoveUp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.ArrowUpward, "Move up", tint = p.textMuted, modifier = Modifier.size(13.dp))
-                        }
-                    }
-                    if (showMoveDown) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(p.surfaceElevated)
-                                .clickable(onClick = onMoveDown),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.ArrowDownward, "Move down", tint = p.textMuted, modifier = Modifier.size(13.dp))
                         }
                     }
                 }
