@@ -6,100 +6,103 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Semantic Neutral Surface & Ink System (backed by CSS variables in index.css)
+        canvas: "var(--bg-canvas)",
+        surface: {
+          DEFAULT: "var(--bg-surface)",
+          subtle: "var(--bg-subtle)",
+          control: "var(--bg-control)",
+          "icon-btn": "var(--bg-icon-btn)",
+          hover: "var(--bg-hover)",
+          active: "var(--bg-active)",
+        },
+        divider: "var(--border-divider)",
+        "card-rim": "var(--card-rim)",
+        "border-strong": "var(--border-strong)",
+        ink: {
+          primary: "var(--text-primary)",
+          secondary: "var(--text-secondary)",
+          muted: "var(--text-muted)",
+        },
+        accent: {
+          DEFAULT: "var(--accent)",
+          text: "var(--accent-text)",
+          soft: "var(--accent-soft)",
+          hover: "var(--accent-hover)",
+          fg: "var(--on-accent)",
+        },
+        // Locked Brand Palette (from cherry-icon.svg)
         cherry: {
-          // Primary Brand Red from cherry-icon.svg #FF5252
           flesh: "#FF5252",
           DEFAULT: "#FF5252",
           50: "#FFF5F5",
           100: "#FFE8E8",
-          200: "#FFCCCC", // Pastel soft highlight from cherry-icon.svg
+          200: "#FFCCCC",
           300: "#FFA3A3",
-          400: "#FF7070", // Hover/pressed light
+          400: "#FF7070",
           500: "#FF5252",
-          600: "#E03E3E", // Pressed accent
-          700: "#CB2328", // Strong contrast dark red
+          600: "#E03E3E",
+          700: "#CB2328",
           800: "#990F14",
           900: "#6B0508",
-
-          // Vector Pastel Highlight from cherry-icon.svg #FFCCCC
           blush: "#FFCCCC",
           "blush-50": "#FFF9F9",
           "blush-100": "#FFECEC",
-
-          // Organic Stem Leaf Green from cherry-icon.svg #89D66D
           leaf: "#89D66D",
           "leaf-50": "#F5FCF2",
           "leaf-100": "#E6F8DF",
           "leaf-600": "#6FBA53",
           "leaf-700": "#54983C",
-
-          // Contrast neutrals
-          ink: "#111827",
-          "ink-600": "#374151",
-          "ink-muted": "#6B7280",
-          surface: "#FDF8F8",
         },
         routine: {
-          DEFAULT: "#A855F7",
-          subtle: "rgba(168, 85, 247, 0.12)",
-          text: "#9333EA",
+          DEFAULT: "var(--tier-routine)",
+          subtle: "rgba(29, 78, 216, 0.10)",
+          text: "var(--tier-routine)",
         },
         must: {
-          DEFAULT: "#EF4444",
-          subtle: "rgba(239, 68, 68, 0.12)",
-          text: "#DC2626",
+          DEFAULT: "var(--tier-must)",
+          subtle: "rgba(203, 35, 40, 0.10)",
+          text: "var(--tier-must)",
         },
         should: {
-          DEFAULT: "#10B981",
-          subtle: "rgba(16, 185, 129, 0.12)",
-          text: "#059669",
+          DEFAULT: "var(--tier-should)",
+          subtle: "rgba(21, 128, 61, 0.10)",
+          text: "var(--tier-should-active)",
         },
         stone: {
           750: "#34322e",
           850: "#1f1e1b",
         },
-        canvas: {
-          light: "#F8F9F5",
-          dark: "#121310",
-        },
-        surface: {
-          light: "#FFFFFF",
-          dark: "#181915",
-          elevatedDark: "#1C1D18",
-          wellDark: "#141512",
-        },
-        ink: {
-          primaryLight: "#1C1917",
-          primaryDark: "#F3F4F1",
-          secondaryLight: "#57534E",
-          secondaryDark: "#A8A29E",
-          mutedLight: "#78716C",
-          mutedDark: "#78716C",
-        },
       },
       fontFamily: {
-        sans: ['"Host Grotesk"', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
-        display: ['"Newsreader"', 'Georgia', 'serif'],
-        brand: ['"Unbounded"', '"Host Grotesk"', 'sans-serif'],
-        heading: ['"Host Grotesk"', 'sans-serif'],
-        mono: ['"Host Grotesk"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        sans: [
+          '"Host Grotesk"',
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "sans-serif",
+        ],
+        display: ['"Newsreader"', "Georgia", "serif"],
+        heading: ['"Host Grotesk"', "sans-serif"],
+        mono: ['"Host Grotesk"', "ui-sans-serif", "system-ui", "sans-serif"],
       },
       fontSize: {
-        '3xs': ['0.625rem', { lineHeight: '0.875rem' }],
-        '2xs': ['0.6875rem', { lineHeight: '0.9375rem' }],
+        "2xs": ["0.6875rem", { lineHeight: "0.8125rem", letterSpacing: "0.01em" }], // 11px minimum micro label
       },
       borderRadius: {
-        card: "1.25rem",
+        sm: "6px",
+        md: "10px",
+        lg: "20px",
+        xl: "28px",
+        full: "9999px",
         capsule: "9999px",
-        lg: "8px",
-        xl: "12px",
-        xxl: "16px",
-        xxxl: "24px",
       },
       boxShadow: {
-        soft: "0 4px 20px -2px rgba(0, 0, 0, 0.05)",
-        lift: "0 12px 32px -4px rgba(0, 0, 0, 0.09)",
-        floating: "0 8px 30px -4px rgba(0, 0, 0, 0.08), 0 2px 8px -2px rgba(0, 0, 0, 0.04)",
+        card: "var(--shadow-card)",
+        chip: "var(--shadow-chip)",
+        overlay: "var(--shadow-overlay)",
+        soft: "var(--shadow-card)",
       },
       keyframes: {
         "fade-in": {

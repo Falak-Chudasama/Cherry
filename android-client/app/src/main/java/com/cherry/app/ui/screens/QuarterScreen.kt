@@ -1,6 +1,5 @@
 package com.cherry.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -31,14 +31,14 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,9 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -70,15 +72,52 @@ import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.LocalRatingEngine
 import com.cherry.app.ui.components.CherryInputField
 import com.cherry.app.ui.components.DaysLeftPill
-import com.cherry.app.ui.components.TierDot
-import com.cherry.app.ui.theme.HostGrotesk
+import com.cherry.app.ui.theme.CherryPalette
 import com.cherry.app.ui.theme.LocalCherryPalette
 import com.cherry.app.ui.theme.Newsreader
 import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.math.roundToInt
 
 private val KANBAN_STATUSES = listOf("Not started", "In progress", "Done")
+
+private fun quarterDueUrgency(task: TaskEntity, today: LocalDate): Long {
+    if (task.tier.equals("Routine", ignoreCase = true)) return Long.MAX_VALUE
+    val days = JsonCodecs.decodeIntList(task.scheduledDaysJson)
+    val last = CherryCalendar.getTaskLastDate(task.periodId, days, task.targetDate)
+    return ChronoUnit.DAYS.between(today, last)
+}
+
+private fun quarterTierColor(tier: String, p: CherryPalette): Color = when (tier.lowercase()) {
+    "must do", "must" -> p.tierMust
+    "routine" -> p.tierRoutine
+    else -> p.tierShould
+}
+
+private fun quarterTierShort(tier: String): String = when (tier.lowercase()) {
+    "must do", "must" -> "Must"
+    "routine" -> "Routine"
+    else -> "Should"
+}
+
+private class QuarterDragRefs {
+    val columnBounds = HashMap<String, Rect>()
+    val cardOriginMap = HashMap<String, Offset>()
+    var boardBounds: Rect? = null
+}
+
+private fun Modifier.quarterCard(p: CherryPalette, shape: Shape, lightElev: Float = 4f): Modifier = this
+    .shadow(
+        elevation = if (p.isDark) 0.dp else lightElev.dp,
+        shape = shape,
+        ambientColor = p.ambientShadow,
+        spotColor = p.spotShadow,
+        clip = false,
+    )
+    .background(p.surface, shape)
+    .border(if (p.isDark) 1.dp else 0.5.dp, p.cardRim, shape)
 
 @Composable
 fun QuarterScreen(
@@ -92,6 +131,7 @@ fun QuarterScreen(
     onSetTaskStatus: (TaskEntity, String) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onSaveBoard: (String, List<NoteItem>, List<NoteItem>, String) -> Unit,
+    onDraggingChange: (Boolean) -> Unit = {},
 ) {
     val p = LocalCherryPalette.current
     val density = LocalDensity.current
@@ -102,7 +142,6 @@ fun QuarterScreen(
     }
     val todayDayNum = remember(today) { CherryCalendar.getDayNumberInPeriod(today) }
 
-    // Default to All Days per user preference
     var selectedDay by remember(periodId) { mutableStateOf<Int?>(null) }
 
     var noticeInput by remember { mutableStateOf("") }
@@ -127,24 +166,30 @@ fun QuarterScreen(
         }
     }
 
-    val filteredTasks = remember(tasks, selectedDay, meta.totalDays) {
+    // Sort tasks by due-date urgency ascending with precomputed map (zero O(N log N) JSON decoding).
+    val urgencyById = remember(tasks, today) {
+        HashMap<String, Long>(tasks.size).apply {
+            tasks.forEach { put(it.taskId, quarterDueUrgency(it, today)) }
+        }
+    }
+    val filteredTasks = remember(tasks, urgencyById, selectedDay, meta.totalDays) {
         tasks.filter { t ->
             selectedDay == null || LocalRatingEngine.isScheduledOnDay(t, selectedDay!!, meta.totalDays)
-        }.sortedBy { it.orderIndex }
+        }.sortedWith(
+            compareBy<TaskEntity> { urgencyById[it.taskId] ?: Long.MAX_VALUE }
+                .thenBy { it.orderIndex }
+        )
     }
 
-    // Horizontal Kanban drag-and-drop state (with gentle edge auto-scroll)
     val boardScrollState = rememberScrollState()
-    val columnBounds = remember { mutableStateMapOf<String, Rect>() }
-    var boardBounds by remember { mutableStateOf<Rect?>(null) }
+    val dragRefs = remember { QuarterDragRefs() }
     var draggingTask by remember { mutableStateOf<TaskEntity?>(null) }
     var dragFingerRoot by remember { mutableStateOf(Offset.Zero) }
-    var dragOffsetFromOrigin by remember { mutableStateOf(Offset.Zero) }
     var hoveredColumn by remember { mutableStateOf<String?>(null) }
     var edgeAutoScrollVelocity by remember { mutableFloatStateOf(0f) }
 
-    // Gentle auto-scroll loop while long-press dragging near left/right edge
     LaunchedEffect(draggingTask != null) {
+        onDraggingChange(draggingTask != null)
         while (draggingTask != null) {
             if (edgeAutoScrollVelocity != 0f) {
                 val target = (boardScrollState.value + edgeAutoScrollVelocity.roundToInt())
@@ -163,11 +208,11 @@ fun QuarterScreen(
 
     fun updateDragTarget(fingerRoot: Offset) {
         dragFingerRoot = fingerRoot
-        hoveredColumn = columnBounds.entries.firstOrNull { (_, rect) ->
+        hoveredColumn = dragRefs.columnBounds.entries.firstOrNull { (_, rect) ->
             fingerRoot.x >= rect.left && fingerRoot.x <= rect.right
         }?.key
 
-        val b = boardBounds
+        val b = dragRefs.boardBounds
         edgeAutoScrollVelocity = if (b == null) {
             0f
         } else {
@@ -185,27 +230,29 @@ fun QuarterScreen(
         }
     }
 
+    val cardShape = RoundedCornerShape(20.dp)
+
     Box(modifier = Modifier.fillMaxSize().background(p.bg)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             userScrollEnabled = draggingTask == null,
             contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Segmented Period Switcher: ‹ | label · date range | ›
+            // Soft-shadow Period Switcher
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.surface)
-                        .border(1.dp, p.borderStrong, RoundedCornerShape(10.dp)),
+                        .quarterCard(p = p, shape = cardShape, lightElev = 4f)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
                             .clickable { onChangePeriod(CherryCalendar.getAdjacentPeriodId(periodId, -1)) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -214,26 +261,29 @@ fun QuarterScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             text = meta.label,
                             fontFamily = Newsreader,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
                             color = p.textPrimary,
                         )
                         Text(
                             text = meta.dateRange,
-                            fontFamily = HostGrotesk,
-                            fontSize = 11.5.sp,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
                             color = p.textMuted,
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
                             .clickable { onChangePeriod(CherryCalendar.getAdjacentPeriodId(periodId, +1)) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -242,12 +292,12 @@ fun QuarterScreen(
                 }
             }
 
-            // Color-accurate Day Filter Slider + clean solid + button (no glow)
+            // Floating Day Filter Chips + circular + button
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(start = 16.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -255,49 +305,52 @@ fun QuarterScreen(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         DayChip(
                             label = "All",
                             selected = selectedDay == null,
-                            activeBg = if (p.isDark) Color(0xFFF5F5F4) else Color(0xFF1C1917),
-                            activeFg = if (p.isDark) Color(0xFF141413) else Color.White,
+                            isToday = false,
                             onClick = { selectedDay = null },
                         )
                         for (d in 1..meta.totalDays) {
-                            val isTodayPill = isCurrentPeriod && d == todayDayNum
                             DayChip(
                                 label = "D$d",
                                 selected = selectedDay == d,
-                                activeBg = if (isTodayPill) Color(0xFFFF5252) else if (p.isDark) Color(0xFFF5F5F4) else Color(0xFF1C1917),
-                                activeFg = if (isTodayPill) Color.White else if (p.isDark) Color(0xFF141413) else Color.White,
-                                accentDot = isTodayPill && selectedDay != d,
+                                isToday = isCurrentPeriod && d == todayDayNum,
                                 onClick = { selectedDay = d },
                             )
                         }
                     }
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(50))
+                            .size(40.dp)
+                            .shadow(
+                                elevation = if (p.isDark) 0.dp else 6.dp,
+                                shape = CircleShape,
+                                ambientColor = p.accent.copy(alpha = 0.25f),
+                                spotColor = p.accent.copy(alpha = 0.30f),
+                                clip = false,
+                            )
+                            .clip(CircleShape)
                             .background(p.accent)
                             .clickable { onAddTaskForPeriod(periodId, selectedDay) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Add, "Add task to period", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, "Add task to period", tint = p.onAccent, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
-            // True Horizontal 3-Column Kanban Board with Long-Press Drag & Drop
+            // Horizontal 3-Column Kanban Board (Airbnb 20.dp cards, borderless flat inner rows)
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { boardBounds = it.boundsInRoot() }
+                        .onGloballyPositioned { dragRefs.boardBounds = it.boundsInRoot() }
                         .horizontalScroll(boardScrollState, enabled = draggingTask == null)
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -307,8 +360,8 @@ fun QuarterScreen(
                         }
                         val isTarget = draggingTask != null && hoveredColumn == colStatus
                         val colAccent = when (colStatus) {
-                            "Done" -> Color(0xFF10B981)
-                            "In progress" -> Color(0xFF0EA5E9)
+                            "Done" -> p.positive
+                            "In progress" -> p.telemetryJp
                             else -> p.textMuted
                         }
                         val colIcon = when (colStatus) {
@@ -317,117 +370,117 @@ fun QuarterScreen(
                             else -> Icons.Rounded.RadioButtonUnchecked
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = p.surface,
-                            border = BorderStroke(
-                                if (isTarget) 1.5.dp else 1.dp,
-                                if (isTarget) p.accent else p.border,
-                            ),
+                        Column(
                             modifier = Modifier
-                                .width(272.dp)
-                                .heightIn(min = 240.dp)
+                                .width(276.dp)
+                                .heightIn(min = 220.dp)
+                                .shadow(
+                                    elevation = if (p.isDark) 0.dp else 4.dp,
+                                    shape = cardShape,
+                                    ambientColor = p.ambientShadow,
+                                    spotColor = p.spotShadow,
+                                    clip = false,
+                                )
+                                .background(p.surface, cardShape)
+                                .border(
+                                    width = if (isTarget) 1.5.dp else if (p.isDark) 1.dp else 0.5.dp,
+                                    color = if (isTarget) p.accent else p.cardRim,
+                                    shape = cardShape,
+                                )
                                 .onGloballyPositioned { coords ->
-                                    columnBounds[colStatus] = coords.boundsInRoot()
-                                },
+                                    dragRefs.columnBounds[colStatus] = coords.boundsInRoot()
+                                }
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                // Column Header
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(colIcon, null, tint = colAccent, modifier = Modifier.size(15.dp))
-                                        Text(
-                                            text = colStatus,
-                                            fontFamily = HostGrotesk,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = p.textPrimary,
-                                        )
-                                    }
+                                    Icon(colIcon, null, tint = colAccent, modifier = Modifier.size(16.dp))
                                     Text(
-                                        text = colTasks.size.toString(),
-                                        fontFamily = HostGrotesk,
-                                        fontSize = 11.5.sp,
-                                        color = p.textMuted,
+                                        text = colStatus,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = p.textPrimary,
                                     )
                                 }
+                                Text(
+                                    text = colTasks.size.toString(),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = p.textMuted,
+                                )
+                            }
 
-                                if (colTasks.isEmpty()) {
-                                    Box(
+                            if (colTasks.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(84.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isTarget) p.accentSoft else p.inputBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (isTarget) "Drop here" else "Empty",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isTarget) p.accent else p.textMuted,
+                                    )
+                                }
+                            } else {
+                                colTasks.forEach { task ->
+                                    val effStatus = LocalRatingEngine.getEffectiveStatus(task, statusDateStr)
+                                    val isDone = effStatus == "Done"
+                                    val isBeingDragged = draggingTask?.taskId == task.taskId
+
+                                    KanbanTaskCard(
+                                        task = task,
+                                        effectiveStatus = effStatus,
+                                        today = today,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(92.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .border(
-                                                1.dp,
-                                                if (isTarget) p.accent.copy(alpha = 0.6f) else p.border,
-                                                RoundedCornerShape(9.dp),
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = if (isTarget) "Drop here" else "Empty",
-                                            fontFamily = HostGrotesk,
-                                            fontSize = 12.sp,
-                                            color = if (isTarget) p.accent else p.textMuted,
-                                        )
-                                    }
-                                } else {
-                                    colTasks.forEach { task ->
-                                        val effStatus = LocalRatingEngine.getEffectiveStatus(task, statusDateStr)
-                                        val isDone = effStatus == "Done"
-                                        val isBeingDragged = draggingTask?.taskId == task.taskId
-                                        var cardOriginRoot by remember(task.taskId) { mutableStateOf(Offset.Zero) }
-
-                                        KanbanTaskCard(
-                                            task = task,
-                                            effectiveStatus = effStatus,
-                                            today = today,
-                                            modifier = Modifier
-                                                .alpha(if (isBeingDragged) 0.28f else 1f)
-                                                .onGloballyPositioned { coords ->
-                                                    cardOriginRoot = coords.localToRoot(Offset.Zero)
-                                                }
-                                                .pointerInput(task.taskId, isDone) {
-                                                    if (isDone) return@pointerInput
-                                                    detectDragGesturesAfterLongPress(
-                                                        onDragStart = { startInCard ->
-                                                            draggingTask = task
-                                                            dragOffsetFromOrigin = Offset.Zero
-                                                            updateDragTarget(cardOriginRoot + startInCard)
-                                                        },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            dragOffsetFromOrigin += dragAmount
-                                                            updateDragTarget(dragFingerRoot + dragAmount)
-                                                        },
-                                                        onDragEnd = {
-                                                            val dropped = draggingTask
-                                                            val target = hoveredColumn
-                                                            draggingTask = null
-                                                            hoveredColumn = null
-                                                            edgeAutoScrollVelocity = 0f
-                                                            if (dropped != null && target != null && target != colStatus) {
-                                                                onSetTaskStatus(dropped, target)
-                                                            }
-                                                        },
-                                                        onDragCancel = {
-                                                            draggingTask = null
-                                                            hoveredColumn = null
-                                                            edgeAutoScrollVelocity = 0f
-                                                        },
-                                                    )
-                                                }
-                                                .clickable { onEditTask(task) },
-                                        )
-                                    }
+                                            .alpha(if (isBeingDragged) 0.28f else if (isDone) 0.60f else 1f)
+                                            .onGloballyPositioned { coords ->
+                                                dragRefs.cardOriginMap[task.taskId] = coords.localToRoot(Offset.Zero)
+                                            }
+                                            .pointerInput(task.taskId, isDone) {
+                                                if (isDone) return@pointerInput
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = { startInCard ->
+                                                        draggingTask = task
+                                                        val origin = dragRefs.cardOriginMap[task.taskId] ?: Offset.Zero
+                                                        updateDragTarget(origin + startInCard)
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        updateDragTarget(dragFingerRoot + dragAmount)
+                                                    },
+                                                    onDragEnd = {
+                                                        val dropped = draggingTask
+                                                        val target = hoveredColumn
+                                                        draggingTask = null
+                                                        hoveredColumn = null
+                                                        edgeAutoScrollVelocity = 0f
+                                                        if (dropped != null && target != null && target != colStatus) {
+                                                            onSetTaskStatus(dropped, target)
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        draggingTask = null
+                                                        hoveredColumn = null
+                                                        edgeAutoScrollVelocity = 0f
+                                                    },
+                                                )
+                                            }
+                                            .clickable { onEditTask(task) },
+                                    )
                                 }
                             }
                         }
@@ -435,9 +488,8 @@ fun QuarterScreen(
                 }
             }
 
-            // Clear breathing room between Kanban and Notes / Insights / Summary
+            // Notes, Insights, Summary
             item {
-                Spacer(Modifier.height(14.dp))
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                     BoardListCard(
                         title = "Notes",
@@ -490,81 +542,89 @@ fun QuarterScreen(
             }
 
             item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = p.surface,
-                    border = BorderStroke(1.dp, p.border),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .quarterCard(p = p, shape = cardShape, lightElev = 4f)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Summary",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = p.textPrimary,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(p.iconButtonBg)
+                                .clickable { onSaveBoard(periodId, noticeItems, insightItems, summaryText) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
-                                text = "Summary",
-                                fontFamily = HostGrotesk,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "Save",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = p.textPrimary,
                             )
-                            Text(
-                                text = "Save",
-                                fontFamily = HostGrotesk,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = p.accent,
-                                modifier = Modifier.clickable {
-                                    onSaveBoard(periodId, noticeItems, insightItems, summaryText)
-                                },
-                            )
                         }
-                        CherryInputField(
-                            value = summaryText,
-                            onValueChange = { summaryText = it },
-                            placeholder = "Write period wrap-up...",
-                            singleLine = false,
-                            minLines = 3,
-                        )
                     }
+                    CherryInputField(
+                        value = summaryText,
+                        onValueChange = { summaryText = it },
+                        placeholder = "Write period wrap-up...",
+                        singleLine = false,
+                        minLines = 3,
+                    )
                 }
             }
 
             if (jpEntries.isNotEmpty()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = p.surface,
-                        border = BorderStroke(1.dp, p.border),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 16.dp)
+                            .quarterCard(p = p, shape = cardShape, lightElev = 4f)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("JP Log", fontFamily = HostGrotesk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
-                            jpEntries.forEach { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "${entry.foodItem} · ${entry.dateStr.takeLast(5)}",
-                                        fontFamily = HostGrotesk,
-                                        fontSize = 12.5.sp,
-                                        color = p.textSecondary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "+${LocalRatingEngine.stripTrailingZeros(entry.jpValue)}",
-                                        fontFamily = HostGrotesk,
-                                        fontSize = 12.5.sp,
+                        Text(
+                            "JP Log",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = p.telemetryJp,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                        jpEntries.forEachIndexed { idx, entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${entry.foodItem} · ${entry.dateStr.takeLast(5)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = p.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "+${LocalRatingEngine.stripTrailingZeros(entry.jpValue)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (entry.exceededLimit) p.accent else p.warning,
-                                    )
-                                }
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (entry.exceededLimit) p.accent else p.telemetryJp,
+                                )
+                            }
+                            if (idx < jpEntries.lastIndex) {
+                                HorizontalDivider(thickness = 1.dp, color = p.border)
                             }
                         }
                     }
@@ -573,36 +633,45 @@ fun QuarterScreen(
 
             if (violations.isNotEmpty()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = p.surface,
-                        border = BorderStroke(1.dp, p.border),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = 16.dp)
+                            .quarterCard(p = p, shape = cardShape, lightElev = 4f)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Violations", fontFamily = HostGrotesk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
-                            violations.forEach { v ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = v.ruleName,
-                                        fontFamily = HostGrotesk,
-                                        fontSize = 12.5.sp,
-                                        color = p.textSecondary,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = if (v.qkSpent > 0) "-1 QK" else "-${LocalRatingEngine.stripTrailingZeros(v.ratingPenalty)}",
-                                        fontFamily = HostGrotesk,
-                                        fontSize = 12.sp,
+                        Text(
+                            "Violations",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = p.telemetryViolations,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                        violations.forEachIndexed { idx, v ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = v.ruleName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (v.qkSpent > 0) "-1 QK" else "-${LocalRatingEngine.stripTrailingZeros(v.ratingPenalty)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
                                         fontWeight = FontWeight.SemiBold,
-                                        color = p.accent,
-                                    )
-                                }
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = p.telemetryViolations,
+                                )
+                            }
+                            if (idx < violations.lastIndex) {
+                                HorizontalDivider(thickness = 1.dp, color = p.border)
                             }
                         }
                     }
@@ -610,13 +679,10 @@ fun QuarterScreen(
             }
         }
 
-        // Floating dragged card ghost following finger accurately
+        // Drag Ghost
         draggingTask?.let { t ->
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = p.surfaceElevated,
-                border = BorderStroke(1.5.dp, p.accent),
-                shadowElevation = 10.dp,
+            val ghostShape = RoundedCornerShape(14.dp)
+            Box(
                 modifier = Modifier
                     .zIndex(50f)
                     .width(248.dp)
@@ -627,21 +693,33 @@ fun QuarterScreen(
                         )
                     }
                     .graphicsLayer {
-                        scaleX = 1.03f
-                        scaleY = 1.03f
-                    },
+                        scaleX = 1.02f
+                        scaleY = 1.02f
+                    }
+                    .shadow(
+                        elevation = if (p.isDark) 4.dp else 12.dp,
+                        shape = ghostShape,
+                        ambientColor = p.ambientShadow,
+                        spotColor = p.spotShadow,
+                        clip = false,
+                    )
+                    .background(p.controlSurface, ghostShape)
+                    .border(1.dp, if (p.isDark) p.cardRim else p.borderStrong, ghostShape),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TierDot(t.tier)
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, quarterTierColor(t.tier, p), CircleShape),
+                    )
                     Text(
                         text = t.title,
-                        fontFamily = HostGrotesk,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = p.textPrimary,
                         maxLines = 2,
                     )
@@ -655,11 +733,12 @@ fun QuarterScreen(
 private fun KanbanTaskCard(
     task: TaskEntity,
     effectiveStatus: String,
-    today: java.time.LocalDate,
+    today: LocalDate,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalCherryPalette.current
     val isDone = effectiveStatus == "Done"
+    val tierColor = quarterTierColor(task.tier, p)
     val daysList = remember(task.scheduledDaysJson) { JsonCodecs.decodeIntList(task.scheduledDaysJson) }
     val badge = remember(task.tier, effectiveStatus, task.periodId, daysList, task.targetDate, today) {
         CherryCalendar.getDaysLeftBadge(
@@ -674,41 +753,38 @@ private fun KanbanTaskCard(
     val subtasks = remember(task.subtasksJson) { JsonCodecs.decodeSubtasks(task.subtasksJson) }
     val doneSub = subtasks.count { it.is_completed }
 
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = p.inputBg,
-        border = BorderStroke(1.dp, p.borderStrong),
-        modifier = modifier.fillMaxWidth(),
+    // Flat recessed card inside the elevated Kanban column — zero nested border!
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.inputBg)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                TierDot(task.tier)
+        Text(
+            text = task.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = p.textPrimary,
+            textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+            maxLines = 2,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = quarterTierShort(task.tier),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = if (isDone) p.textMuted else tierColor,
+            )
+            if (badge != null) DaysLeftPill(badge)
+            if (subtasks.isNotEmpty()) {
                 Text(
-                    text = task.title,
-                    fontFamily = HostGrotesk,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isDone) p.textMuted else p.textPrimary,
-                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 2,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (task.tier.equals("Routine", true)) "Routine · Daily" else task.tier,
-                    fontFamily = HostGrotesk,
-                    fontSize = 11.sp,
+                    text = "$doneSub/${subtasks.size}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = p.textMuted,
                 )
-                if (badge != null) DaysLeftPill(badge)
-                if (subtasks.isNotEmpty()) {
-                    Text(
-                        text = "$doneSub/${subtasks.size}",
-                        fontFamily = HostGrotesk,
-                        fontSize = 11.sp,
-                        color = p.textMuted,
-                    )
-                }
             }
         }
     }
@@ -718,30 +794,53 @@ private fun KanbanTaskCard(
 private fun DayChip(
     label: String,
     selected: Boolean,
-    activeBg: Color,
-    activeFg: Color,
-    accentDot: Boolean = false,
+    isToday: Boolean,
     onClick: () -> Unit,
 ) {
     val p = LocalCherryPalette.current
+    val chipShape = RoundedCornerShape(50)
+    val bg = when {
+        selected && isToday -> p.accent
+        selected -> p.selectedChipRing
+        else -> p.surface
+    }
+    val fg = when {
+        selected && isToday -> p.onAccent
+        selected -> if (p.isDark) Color(0xFF121211) else Color.White
+        else -> p.textSecondary
+    }
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) activeBg else p.surface)
-            .border(1.dp, if (selected) activeBg else p.border, RoundedCornerShape(50))
+            .shadow(
+                elevation = if (!selected && !p.isDark) 2.5.dp else 0.dp,
+                shape = chipShape,
+                ambientColor = p.ambientShadow,
+                spotColor = p.spotShadow,
+                clip = false,
+            )
+            .background(bg, chipShape)
+            .then(
+                if (!selected) Modifier.border(if (p.isDark) 1.dp else 0.5.dp, p.cardRim, chipShape)
+                else Modifier
+            )
+            .clip(chipShape)
+            .heightIn(min = 36.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (accentDot) {
-                Box(modifier = Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFF5252)))
+            if (isToday && !selected) {
+                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(p.accent))
             }
             Text(
                 text = label,
-                fontFamily = HostGrotesk,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) activeFg else p.textSecondary,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = fg,
             )
         }
     }
@@ -758,65 +857,70 @@ private fun BoardListCard(
     onRemove: (String) -> Unit,
 ) {
     val p = LocalCherryPalette.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = p.surface,
-        border = BorderStroke(1.dp, p.border),
-        modifier = Modifier.fillMaxWidth(),
+    val cardShape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .quarterCard(p = p, shape = cardShape, lightElev = 8f)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = title,
-                fontFamily = HostGrotesk,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = p.textPrimary,
-            )
-            items.forEach { n ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("•", color = p.textMuted, fontSize = 13.sp)
-                    Text(
-                        text = n.text,
-                        fontFamily = HostGrotesk,
-                        fontSize = 13.sp,
-                        color = p.textSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Remove",
-                        tint = p.textMuted,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable { onRemove(n.id) },
-                    )
-                }
-            }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = p.textPrimary,
+        )
+        items.forEach { n ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CherryInputField(
-                    value = input,
-                    onValueChange = onInputChange,
-                    placeholder = placeholder,
+                Box(
+                    modifier = Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(p.textMuted),
+                )
+                Text(
+                    text = n.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                    color = p.textSecondary,
                     modifier = Modifier.weight(1f),
                 )
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(p.pillBg)
-                        .clickable(onClick = onAdd),
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable { onRemove(n.id) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Add, "Add", tint = p.textPrimary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, "Remove", tint = p.textMuted, modifier = Modifier.size(16.dp))
                 }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CherryInputField(
+                value = input,
+                onValueChange = onInputChange,
+                placeholder = placeholder,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(p.iconButtonBg)
+                    .clickable(onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Add, "Add", tint = p.textPrimary, modifier = Modifier.size(18.dp))
             }
         }
     }

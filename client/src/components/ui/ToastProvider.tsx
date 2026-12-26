@@ -23,9 +23,9 @@ export function useToast() {
 }
 
 const iconByKind: Record<ToastKind, ReactNode> = {
-  success: <CheckCircle2 className="h-4 w-4 text-emerald-500 dark:text-emerald-400 shrink-0" />,
-  error: <AlertCircle className="h-4 w-4 text-cherry-flesh dark:text-cherry-400 shrink-0" />,
-  info: <Info className="h-4 w-4 text-cherry-600 dark:text-cherry-blush shrink-0" />,
+  success: <CheckCircle2 className="h-4 w-4 text-[#15803D] dark:text-[#4ADE80] shrink-0" />,
+  error: <AlertCircle className="h-4 w-4 text-accent-text dark:text-accent shrink-0" />,
+  info: <Info className="h-4 w-4 text-ink-secondary shrink-0" />,
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -67,7 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={toast.id}
             role="alert"
-            className="pointer-events-auto flex items-start gap-3 rounded-xl border border-stone-200 dark:border-[#32322E] bg-white dark:bg-[#1E1E1C] px-4 py-3 text-sm text-stone-900 dark:text-stone-100 shadow-lg animate-slide-up"
+            className="pointer-events-auto flex items-start gap-3 rounded-lg border border-border-strong bg-surface px-4 py-3 text-sm text-ink-primary shadow-overlay animate-slide-up"
           >
             {iconByKind[toast.kind]}
             <span className="flex-1 text-xs font-medium leading-relaxed">{toast.message}</span>
@@ -75,7 +75,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => dismiss(toast.id)}
               aria-label="Dismiss notice"
-              className="rounded-lg p-1 text-stone-400 dark:text-stone-500 transition hover:bg-stone-100 dark:hover:bg-stone-800 hover:text-stone-700 dark:hover:text-stone-300"
+              className="rounded-sm p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink-primary"
             >
               <X className="h-3.5 w-3.5" />
             </button>

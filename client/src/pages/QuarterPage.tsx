@@ -7,8 +7,6 @@ import {
   Clock,
   Circle,
   CheckCircle2,
-  Flame,
-  Repeat,
   Trash2,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +21,8 @@ import {
   isTaskExpiredForToday,
   getTaskDaysLeftBadge,
   getTaskStatusForDate,
+  getTaskLastDateStr,
+  diffCalendarDays,
 } from '../lib/calendar';
 import { readCache, writeCache, hasCacheKey, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
@@ -543,23 +543,32 @@ export const QuarterPage: React.FC = () => {
     const norm = (tier || '').toLowerCase();
     if (norm.includes('must')) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 shrink-0">
-          <Flame className="h-3 w-3 text-rose-500" />
-          <span>Must Do</span>
+        <span
+          className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[6px] shrink-0"
+          style={{ backgroundColor: 'rgba(203, 35, 40, 0.10)', color: 'var(--tier-must-active)' }}
+        >
+          <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tier-must)' }} />
+          <span>Must</span>
         </span>
       );
     }
     if (norm.includes('should')) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-600 dark:text-orange-400 shrink-0">
-          <Clock className="h-3 w-3 text-orange-500" />
-          <span>Should Do</span>
+        <span
+          className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[6px] shrink-0"
+          style={{ backgroundColor: 'rgba(21, 128, 61, 0.10)', color: 'var(--tier-should-active)' }}
+        >
+          <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tier-should)' }} />
+          <span>Should</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-600 dark:text-purple-400 shrink-0">
-        <Repeat className="h-3 w-3 text-purple-500" />
+      <span
+        className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[6px] shrink-0"
+        style={{ backgroundColor: 'rgba(29, 78, 216, 0.10)', color: 'var(--tier-routine)' }}
+      >
+        <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tier-routine)' }} />
         <span>Routine</span>
       </span>
     );
@@ -571,12 +580,12 @@ export const QuarterPage: React.FC = () => {
 
     const toneClass =
       info.tone === 'overdue' || info.tone === 'urgent'
-        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-        : 'bg-stone-100 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400';
+        ? 'bg-accent-soft text-accent-text dark:text-accent'
+        : 'bg-surface-icon-btn text-ink-muted';
 
     return (
       <span
-        className={`text-[11px] tabular-nums font-medium px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap ${toneClass}`}
+        className={`text-[11px] tabular-nums font-medium px-2 py-0.5 rounded-[6px] shrink-0 whitespace-nowrap ${toneClass}`}
       >
         {info.label}
       </span>
@@ -584,23 +593,23 @@ export const QuarterPage: React.FC = () => {
   };
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-5 sm:px-6 py-7 sm:py-9 space-y-6">
+    <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
       {/* Page Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="inline-flex items-center rounded-lg bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] overflow-hidden">
+            <div className="box-panel inline-flex items-center rounded-full overflow-hidden p-0.5">
               <button
                 type="button"
                 disabled={!hasPrev}
                 onClick={() => handleNavigateQuarter(-1)}
                 aria-label="Previous quarter"
-                className="focus-ring h-7 w-7 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#252522] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                className="focus-ring h-8 w-8 rounded-full flex items-center justify-center text-ink-secondary hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
               >
-                <ChevronLeft className="h-3.5 w-3.5" />
+                <ChevronLeft className="h-4 w-4" />
               </button>
 
-              <span className="h-7 inline-flex items-center px-2.5 text-xs font-medium tabular-nums text-stone-800 dark:text-stone-100 border-x border-stone-200 dark:border-[#2C2C29] select-none">
+              <span className="h-8 inline-flex items-center px-3 text-[12.5px] font-medium tabular-nums text-ink-primary select-none">
                 {activeDateDisplay}
               </span>
 
@@ -609,14 +618,17 @@ export const QuarterPage: React.FC = () => {
                 disabled={!hasNext}
                 onClick={() => handleNavigateQuarter(1)}
                 aria-label="Next quarter"
-                className="focus-ring h-7 w-7 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#252522] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                className="focus-ring h-8 w-8 rounded-full flex items-center justify-center text-ink-secondary hover:bg-surface-hover disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
               >
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="h-4 w-4" />
               </button>
             </div>
 
             {isFuturePeriod && (
-              <span className="h-7 inline-flex items-center text-[11px] font-medium px-2 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20 select-none">
+              <span
+                className="h-8 inline-flex items-center text-[11.5px] font-medium px-3 rounded-full select-none"
+                style={{ backgroundColor: 'rgba(29, 78, 216, 0.10)', color: 'var(--tier-routine)' }}
+              >
                 Upcoming
               </span>
             )}
@@ -625,15 +637,15 @@ export const QuarterPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleJumpToCurrentQuarter}
-                className="focus-ring btn-secondary h-7 px-2.5"
+                className="focus-ring btn-secondary h-8 px-3"
               >
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-3.5 w-3.5" />
                 <span>Current</span>
               </button>
             )}
           </div>
 
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-2">
+          <h1 className="font-display text-[28px] sm:text-[32px] font-semibold tracking-[-0.025em] text-ink-primary mt-2.5">
             {periodMeta.label} Kanban
           </h1>
         </div>
@@ -654,75 +666,75 @@ export const QuarterPage: React.FC = () => {
               }}
               className="focus-ring btn-primary"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" />
               <span>New task</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Unified Divided Summary Strip */}
-      <div className="box-panel rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-stone-200 dark:divide-[#2C2C29] overflow-hidden">
-        <div className="p-3.5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+      {/* Unified Soft-Shadow Summary Strip */}
+      <div className="box-panel rounded-[20px] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-divider overflow-hidden">
+        <div className="p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[11.5px] font-medium text-ink-muted">
             <span>Progress</span>
-            <span className="tabular-nums font-semibold text-stone-900 dark:text-stone-100">
+            <span className="tabular-nums font-semibold text-ink-primary">
               {progressPercent}%
             </span>
           </div>
           <div className="space-y-2">
-            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+            <div className="text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
               {completedCount}
-              <span className="text-sm font-medium text-stone-400 dark:text-stone-500">
+              <span className="text-sm font-medium text-ink-muted">
                 {' '}
                 / {tasks.length}
               </span>
             </div>
-            <div className="h-1.5 w-full bg-stone-100 dark:bg-[#282825] rounded-full overflow-hidden">
+            <div className="h-1.5 w-full bg-divider rounded-full overflow-hidden">
               <div
-                className="h-full bg-cherry-flesh rounded-full transition-all duration-300 ease-out"
+                className="h-full bg-accent rounded-full transition-all duration-300 ease-out"
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
           </div>
         </div>
 
-        <div className="p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
-            <span>Not Started</span>
-            <span className="h-2 w-2 rounded-full bg-stone-400" />
+        <div className="p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[11.5px] font-medium text-ink-muted">
+            <span>Not started</span>
+            <span className="h-2 w-2 rounded-full bg-ink-muted/60" />
           </div>
           <div>
-            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+            <div className="text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
               {notStartedCount}
             </div>
-            <p className="text-xs text-stone-400 mt-0.5">Queued items</p>
+            <p className="text-[12px] text-ink-muted mt-0.5">Queued</p>
           </div>
         </div>
 
-        <div className="p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
-            <span>In Progress</span>
-            <span className="h-2 w-2 rounded-full bg-sky-500" />
+        <div className="p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[11.5px] font-medium text-ink-muted">
+            <span>In progress</span>
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--status-ip-text)' }} />
           </div>
           <div>
-            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+            <div className="text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
               {inProgressCount}
             </div>
-            <p className="text-xs text-stone-400 mt-0.5">Active work</p>
+            <p className="text-[12px] text-ink-muted mt-0.5">Active</p>
           </div>
         </div>
 
-        <div className="p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+        <div className="p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-[11.5px] font-medium text-ink-muted">
             <span>Done</span>
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--positive)' }} />
           </div>
           <div>
-            <div className="text-2xl font-bold tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+            <div className="text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
               {completedCount}
             </div>
-            <p className="text-xs text-stone-400 mt-0.5">Shipped this period</p>
+            <p className="text-[12px] text-ink-muted mt-0.5">Completed</p>
           </div>
         </div>
       </div>
@@ -731,7 +743,7 @@ export const QuarterPage: React.FC = () => {
       <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
         <div
           ref={dayFilterContainerRef}
-          className="relative inline-flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100/90 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
+          className="box-well relative inline-flex items-center gap-0.5 p-1 rounded-full"
         >
           <div
             className="absolute top-0 left-0 rounded-full pointer-events-none"
@@ -742,16 +754,12 @@ export const QuarterPage: React.FC = () => {
           <button
             type="button"
             ref={setDayFilterItemRef('ALL')}
-            style={getDayTextStyle('ALL', isDark ? '#1C1917' : '#FFFFFF', isDark ? '#F5F5F4' : '#141413')}
+            style={getDayTextStyle('ALL', isDark ? '#121211' : '#FFFFFF', isDark ? '#F4F3EF' : '#171715')}
             onClick={() => {
               playScroll();
               handleSelectDayFilter('ALL');
             }}
-            className={`relative z-10 h-7 px-3 rounded-full text-[12.5px] font-medium transition-colors duration-300 ease-out select-none ${
-              dayDisplayKey === 'ALL'
-                ? 'text-white dark:text-stone-900'
-                : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
-            }`}
+            className="relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors duration-300 ease-out select-none"
           >
             All days
           </button>
@@ -760,29 +768,23 @@ export const QuarterPage: React.FC = () => {
             const key = String(d.dayNum);
             const isSelected = dayDisplayKey === key;
             const isToday = todayDayNum === d.dayNum;
-            const activeHex = isToday ? '#FFFFFF' : isDark ? '#1C1917' : '#FFFFFF';
+            const activeHex = isToday ? '#FFFFFF' : isDark ? '#121211' : '#FFFFFF';
             return (
               <button
                 key={d.dayNum}
                 type="button"
                 ref={setDayFilterItemRef(key)}
-                style={getDayTextStyle(key, activeHex, isDark ? '#F5F5F4' : '#141413')}
+                style={getDayTextStyle(key, activeHex, isDark ? '#F4F3EF' : '#171715')}
                 onClick={() => {
                   playScroll();
                   handleSelectDayFilter(d.dayNum);
                 }}
-                className={`relative z-10 h-7 px-2.5 rounded-full text-[12.5px] font-medium tabular-nums transition-colors duration-300 ease-out select-none ${
-                  isSelected
-                    ? isToday
-                      ? 'text-white'
-                      : 'text-white dark:text-stone-900'
-                    : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
-                }`}
+                className="relative z-10 h-8 px-3 rounded-full text-[13px] font-medium tabular-nums transition-colors duration-300 ease-out select-none"
               >
                 {d.dateLabel}
                 {isToday && !isSelected && (
                   <span
-                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cherry-flesh pointer-events-none"
+                    className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent pointer-events-none"
                     title="Today"
                     aria-label="Today"
                   />
@@ -793,12 +795,19 @@ export const QuarterPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Kanban Board Columns — render immediately from cache */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start pt-1">
+      {/* Kanban Board Columns — soft-shadow 20px columns with flat borderless inner cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start pt-0.5">
           {KANBAN_COLUMNS.map((col) => {
             const colTasks = filteredTasks
               .filter((t) => getTaskStatusForDate(t, statusDateStr) === col.status)
               .sort((a, b) => {
+                const aRoutine = (a.tier || '').toLowerCase().includes('routine');
+                const bRoutine = (b.tier || '').toLowerCase().includes('routine');
+                const aLast = aRoutine ? null : getTaskLastDateStr(a);
+                const bLast = bRoutine ? null : getTaskLastDateStr(b);
+                const aUrg = aRoutine ? Number.MAX_SAFE_INTEGER : aLast ? diffCalendarDays(todayStr, aLast) : Number.MAX_SAFE_INTEGER - 1;
+                const bUrg = bRoutine ? Number.MAX_SAFE_INTEGER : bLast ? diffCalendarDays(todayStr, bLast) : Number.MAX_SAFE_INTEGER - 1;
+                if (aUrg !== bUrg) return aUrg - bUrg;
                 const orderDiff = (a.order_index ?? 0) - (b.order_index ?? 0);
                 if (orderDiff !== 0) return orderDiff;
                 const createdDiff = (a.created_at || '').localeCompare(b.created_at || '');
@@ -815,28 +824,31 @@ export const QuarterPage: React.FC = () => {
                   if (dragOverStatus === col.status) setDragOverStatus(null);
                 }}
                 onDrop={(e) => handleDrop(e, col.status)}
-                className={`box-panel rounded-xl overflow-hidden flex flex-col min-h-[280px] min-w-0 transition-colors ${
-                  isDragTarget ? '!border-cherry-flesh' : ''
+                className={`box-panel rounded-[20px] overflow-hidden flex flex-col min-h-[260px] min-w-0 transition-all ${
+                  isDragTarget ? 'ring-2 ring-accent/50' : ''
                 }`}
               >
-                <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2">
+                <div className="px-4 py-3 border-b border-divider flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     {col.status === 'Done' ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: 'var(--positive)' }} />
                     ) : col.status === 'In progress' ? (
-                      <Clock className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                      <Clock className="h-4 w-4 shrink-0" style={{ color: 'var(--status-ip-text)' }} />
                     ) : (
-                      <Circle className="h-3.5 w-3.5 text-stone-400 shrink-0" />
+                      <Circle className="h-4 w-4 text-ink-muted shrink-0" />
                     )}
-                    <h3 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200 truncate">
+                    <h3 className="text-[13.5px] font-semibold text-ink-primary truncate">
                       {col.label}
                     </h3>
+                    <span className="tabular-nums text-[12px] text-ink-muted">
+                      {colTasks.length}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex-1 p-4 space-y-3 overflow-y-auto overflow-x-hidden">
+                <div className="flex-1 p-3 space-y-2.5 overflow-y-auto overflow-x-hidden">
                   {colTasks.length === 0 ? (
-                    <div className="h-24 flex items-center justify-center border border-dashed border-stone-200 dark:border-[#32322E] rounded-lg text-stone-400 text-xs">
+                    <div className="h-24 flex items-center justify-center text-ink-muted text-[12.5px]">
                       Empty
                     </div>
                   ) : (
@@ -863,23 +875,23 @@ export const QuarterPage: React.FC = () => {
                               readOnly: isPastPeriod,
                             })
                           }
-                          className={`relative box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none hover:border-stone-300 dark:hover:border-[#464640] ${
-                            isDone ? 'opacity-65' : ''
+                          className={`relative box-well rounded-[14px] p-3.5 transition-colors cursor-pointer group select-none hover:bg-surface-hover ${
+                            isDone ? 'opacity-60' : ''
                           } ${isDragging ? 'opacity-40' : ''}`}
                         >
                           {dropPos === 'before' && (
-                            <div className="absolute -top-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+                            <div className="absolute -top-[5px] left-2 right-2 h-0.5 rounded-full bg-accent pointer-events-none" />
                           )}
                           {dropPos === 'after' && (
-                            <div className="absolute -bottom-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+                            <div className="absolute -bottom-[5px] left-2 right-2 h-0.5 rounded-full bg-accent pointer-events-none" />
                           )}
                           <div className="space-y-2">
                             <div className="flex items-start justify-between gap-2">
                               <h4
-                                className={`text-[13px] font-semibold leading-snug break-words min-w-0 flex-1 ${
+                                className={`text-[13.5px] font-medium leading-snug break-words min-w-0 flex-1 ${
                                   isDone
-                                    ? 'line-through text-stone-400 dark:text-stone-500'
-                                    : 'text-stone-900 dark:text-stone-100'
+                                    ? 'line-through text-ink-primary'
+                                    : 'text-ink-primary'
                                 }`}
                               >
                                 {task.title}
@@ -889,7 +901,7 @@ export const QuarterPage: React.FC = () => {
                                   type="button"
                                   onClick={(e) => handleDeleteTask(task.task_id, task.title, e)}
                                   title="Delete task"
-                                  className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                                  className="h-6 w-6 flex items-center justify-center rounded-full text-ink-muted hover:text-accent-text hover:bg-accent-soft opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -902,21 +914,21 @@ export const QuarterPage: React.FC = () => {
                               {getTaskStatusForDate(task, statusDateStr) !== 'Done' &&
                                 !(task.tier || '').toLowerCase().includes('routine') &&
                                 isTaskExpiredForToday(task, todayStr) && (
-                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                                <span className="text-[11px] font-medium px-2 py-0.5 rounded-[6px] bg-accent-soft text-accent-text dark:text-accent">
                                   Expired
                                 </span>
                               )}
                             </div>
 
                             {task.description && (
-                              <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 leading-relaxed">
+                              <p className="text-[12px] text-ink-secondary line-clamp-2 leading-relaxed">
                                 {task.description}
                               </p>
                             )}
 
                             {subtasks.length > 0 && (
-                              <div className="pt-2.5 mt-2 border-t border-stone-200/80 dark:border-[#30302C] space-y-1">
-                                <div className="flex items-center justify-between text-[11px] text-stone-400 tabular-nums pb-0.5">
+                              <div className="pt-2 mt-2 border-t border-divider space-y-1">
+                                <div className="flex items-center justify-between text-[11px] text-ink-muted tabular-nums pb-0.5">
                                   <span>Subtasks</span>
                                   <span>
                                     {doneSubtasks}/{subtasks.length}
@@ -934,37 +946,37 @@ export const QuarterPage: React.FC = () => {
                                         e
                                       );
                                     }}
-                                    className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs select-none gap-2 min-w-0 ${
+                                    className={`flex items-center justify-between px-1.5 py-1 rounded-[8px] text-[12px] select-none gap-2 min-w-0 ${
                                       canEditPeriod
-                                        ? 'hover:bg-stone-200/50 dark:hover:bg-[#2B2B28] transition-colors'
+                                        ? 'hover:bg-surface-active/60 transition-colors'
                                         : ''
                                     }`}
                                   >
                                     <div className="flex items-center gap-2 min-w-0 flex-1">
                                       {st.is_completed ? (
-                                        <CheckSquare className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                        <CheckSquare className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--positive)' }} />
                                       ) : (
-                                        <Square className="h-3.5 w-3.5 text-stone-400 shrink-0" />
+                                        <Square className="h-3.5 w-3.5 text-ink-muted shrink-0" />
                                       )}
                                       <span
                                         className={`truncate ${
                                           st.is_completed
-                                            ? 'line-through text-stone-400 dark:text-stone-500'
-                                            : 'text-stone-700 dark:text-stone-300'
+                                            ? 'line-through text-ink-muted'
+                                            : 'text-ink-secondary'
                                         }`}
                                       >
                                         {st.title}
                                       </span>
                                     </div>
                                     {(st.start_day !== undefined || st.end_day !== undefined) && (
-                                      <span className="tabular-nums text-[11px] text-stone-400 shrink-0">
+                                      <span className="tabular-nums text-[11px] text-ink-muted shrink-0">
                                         D{st.start_day ?? 1}–{st.end_day ?? 7}
                                       </span>
                                     )}
                                   </div>
                                 ))}
                                 {subtasks.length > 3 && (
-                                  <span className="text-[11px] text-stone-400 pl-1.5 block">
+                                  <span className="text-[11px] text-ink-muted pl-1.5 block">
                                     +{subtasks.length - 3} more
                                   </span>
                                 )}

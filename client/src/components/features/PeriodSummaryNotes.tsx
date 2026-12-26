@@ -253,49 +253,46 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
   const summaryDirty = summary !== null && summaryNotes !== (summary.summary_notes || '');
 
   return (
-    <section id="period-notes" className="box-panel rounded-xl overflow-hidden">
+    <section id="period-notes" className="box-panel rounded-[20px] overflow-hidden">
       {/* Compact inline metrics & action bar */}
-      <div className="px-4 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/60 dark:bg-[#171715] flex items-center justify-between gap-3 flex-wrap">
+      <div className="px-4 py-3 border-b border-divider flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-4 flex-wrap text-xs tabular-nums">
           <div className="flex items-center gap-1.5">
-            <span className="text-stone-400 dark:text-stone-500">JP</span>
+            <span className="text-ink-muted">JP</span>
             <span
-              className={`font-semibold ${
-                summary?.jp_exceeded
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : 'text-stone-800 dark:text-stone-100'
-              }`}
+              className="font-semibold"
+              style={{ color: summary?.jp_exceeded ? 'var(--tier-must)' : 'var(--telemetry-jp)' }}
             >
               {summary ? `${summary.jp_total}/${summary.jp_limit}` : '—'}
             </span>
           </div>
-          <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B]" aria-hidden="true" />
+          <span className="h-3 w-px bg-divider" aria-hidden="true" />
           <div className="flex items-center gap-1.5">
-            <span className="text-stone-400 dark:text-stone-500">Keys</span>
-            <span className="font-semibold text-stone-800 dark:text-stone-100">
+            <span className="text-ink-muted">Keys</span>
+            <span className="font-semibold" style={{ color: 'var(--telemetry-keys)' }}>
               {summary ? `${summary.remaining_keys}/${summary.initial_keys}` : '—'}
             </span>
           </div>
-          <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B]" aria-hidden="true" />
+          <span className="h-3 w-px bg-divider" aria-hidden="true" />
           <div className="flex items-center gap-1.5">
-            <span className="text-stone-400 dark:text-stone-500">Violations</span>
-            <span className="font-semibold text-stone-800 dark:text-stone-100">
+            <span className="text-ink-muted">Violations</span>
+            <span className="font-semibold" style={{ color: 'var(--telemetry-viol)' }}>
               {summary ? summary.violations_count : '—'}
             </span>
           </div>
-          <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B] hidden sm:block" aria-hidden="true" />
+          <span className="h-3 w-px bg-divider hidden sm:block" aria-hidden="true" />
           <div className="hidden sm:flex items-center gap-1.5">
-            <span className="text-stone-400 dark:text-stone-500">Bad days</span>
-            <span className="font-semibold text-stone-800 dark:text-stone-100">
+            <span className="text-ink-muted">Bad days</span>
+            <span className="font-semibold text-ink-primary">
               {summary ? summary.bad_days_count : '—'}
             </span>
           </div>
           {summary && summary.end_percent !== null && summary.end_percent !== undefined && (
             <>
-              <span className="h-3 w-px bg-stone-200 dark:bg-[#2E2E2B] hidden sm:block" aria-hidden="true" />
+              <span className="h-3 w-px bg-divider hidden sm:block" aria-hidden="true" />
               <div className="hidden sm:flex items-center gap-1.5">
-                <span className="text-stone-400 dark:text-stone-500">Close</span>
-                <span className="font-semibold text-stone-800 dark:text-stone-100">
+                <span className="text-ink-muted">Close</span>
+                <span className="font-semibold text-ink-primary">
                   {summary.end_percent}%
                 </span>
               </div>
@@ -312,9 +309,9 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   playEnter();
                   openQuickCapture('diet');
                 }}
-                className="btn-secondary h-7 px-2.5"
+                className="btn-secondary h-8 px-3 text-[12px]"
               >
-                <Utensils className="h-3 w-3 text-amber-500" />
+                <Utensils className="h-3 w-3" style={{ color: 'var(--telemetry-jp)' }} />
                 <span>Log JP</span>
               </button>
               <button
@@ -323,9 +320,9 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   playEnter();
                   openQuickCapture('violation');
                 }}
-                className="btn-secondary h-7 px-2.5"
+                className="btn-secondary h-8 px-3 text-[12px]"
               >
-                <AlertTriangle className="h-3 w-3 text-rose-500" />
+                <AlertTriangle className="h-3 w-3" style={{ color: 'var(--telemetry-viol)' }} />
                 <span>Violation</span>
               </button>
             </>
@@ -338,7 +335,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                 playScroll();
                 setShowLogs((v) => !v);
               }}
-              className="btn-secondary h-7 px-2.5 tabular-nums"
+              className="btn-secondary h-8 px-3 text-[12px] tabular-nums"
             >
               <span>Logs ({totalLogs})</span>
               {showLogs ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
@@ -349,7 +346,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
 
       {/* Expandable minimal audit logs */}
       {showLogs && totalLogs > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-stone-200 dark:divide-[#2C2C29] border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/40 dark:bg-[#151514]">
+        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-divider border-b border-divider bg-surface-subtle">
           <div className="p-3.5 space-y-1.5">
             <div className="text-[11px] font-medium text-stone-400 dark:text-stone-500 pb-0.5">
               JP entries ({jpEntries.length})
@@ -452,12 +449,12 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
           <Loader2 className="h-4 w-4 animate-spin text-stone-400" />
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-stone-200 dark:divide-[#2C2C29]">
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-divider">
           {/* Column 1: Notes (Notice board shown across all Quarter days) */}
           <div className="p-4 flex flex-col gap-3 min-w-0">
             <div className="flex items-center gap-1.5">
-              <Pin className="h-3.5 w-3.5 text-cherry-flesh shrink-0" />
-              <h3 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+              <Pin className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+              <h3 className="text-[13.5px] font-semibold text-ink-primary">
                 Notes
               </h3>
             </div>
@@ -468,12 +465,12 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                 value={newNotice}
                 onChange={(e) => setNewNotice(e.target.value)}
                 placeholder="Add notice..."
-                className="box-input flex-1 min-w-0 h-8 px-2.5 rounded-lg text-xs focus:outline-none focus:border-cherry-flesh"
+                className="box-input flex-1 min-w-0 h-9 px-3 rounded-[10px] text-[12.5px] focus:outline-none focus:border-border-strong"
               />
               <button
                 type="submit"
                 disabled={!newNotice.trim()}
-                className="btn-secondary h-8 w-8 px-0 shrink-0"
+                className="btn-secondary h-9 w-9 px-0 shrink-0"
                 aria-label="Add note"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -481,23 +478,23 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
             </form>
 
             {noticeItems.length === 0 ? (
-              <div className="py-3 text-xs text-stone-400 dark:text-stone-500">
+              <div className="py-3 text-xs text-ink-muted">
                 No notes yet.
               </div>
             ) : (
-              <ul className="divide-y divide-stone-200/70 dark:divide-[#282825]">
+              <ul className="divide-y divide-divider">
                 {noticeItems.map((item) => (
                   <li
                     key={item.id}
-                    className="py-2 flex items-start justify-between gap-2 text-xs group"
+                    className="py-2 flex items-start justify-between gap-2 text-[12.5px] group"
                   >
-                    <span className="text-stone-700 dark:text-stone-200 leading-relaxed break-words min-w-0">
+                    <span className="text-ink-primary leading-relaxed break-words min-w-0">
                       {item.text}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleRemoveNotice(item.id)}
-                      className="mt-0.5 text-stone-400 hover:text-rose-500 opacity-50 group-hover:opacity-100 transition-opacity shrink-0"
+                      className="mt-0.5 text-ink-muted hover:text-accent-text opacity-50 group-hover:opacity-100 transition-opacity shrink-0"
                       aria-label="Remove note"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -511,8 +508,8 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
           {/* Column 2: Insights (List of learnings added one by one) */}
           <div className="p-4 flex flex-col gap-3 min-w-0">
             <div className="flex items-center gap-1.5">
-              <Lightbulb className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-              <h3 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+              <Lightbulb className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+              <h3 className="text-[13.5px] font-semibold text-ink-primary">
                 Insights
               </h3>
             </div>
@@ -523,12 +520,12 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                 value={newInsight}
                 onChange={(e) => setNewInsight(e.target.value)}
                 placeholder="Add insight..."
-                className="box-input flex-1 min-w-0 h-8 px-2.5 rounded-lg text-xs focus:outline-none focus:border-cherry-flesh"
+                className="box-input flex-1 min-w-0 h-9 px-3 rounded-[10px] text-[12.5px] focus:outline-none focus:border-border-strong"
               />
               <button
                 type="submit"
                 disabled={!newInsight.trim()}
-                className="btn-secondary h-8 w-8 px-0 shrink-0"
+                className="btn-secondary h-9 w-9 px-0 shrink-0"
                 aria-label="Add insight"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -536,23 +533,23 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
             </form>
 
             {insightItems.length === 0 ? (
-              <div className="py-3 text-xs text-stone-400 dark:text-stone-500">
+              <div className="py-3 text-xs text-ink-muted">
                 No insights yet.
               </div>
             ) : (
-              <ul className="divide-y divide-stone-200/70 dark:divide-[#282825]">
+              <ul className="divide-y divide-divider">
                 {insightItems.map((item) => (
                   <li
                     key={item.id}
-                    className="py-2 flex items-start justify-between gap-2 text-xs group"
+                    className="py-2 flex items-start justify-between gap-2 text-[12.5px] group"
                   >
-                    <span className="text-stone-700 dark:text-stone-200 leading-relaxed break-words min-w-0">
+                    <span className="text-ink-primary leading-relaxed break-words min-w-0">
                       {item.text}
                     </span>
                     <button
                       type="button"
                       onClick={() => handleRemoveInsight(item.id)}
-                      className="mt-0.5 text-stone-400 hover:text-rose-500 opacity-50 group-hover:opacity-100 transition-opacity shrink-0"
+                      className="mt-0.5 text-ink-muted hover:text-accent-text opacity-50 group-hover:opacity-100 transition-opacity shrink-0"
                       aria-label="Remove insight"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -567,8 +564,8 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
           <div className="p-4 flex flex-col gap-3 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <FileText className="h-3.5 w-3.5 text-stone-400 shrink-0" />
-                <h3 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+                <FileText className="h-3.5 w-3.5 text-ink-secondary shrink-0" />
+                <h3 className="text-[13.5px] font-semibold text-ink-primary">
                   Summary
                 </h3>
               </div>
@@ -578,7 +575,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
                   type="button"
                   onClick={handleSaveSummary}
                   disabled={savingSummary}
-                  className="btn-primary h-6 px-2 text-[11px]"
+                  className="btn-primary h-7 px-3 text-[11.5px]"
                 >
                   {savingSummary ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -597,7 +594,7 @@ export const PeriodSummaryNotes: React.FC<PeriodSummaryNotesProps> = ({
               value={summaryNotes}
               onChange={(e) => setSummaryNotes(e.target.value)}
               placeholder="Write summary..."
-              className="flex-1 w-full p-2.5 rounded-lg bg-stone-50 dark:bg-[#141413] border border-stone-200 dark:border-white/[0.08] text-xs leading-relaxed text-stone-800 dark:text-stone-200 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-cherry-flesh resize-none"
+              className="box-well flex-1 w-full p-3 rounded-[14px] text-[12.5px] leading-relaxed text-ink-primary placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-border-strong resize-none"
             />
           </div>
         </div>

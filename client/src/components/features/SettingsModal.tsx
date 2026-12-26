@@ -160,7 +160,7 @@ export const SettingsModal: React.FC = () => {
       onClick={handleAnimatedClose}
     >
       <div
-        className={`island-modal w-full max-w-[420px] max-h-[calc(100vh-6rem)] bg-white dark:bg-[#1E1E1C] border border-stone-200 dark:border-white/10 shadow-2xl flex flex-col overflow-hidden ${
+        className={`island-modal w-full max-w-[440px] max-h-[calc(100vh-6rem)] bg-surface border border-card-rim shadow-overlay flex flex-col overflow-hidden ${
           isVisible ? 'island-modal-open pointer-events-auto' : 'island-modal-closed pointer-events-none'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -168,17 +168,17 @@ export const SettingsModal: React.FC = () => {
         aria-modal="true"
         aria-label="Settings"
       >
-        <div className="px-4 py-3 flex items-center justify-between border-b border-stone-200/80 dark:border-white/[0.08] shrink-0">
-          <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-50">
+        <div className="px-5 py-4 flex items-center justify-between border-b border-divider shrink-0">
+          <h2 className="text-[15px] font-semibold text-ink-primary">
             Settings
           </h2>
           <button
             type="button"
             onClick={handleAnimatedClose}
-            className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] transition-colors"
+            className="h-9 w-9 flex items-center justify-center rounded-full bg-surface-icon-btn text-ink-secondary hover:text-ink-primary hover:bg-surface-hover transition-colors"
             aria-label="Close"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
@@ -192,7 +192,7 @@ export const SettingsModal: React.FC = () => {
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="btn-primary h-6 px-2.5 text-[11px]"
+                className="btn-primary h-7 px-3 text-[11.5px]"
               >
                 {savingSettings ? (
                   <Loader2 className="h-3 w-3 animate-spin" />

@@ -37,7 +37,6 @@ export const SeasonPage: React.FC = () => {
     containerRef: viewContainerRef,
     setItemRef: setViewItemRef,
     pillStyle: viewPillStyle,
-    activeDisplayKey: viewDisplayKey,
     getItemTextStyle: getViewTextStyle,
   } = useSlidingIndicator(viewMode, {
     onSelect: (key) => handleToggleView(key as 'season' | 'verse'),
@@ -196,58 +195,50 @@ export const SeasonPage: React.FC = () => {
           {/* Segmented [ Season (Month) | Verse (Year) ] */}
           <div
             ref={viewContainerRef}
-            className="relative flex items-center p-1 rounded-lg bg-stone-100 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
+            className="box-well relative flex items-center p-1 rounded-full"
           >
             <div
-              className="absolute top-0 left-0 rounded-md bg-white dark:bg-[#282825] border border-stone-200 dark:border-[#3A3A35] pointer-events-none"
+              className="absolute top-0 left-0 rounded-full bg-[#222222] dark:bg-[#F4F3EF] pointer-events-none"
               style={viewPillStyle}
               aria-hidden="true"
             />
             <button
               type="button"
               ref={setViewItemRef('season')}
-              style={getViewTextStyle('season', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
+              style={getViewTextStyle('season', isDark ? '#121211' : '#FFFFFF', isDark ? '#B3B0A8' : '#55534D')}
               onClick={() => handleToggleView('season')}
-              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
-                viewDisplayKey === 'season'
-                  ? 'text-stone-900 dark:text-stone-50'
-                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
-              }`}
+              className="relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors duration-300 ease-out"
             >
               Season (Month)
             </button>
             <button
               type="button"
               ref={setViewItemRef('verse')}
-              style={getViewTextStyle('verse', isDark ? '#FAFAF9' : '#1C1917', isDark ? '#A8A29E' : '#57534E')}
+              style={getViewTextStyle('verse', isDark ? '#121211' : '#FFFFFF', isDark ? '#B3B0A8' : '#55534D')}
               onClick={() => handleToggleView('verse')}
-              className={`relative z-10 h-7 px-3 rounded-md text-xs font-semibold transition-colors duration-300 ease-out ${
-                viewDisplayKey === 'verse'
-                  ? 'text-stone-900 dark:text-stone-50'
-                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
-              }`}
+              className="relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors duration-300 ease-out"
             >
               Verse (Year)
             </button>
           </div>
 
           {/* Switcher Buttons */}
-          <div className="box-panel flex items-center p-1 rounded-lg">
+          <div className="box-panel flex items-center p-0.5 rounded-full">
             <button
               type="button"
               onClick={handlePrev}
-              className="p-1.5 rounded-xl hover:bg-stone-200/50 dark:hover:bg-stone-800 transition text-stone-600 dark:text-stone-300"
+              className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-surface-hover transition text-ink-secondary"
               title="Previous"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="px-2.5 font-semibold text-xs text-stone-800 dark:text-stone-200">
+            <span className="px-3 font-medium text-[12.5px] tabular-nums text-ink-primary">
               {viewMode === 'season' ? `${monthName.slice(0, 3)} ${selectedYear}` : `${selectedYear}`}
             </span>
             <button
               type="button"
               onClick={handleNext}
-              className="p-1.5 rounded-xl hover:bg-stone-200/50 dark:hover:bg-stone-800 transition text-stone-600 dark:text-stone-300"
+              className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-surface-hover transition text-ink-secondary"
               title="Next"
             >
               <ChevronRight className="h-4 w-4" />
@@ -289,12 +280,10 @@ export const SeasonPage: React.FC = () => {
                 <div
                   key={period.period_id}
                   onClick={() => handleDrillIntoQuarter(period.period_id)}
-                  className={`box-panel rounded-xl p-4 transition-colors cursor-pointer space-y-4 ${
+                  className={`box-panel rounded-[20px] p-5 transition-all cursor-pointer space-y-4 ${
                     isPeriodActive
-                      ? '!border-cherry-500/60'
-                      : isPeriodSurplus
-                      ? 'border-amber-500/35 hover:border-amber-500/60'
-                      : 'hover:border-stone-300 dark:hover:border-[#42423D]'
+                      ? 'ring-[1.5px] ring-accent/55'
+                      : 'hover:bg-surface-hover/40'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -400,8 +389,8 @@ export const SeasonPage: React.FC = () => {
                 <div
                   key={m.month}
                   onClick={() => handleDrillIntoMonth(m.month)}
-                  className={`box-panel rounded-xl p-4 transition-colors cursor-pointer space-y-3 hover:border-stone-300 dark:hover:border-[#42423D] ${
-                    isCurrentMonth ? '!border-cherry-500/60' : ''
+                  className={`box-panel rounded-[20px] p-5 transition-all cursor-pointer space-y-3 hover:bg-surface-hover/40 ${
+                    isCurrentMonth ? 'ring-[1.5px] ring-accent/55' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between">

@@ -13,8 +13,8 @@ const TIER_COLORS: Record<TierName, string> = {
 
 // High-contrast ink colors for readability against light backgrounds
 const TIER_TEXT_LIGHT: Record<TierName, string> = {
-  Professional: '#D9A726',
-  Soldier: '#C2570C',
+  Professional: '#8A6200',
+  Soldier: '#B24C05',
   Reckless: '#7E22CE',
   Rogue: '#4A495C',
 };
@@ -44,7 +44,7 @@ export const TemperamentHud: React.FC = () => {
       {/* Left-Side Overnight / Morning Settlement Popup Notification */}
       {morningPopup && morningPopup.has_pending && (
         <aside
-          className="fixed left-3 sm:left-5 top-20 z-40 w-72 sm:w-80 rounded-xl bg-white dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29] shadow-2xl p-3.5 space-y-2.5 animate-slide-up"
+          className="box-panel fixed left-3 sm:left-5 top-20 z-40 w-72 sm:w-80 rounded-[20px] shadow-overlay p-4 space-y-2.5 animate-slide-up"
           role="status"
           aria-live="polite"
         >
@@ -106,7 +106,7 @@ export const TemperamentHud: React.FC = () => {
       {/* Special Notification Banner — ONLY on Reckless -> Rogue transition */}
       {hudActiveItem && hudActiveItem.isRogueDrop && (
         <div
-          className="fixed left-1/2 top-16 z-50 pointer-events-none select-none flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-white dark:bg-[#1B1B19] border shadow-lg max-w-[90vw]"
+          className="box-panel fixed left-1/2 top-16 z-50 pointer-events-none select-none flex items-center gap-2.5 px-4 py-2.5 rounded-[20px] shadow-overlay max-w-[90vw]"
           style={{
             borderColor: TIER_COLORS.Rogue,
             opacity: hudActiveItem.isVisible ? 1 : 0,

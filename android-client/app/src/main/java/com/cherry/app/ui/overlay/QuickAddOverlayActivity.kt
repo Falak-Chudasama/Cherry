@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -232,24 +233,34 @@ private fun OverlayContent(
             ) { onDone(null) },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Surface(
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .navigationBarsPadding()
                 .imePadding()
+                .shadow(
+                    elevation = if (p.isDark) 4.dp else 14.dp,
+                    shape = sheetShape,
+                    ambientColor = p.ambientShadow,
+                    spotColor = p.spotShadow,
+                    clip = false,
+                )
+                .background(p.surface, sheetShape)
+                .border(
+                    width = if (p.isDark) 1.dp else 0.5.dp,
+                    color = p.cardRim,
+                    shape = sheetShape,
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) { /* absorb clicks */ },
-            shape = RoundedCornerShape(20.dp),
-            color = p.surface,
-            border = BorderStroke(1.dp, p.borderStrong),
-            shadowElevation = 16.dp,
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (initialMode) {
                     "reminder" -> {
@@ -341,9 +352,8 @@ private fun OverlayContent(
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(p.inputBg)
-                                .border(1.dp, p.borderStrong, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(50))
+                                .background(p.iconButtonBg)
                                 .clickable {
                                     dayMode = when (dayMode) {
                                         "Today" -> "Tomorrow"
@@ -351,15 +361,16 @@ private fun OverlayContent(
                                         else -> "Today"
                                     }
                                 }
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
-                            Text(dayMode, fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = p.textSecondary)
+                            Text(dayMode, fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
                         }
                     } else if (initialMode == "reminder") {
                         Text(
                             text = "Pick time",
                             fontFamily = HostGrotesk,
                             fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
                             color = p.textSecondary,
                             modifier = Modifier
                                 .weight(1f)
@@ -372,16 +383,16 @@ private fun OverlayContent(
                     val canSubmit = if (initialMode == "violation") selectedRule != null else input.isNotBlank()
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (canSubmit) p.accent else p.pillBg)
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (canSubmit) p.accent else p.iconButtonBg)
                             .clickable(enabled = canSubmit, onClick = submit),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Send,
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Save",
-                            tint = if (canSubmit) Color.White else p.textMuted,
+                            tint = if (canSubmit) p.onAccent else p.textMuted,
                             modifier = Modifier.size(18.dp),
                         )
                     }

@@ -38,8 +38,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
@@ -58,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -399,46 +404,23 @@ private fun CherryMainShell(
     val currentPid = remember { CherryCalendar.getPeriodForDay(today).second }
     val currentYear = remember { today.year.coerceAtLeast(2026) }
 
-    var activeTab by remember {
-        mutableStateOf(
-            when (initialRoute) {
-                "reminders" -> MainTab.REMINDERS
-                "quarter" -> MainTab.QUARTER
-                "profile" -> MainTab.PROFILE
-                else -> MainTab.TODAY
-            }
-        )
+    val initialTab = remember(initialRoute) {
+        when (initialRoute) {
+            "reminders" -> MainTab.REMINDERS
+            "quarter" -> MainTab.QUARTER
+            "profile" -> MainTab.PROFILE
+            else -> MainTab.TODAY
+        }
     }
+    val pagerState = rememberPagerState(
+        initialPage = initialTab.ordinal,
+        pageCount = { MainTab.entries.size },
+    )
+    val isQuarterDragging = remember { mutableStateOf(false) }
+    val activeTab by remember { derivedStateOf { MainTab.entries[pagerState.currentPage] } }
     var quarterPeriodId by remember { mutableStateOf(currentPid) }
 
-    val profile by graph.db.profileDao().observeProfile().collectAsState(initial = null)
-    val currentPeriod by graph.db.periodDao().observeById(currentPid).collectAsState(initial = null)
-    val currentTasks by graph.db.taskDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
-    val currentJp by graph.db.jpDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
-    val currentViolations by graph.db.violationDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
-
-    val quarterPeriod by graph.db.periodDao().observeById(quarterPeriodId).collectAsState(initial = null)
-    val quarterTasks by graph.db.taskDao().observeByPeriod(quarterPeriodId).collectAsState(initial = emptyList())
-    val quarterJp by graph.db.jpDao().observeByPeriod(quarterPeriodId).collectAsState(initial = emptyList())
-    val quarterViolations by graph.db.violationDao().observeByPeriod(quarterPeriodId).collectAsState(initial = emptyList())
-
-    val closedPeriods by graph.db.periodDao().observeClosedPeriods().collectAsState(initial = emptyList())
-    val recentEvents by graph.db.ratingEventDao().observeRecent(60).collectAsState(initial = emptyList())
-    val yearEvents by graph.db.ratingEventDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
-    val yearSnapshots by graph.db.dailySnapshotDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
-    val pendingSettlement by graph.db.ratingEventDao().observePendingSettlement().collectAsState(initial = emptyList())
-
-    val rules by graph.db.ruleDao().observeActive().collectAsState(initial = emptyList())
-    val upcomingReminders by graph.db.reminderDao().observeUpcoming().collectAsState(initial = emptyList())
-    val completedReminders by graph.db.reminderDao().observeCompleted().collectAsState(initial = emptyList())
-
-    val serverUrl by graph.prefs.serverUrl.collectAsState()
     val syncConnected by graph.prefs.syncConnected.collectAsState()
-    val lastSyncStatus by graph.prefs.lastSyncStatus.collectAsState()
-    val pendingOutboxCount by graph.db.outboxDao().observePendingCount().collectAsState(initial = 0)
-    val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
-    val sJpLimit by graph.prefs.surplusJpLimit.collectAsState()
-    val soundEnabled by graph.prefs.soundEnabled.collectAsState()
     val themeMode by graph.prefs.themeMode.collectAsState()
     val systemDark = isSystemInDarkTheme()
     val isDark = when (themeMode) {
@@ -456,11 +438,6 @@ private fun CherryMainShell(
     var showSettingsModal by remember { mutableStateOf(false) }
     var rogueBanner by remember { mutableStateOf<String?>(null) }
     var activeHud by remember { mutableStateOf<HudFeedbackEvent?>(null) }
-
-    // Ensure selected quarter period row exists locally when navigating
-    LaunchedEffect(quarterPeriodId) {
-        graph.repository.ensurePeriod(quarterPeriodId)
-    }
 
     // Temperament HUD queue (immediate 2s subtle display, gain before loss if simultaneous)
     LaunchedEffect(Unit) {
@@ -483,9 +460,6 @@ private fun CherryMainShell(
             rogueBanner = null
         }
     }
-
-    val curTier = Tier.fromLabel(profile?.currentTier)
-    val jpUsedCurrent = remember(currentJp) { currentJp.sumOf { it.jpValue } }
 
     Box(
         modifier = Modifier
@@ -518,13 +492,14 @@ private fun CherryMainShell(
                             text = "Cherry",
                             style = TextStyle(
                                 fontFamily = Newsreader,
-                                fontSize = 22.5.sp,
-                                lineHeight = 23.sp,
+                                fontSize = 17.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.34).sp,
                                 color = p.textPrimary,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
-                            modifier = Modifier.offset(y = 2.dp),
+                            modifier = Modifier.offset(y = 1.dp),
                         )
                         Box(
                             modifier = Modifier
@@ -538,23 +513,24 @@ private fun CherryMainShell(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
+                                .background(p.iconButtonBg)
                                 .clickable { showSettingsModal = true },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Rounded.Settings,
                                 "Settings",
-                                tint = p.accent,
+                                tint = p.textSecondary,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
-                        // Kiwi-style cross-rotating sun/moon toggle: sun in light, moon in dark, accent colored
+                        // Cross-rotating sun/moon toggle: neutral textSecondary in both modes
                         val animSpec = tween<Float>(durationMillis = 300, easing = FastOutSlowInEasing)
                         val sunAlpha by animateFloatAsState(if (isDark) 0f else 1f, animSpec, label = "sunAlpha")
                         val sunRot by animateFloatAsState(if (isDark) -90f else 0f, animSpec, label = "sunRot")
@@ -565,8 +541,9 @@ private fun CherryMainShell(
 
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
+                                .background(p.iconButtonBg)
                                 .clickable {
                                     graph.prefs.setThemeMode(
                                         if (isDark) PreferencesStore.THEME_LIGHT else PreferencesStore.THEME_DARK
@@ -577,7 +554,7 @@ private fun CherryMainShell(
                             Icon(
                                 imageVector = Icons.Rounded.LightMode,
                                 contentDescription = "Switch to dark mode",
-                                tint = p.accent,
+                                tint = p.textSecondary,
                                 modifier = Modifier
                                     .size(19.dp)
                                     .graphicsLayer {
@@ -590,7 +567,7 @@ private fun CherryMainShell(
                             Icon(
                                 imageVector = Icons.Rounded.DarkMode,
                                 contentDescription = "Switch to light mode",
-                                tint = p.accent,
+                                tint = p.textSecondary,
                                 modifier = Modifier
                                     .size(19.dp)
                                     .graphicsLayer {
@@ -601,21 +578,22 @@ private fun CherryMainShell(
                                     },
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .clickable { activeTab = MainTab.PROFILE },
-                        ) {
-                            TierAvatar(tier = curTier, size = 34.dp, showRing = false)
-                        }
+                        TopBarTierAvatar(
+                            graph = graph,
+                            onClick = {
+                                scope.launch { pagerState.animateScrollToPage(MainTab.PROFILE.ordinal) }
+                            },
+                        )
                     }
                 }
             },
             bottomBar = {
-                Surface(
-                    color = p.surface,
-                    border = BorderStroke(1.dp, p.border),
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.surface),
                 ) {
+                    HorizontalDivider(thickness = 1.dp, color = p.border)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -628,9 +606,9 @@ private fun CherryMainShell(
                             val selected = activeTab == tab
                             Column(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        activeTab = tab
+                                        scope.launch { pagerState.animateScrollToPage(tab.ordinal) }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -658,7 +636,14 @@ private fun CherryMainShell(
                 if (activeTab == MainTab.TODAY) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
+                            .size(52.dp)
+                            .shadow(
+                                elevation = if (p.isDark) 0.dp else 8.dp,
+                                shape = CircleShape,
+                                ambientColor = p.accent.copy(alpha = 0.25f),
+                                spotColor = p.accent.copy(alpha = 0.30f),
+                                clip = false,
+                            )
                             .clip(CircleShape)
                             .background(p.accent)
                             .clickable {
@@ -669,132 +654,75 @@ private fun CherryMainShell(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Add, "Add task", tint = Color.White, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Rounded.Add, "Add task", tint = p.onAccent, modifier = Modifier.size(24.dp))
                     }
                 }
             },
         ) { innerPadding ->
-            Box(
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isQuarterDragging.value,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-            ) {
-                when (activeTab) {
-                    MainTab.TODAY -> TodayScreen(
-                        period = currentPeriod,
-                        periodTasks = currentTasks,
-                        jpUsed = jpUsedCurrent,
-                        violationsCount = currentViolations.size,
-                        onSetTaskStatus = { task, newStatus ->
-                            scope.launch {
-                                when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
-                                    is TaskUpdateResult.Ok -> {
-                                        if (newStatus == "Done" && !res.emittedRatingFeedback && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
-                                            graph.sfx.playUi(UiSfx.TASK_DONE)
-                                        }
-                                    }
-                                    is TaskUpdateResult.Blocked -> {
-                                        graph.sfx.playUi(UiSfx.FAILED)
-                                        snackbarHostState.showSnackbar(res.reason)
-                                    }
-                                }
-                            }
-                        },
+            ) { page ->
+                when (MainTab.entries[page]) {
+                    MainTab.TODAY -> TodayTabRoute(
+                        graph = graph,
+                        currentPid = currentPid,
+                        isHudActive = { activeHud != null },
+                        snackbarHostState = snackbarHostState,
                         onEditTask = { task ->
                             editingTask = task
                             taskModalPeriodId = task.periodId
                             taskModalDay = null
                             showTaskModal = true
                         },
-                        onReorderTasks = { orderedIds ->
-                            scope.launch { graph.repository.reorderTasks(orderedIds) }
-                        },
                         onOpenJp = { showJpViolModal = "Junk Points" },
                         onOpenViolation = { showJpViolModal = "Violation" },
                         onEditNotes = {
                             quarterPeriodId = currentPid
-                            activeTab = MainTab.QUARTER
+                            scope.launch { pagerState.animateScrollToPage(MainTab.QUARTER.ordinal) }
+                        },
+                        onAddTask = {
+                            editingTask = null
+                            taskModalPeriodId = currentPid
+                            taskModalDay = null
+                            showTaskModal = true
                         },
                     )
 
-                    MainTab.QUARTER -> QuarterScreen(
+                    MainTab.QUARTER -> QuarterTabRoute(
+                        graph = graph,
                         periodId = quarterPeriodId,
-                        period = quarterPeriod,
-                        tasks = quarterTasks,
-                        jpEntries = quarterJp,
-                        violations = quarterViolations,
-                        onChangePeriod = { newPid ->
-                            quarterPeriodId = newPid
-                        },
+                        isHudActive = { activeHud != null },
+                        snackbarHostState = snackbarHostState,
+                        onChangePeriod = { quarterPeriodId = it },
+                        onDraggingChange = { isQuarterDragging.value = it },
                         onAddTaskForPeriod = { pid, day ->
                             editingTask = null
                             taskModalPeriodId = pid
                             taskModalDay = day
                             showTaskModal = true
                         },
-                        onSetTaskStatus = { task, newStatus ->
-                            scope.launch {
-                                when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
-                                    is TaskUpdateResult.Ok -> {
-                                        if (newStatus == "Done" && !res.emittedRatingFeedback && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
-                                            graph.sfx.playUi(UiSfx.TASK_DONE)
-                                        }
-                                    }
-                                    is TaskUpdateResult.Blocked -> {
-                                        graph.sfx.playUi(UiSfx.FAILED)
-                                        snackbarHostState.showSnackbar(res.reason)
-                                    }
-                                }
-                            }
-                        },
                         onEditTask = { task ->
                             editingTask = task
                             taskModalPeriodId = task.periodId
                             taskModalDay = null
                             showTaskModal = true
                         },
-                        onSaveBoard = { pid, notices, insights, summary ->
-                            scope.launch {
-                                graph.repository.savePeriodBoard(pid, notices, insights, summary)
-                                snackbarHostState.showSnackbar("Saved")
-                            }
-                        },
                     )
 
-                    MainTab.REMINDERS -> RemindersScreen(
-                        upcoming = upcomingReminders,
-                        completed = completedReminders,
-                        onCreateReminder = { raw, overrideMs ->
-                            scope.launch {
-                                graph.repository.createReminderFromInput(raw, overrideMs)
-                                graph.sfx.playUi(UiSfx.NOTIFICATION)
-                            }
-                        },
-                        onToggleComplete = { rem, done ->
-                            scope.launch {
-                                graph.repository.setReminderCompleted(rem.reminderId, done)
-                                if (done && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
-                                    graph.sfx.playUi(UiSfx.TASK_DONE)
-                                }
-                            }
-                        },
-                        onSnooze = { rem, mins ->
-                            scope.launch {
-                                graph.repository.snoozeReminder(rem.reminderId, mins)
-                                snackbarHostState.showSnackbar("Snoozed ${mins}m")
-                            }
-                        },
-                        onDelete = { rem ->
-                            scope.launch { graph.repository.deleteReminder(rem.reminderId) }
-                        },
+                    MainTab.REMINDERS -> RemindersTabRoute(
+                        graph = graph,
+                        isHudActive = { activeHud != null },
+                        snackbarHostState = snackbarHostState,
                     )
 
-                    MainTab.PROFILE -> ProfileScreen(
-                        profile = profile,
-                        closedPeriods = closedPeriods,
-                        recentEvents = recentEvents,
-                        yearEvents = yearEvents,
-                        yearSnapshots = yearSnapshots,
+                    MainTab.PROFILE -> ProfileTabRoute(
+                        graph = graph,
+                        currentYear = currentYear,
                     )
                 }
             }
@@ -808,13 +736,10 @@ private fun CherryMainShell(
                 .padding(end = 14.dp),
         )
 
-        // Left-side Morning Settlement Card
-        if (pendingSettlement.isNotEmpty() && activeTab == MainTab.TODAY) {
-            MorningSettlementCard(
-                events = pendingSettlement,
-                onDismiss = {
-                    scope.launch { graph.repository.acknowledgeMorningSettlement() }
-                },
+        // Left-side Morning Settlement Card (isolated Room observation)
+        if (activeTab == MainTab.TODAY) {
+            MorningSettlementSlot(
+                graph = graph,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 14.dp, bottom = 86.dp),
@@ -823,22 +748,28 @@ private fun CherryMainShell(
 
         // Special Reckless -> Rogue transition banner
         rogueBanner?.let { msg ->
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = p.surface,
-                border = BorderStroke(1.dp, p.accent.copy(alpha = 0.5f)),
-                shadowElevation = 8.dp,
+            val bannerShape = RoundedCornerShape(20.dp)
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 56.dp, start = 16.dp, end = 16.dp),
+                    .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+                    .shadow(
+                        elevation = if (p.isDark) 4.dp else 10.dp,
+                        shape = bannerShape,
+                        ambientColor = p.ambientShadow,
+                        spotColor = p.spotShadow,
+                        clip = false,
+                    )
+                    .background(p.surface, bannerShape)
+                    .border(1.dp, p.accent.copy(alpha = 0.35f), bannerShape),
             ) {
                 Text(
                     text = msg,
                     fontFamily = HostGrotesk,
                     fontSize = 13.sp,
                     color = p.textPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
         }
@@ -900,59 +831,307 @@ private fun CherryMainShell(
     }
 
     showJpViolModal?.let { initialTab ->
-        JpViolationModal(
+        JpViolationModalRoute(
+            graph = graph,
+            currentPid = currentPid,
             initialTab = initialTab,
-            jpUsed = jpUsedCurrent,
-            jpLimit = currentPeriod?.jpLimit ?: qJpLimit,
-            keysRemaining = currentPeriod?.remainingKeys ?: 3,
-            rules = rules,
             onDismiss = { showJpViolModal = null },
-            onLogJp = { food, base, extra, servings, notes ->
-                scope.launch {
-                    graph.repository.logJunkPoints(food, base, extra, servings, notes)
-                }
-            },
-            onLogViolation = { ruleId, ruleName, notes ->
-                scope.launch {
-                    graph.repository.logViolation(ruleId, ruleName, notes)
-                    graph.sfx.playUi(UiSfx.FAILED)
-                }
-            },
-            onQuickAddRule = { name ->
-                scope.launch { graph.repository.createRule(name) }
-            },
         )
     }
 
     if (showSettingsModal) {
-        SettingsModal(
-            serverUrl = serverUrl,
-            syncConnected = syncConnected,
-            lastSyncStatus = lastSyncStatus,
-            pendingOutboxCount = pendingOutboxCount,
-            quarterJpLimit = qJpLimit,
-            surplusJpLimit = sJpLimit,
-            soundEnabled = soundEnabled,
-            themeMode = themeMode,
-            rules = rules,
+        SettingsModalRoute(
+            graph = graph,
+            snackbarHostState = snackbarHostState,
             onDismiss = { showSettingsModal = false },
-            onSaveServerUrl = { graph.prefs.setServerUrl(it) },
-            onSyncNow = {
-                scope.launch {
-                    val ok = graph.repository.syncNow()
-                    snackbarHostState.showSnackbar(if (ok) "Synced" else "Offline")
-                }
-            },
-            onSaveJpLimits = { q, s ->
-                scope.launch {
-                    graph.repository.updateJpLimits(q, s)
-                    snackbarHostState.showSnackbar("Limits saved")
-                }
-            },
-            onToggleSound = { graph.prefs.setSoundEnabled(it) },
-            onChangeThemeMode = { graph.prefs.setThemeMode(it) },
-            onAddRule = { name -> scope.launch { graph.repository.createRule(name) } },
-            onDeleteRule = { id -> scope.launch { graph.repository.deleteRule(id) } },
         )
     }
+}
+
+@Composable
+private fun TopBarTierAvatar(
+    graph: CherryGraph,
+    onClick: () -> Unit,
+) {
+    val profile by graph.db.profileDao().observeProfile().collectAsState(initial = null)
+    val curTier = remember(profile?.currentTier) { Tier.fromLabel(profile?.currentTier) }
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        TierAvatar(tier = curTier, size = 36.dp, showRing = false)
+    }
+}
+
+@Composable
+private fun MorningSettlementSlot(
+    graph: CherryGraph,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val pendingSettlement by graph.db.ratingEventDao().observePendingSettlement().collectAsState(initial = emptyList())
+    if (pendingSettlement.isNotEmpty()) {
+        MorningSettlementCard(
+            events = pendingSettlement,
+            onDismiss = {
+                scope.launch { graph.repository.acknowledgeMorningSettlement() }
+            },
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun TodayTabRoute(
+    graph: CherryGraph,
+    currentPid: String,
+    isHudActive: () -> Boolean,
+    snackbarHostState: SnackbarHostState,
+    onEditTask: (TaskEntity) -> Unit,
+    onOpenJp: () -> Unit,
+    onOpenViolation: () -> Unit,
+    onEditNotes: () -> Unit,
+    onAddTask: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val currentPeriod by graph.db.periodDao().observeById(currentPid).collectAsState(initial = null)
+    val currentTasks by graph.db.taskDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val currentJp by graph.db.jpDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val currentViolations by graph.db.violationDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val jpUsedCurrent = remember(currentJp) { currentJp.sumOf { it.jpValue } }
+
+    TodayScreen(
+        period = currentPeriod,
+        periodTasks = currentTasks,
+        jpUsed = jpUsedCurrent,
+        violationsCount = currentViolations.size,
+        onSetTaskStatus = { task, newStatus ->
+            scope.launch {
+                when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
+                    is TaskUpdateResult.Ok -> {
+                        if (newStatus == "Done" && !res.emittedRatingFeedback && !isHudActive() && !graph.sfx.isTemperamentPlaying()) {
+                            graph.sfx.playUi(UiSfx.TASK_DONE)
+                        }
+                    }
+                    is TaskUpdateResult.Blocked -> {
+                        graph.sfx.playUi(UiSfx.FAILED)
+                        snackbarHostState.showSnackbar(res.reason)
+                    }
+                }
+            }
+        },
+        onEditTask = onEditTask,
+        onReorderTasks = { orderedIds ->
+            scope.launch { graph.repository.reorderTasks(orderedIds) }
+        },
+        onOpenJp = onOpenJp,
+        onOpenViolation = onOpenViolation,
+        onEditNotes = onEditNotes,
+        onAddTask = onAddTask,
+        onShowMessage = { msg ->
+            scope.launch {
+                snackbarHostState.showSnackbar(msg)
+            }
+        },
+    )
+}
+
+@Composable
+private fun QuarterTabRoute(
+    graph: CherryGraph,
+    periodId: String,
+    isHudActive: () -> Boolean,
+    snackbarHostState: SnackbarHostState,
+    onChangePeriod: (String) -> Unit,
+    onDraggingChange: (Boolean) -> Unit,
+    onAddTaskForPeriod: (String, Int?) -> Unit,
+    onEditTask: (TaskEntity) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(periodId) {
+        graph.repository.ensurePeriod(periodId)
+    }
+    val quarterPeriod by graph.db.periodDao().observeById(periodId).collectAsState(initial = null)
+    val quarterTasks by graph.db.taskDao().observeByPeriod(periodId).collectAsState(initial = emptyList())
+    val quarterJp by graph.db.jpDao().observeByPeriod(periodId).collectAsState(initial = emptyList())
+    val quarterViolations by graph.db.violationDao().observeByPeriod(periodId).collectAsState(initial = emptyList())
+
+    QuarterScreen(
+        periodId = periodId,
+        period = quarterPeriod,
+        tasks = quarterTasks,
+        jpEntries = quarterJp,
+        violations = quarterViolations,
+        onChangePeriod = onChangePeriod,
+        onDraggingChange = onDraggingChange,
+        onAddTaskForPeriod = onAddTaskForPeriod,
+        onSetTaskStatus = { task, newStatus ->
+            scope.launch {
+                when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
+                    is TaskUpdateResult.Ok -> {
+                        if (newStatus == "Done" && !res.emittedRatingFeedback && !isHudActive() && !graph.sfx.isTemperamentPlaying()) {
+                            graph.sfx.playUi(UiSfx.TASK_DONE)
+                        }
+                    }
+                    is TaskUpdateResult.Blocked -> {
+                        graph.sfx.playUi(UiSfx.FAILED)
+                        snackbarHostState.showSnackbar(res.reason)
+                    }
+                }
+            }
+        },
+        onEditTask = onEditTask,
+        onSaveBoard = { pid, notices, insights, summary ->
+            scope.launch {
+                graph.repository.savePeriodBoard(pid, notices, insights, summary)
+                snackbarHostState.showSnackbar("Saved")
+            }
+        },
+    )
+}
+
+@Composable
+private fun RemindersTabRoute(
+    graph: CherryGraph,
+    isHudActive: () -> Boolean,
+    snackbarHostState: SnackbarHostState,
+) {
+    val scope = rememberCoroutineScope()
+    val upcomingReminders by graph.db.reminderDao().observeUpcoming().collectAsState(initial = emptyList())
+    val completedReminders by graph.db.reminderDao().observeCompleted().collectAsState(initial = emptyList())
+
+    RemindersScreen(
+        upcoming = upcomingReminders,
+        completed = completedReminders,
+        onCreateReminder = { raw, overrideMs ->
+            scope.launch {
+                graph.repository.createReminderFromInput(raw, overrideMs)
+                graph.sfx.playUi(UiSfx.NOTIFICATION)
+            }
+        },
+        onToggleComplete = { rem, done ->
+            scope.launch {
+                graph.repository.setReminderCompleted(rem.reminderId, done)
+                if (done && !isHudActive() && !graph.sfx.isTemperamentPlaying()) {
+                    graph.sfx.playUi(UiSfx.TASK_DONE)
+                }
+            }
+        },
+        onSnooze = { rem, mins ->
+            scope.launch {
+                graph.repository.snoozeReminder(rem.reminderId, mins)
+                snackbarHostState.showSnackbar("Snoozed ${mins}m")
+            }
+        },
+        onDelete = { rem ->
+            scope.launch { graph.repository.deleteReminder(rem.reminderId) }
+        },
+    )
+}
+
+@Composable
+private fun ProfileTabRoute(
+    graph: CherryGraph,
+    currentYear: Int,
+) {
+    val profile by graph.db.profileDao().observeProfile().collectAsState(initial = null)
+    val closedPeriods by graph.db.periodDao().observeClosedPeriods().collectAsState(initial = emptyList())
+    val recentEvents by graph.db.ratingEventDao().observeRecent(60).collectAsState(initial = emptyList())
+    val yearEvents by graph.db.ratingEventDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
+    val yearSnapshots by graph.db.dailySnapshotDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
+
+    ProfileScreen(
+        profile = profile,
+        closedPeriods = closedPeriods,
+        recentEvents = recentEvents,
+        yearEvents = yearEvents,
+        yearSnapshots = yearSnapshots,
+    )
+}
+
+@Composable
+private fun JpViolationModalRoute(
+    graph: CherryGraph,
+    currentPid: String,
+    initialTab: String,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val currentPeriod by graph.db.periodDao().observeById(currentPid).collectAsState(initial = null)
+    val currentJp by graph.db.jpDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val rules by graph.db.ruleDao().observeActive().collectAsState(initial = emptyList())
+    val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
+    val jpUsedCurrent = remember(currentJp) { currentJp.sumOf { it.jpValue } }
+
+    JpViolationModal(
+        initialTab = initialTab,
+        jpUsed = jpUsedCurrent,
+        jpLimit = currentPeriod?.jpLimit ?: qJpLimit,
+        keysRemaining = currentPeriod?.remainingKeys ?: 3,
+        rules = rules,
+        onDismiss = onDismiss,
+        onLogJp = { food, base, extra, servings, notes ->
+            scope.launch {
+                graph.repository.logJunkPoints(food, base, extra, servings, notes)
+            }
+        },
+        onLogViolation = { ruleId, ruleName, notes ->
+            scope.launch {
+                graph.repository.logViolation(ruleId, ruleName, notes)
+                graph.sfx.playUi(UiSfx.FAILED)
+            }
+        },
+        onQuickAddRule = { name ->
+            scope.launch { graph.repository.createRule(name) }
+        },
+    )
+}
+
+@Composable
+private fun SettingsModalRoute(
+    graph: CherryGraph,
+    snackbarHostState: SnackbarHostState,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val serverUrl by graph.prefs.serverUrl.collectAsState()
+    val syncConnected by graph.prefs.syncConnected.collectAsState()
+    val lastSyncStatus by graph.prefs.lastSyncStatus.collectAsState()
+    val pendingOutboxCount by graph.db.outboxDao().observePendingCount().collectAsState(initial = 0)
+    val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
+    val sJpLimit by graph.prefs.surplusJpLimit.collectAsState()
+    val soundEnabled by graph.prefs.soundEnabled.collectAsState()
+    val themeMode by graph.prefs.themeMode.collectAsState()
+    val rules by graph.db.ruleDao().observeActive().collectAsState(initial = emptyList())
+
+    SettingsModal(
+        serverUrl = serverUrl,
+        syncConnected = syncConnected,
+        lastSyncStatus = lastSyncStatus,
+        pendingOutboxCount = pendingOutboxCount,
+        quarterJpLimit = qJpLimit,
+        surplusJpLimit = sJpLimit,
+        soundEnabled = soundEnabled,
+        themeMode = themeMode,
+        rules = rules,
+        onDismiss = onDismiss,
+        onSaveServerUrl = { graph.prefs.setServerUrl(it) },
+        onSyncNow = {
+            scope.launch {
+                val ok = graph.repository.syncNow()
+                snackbarHostState.showSnackbar(if (ok) "Synced" else "Offline")
+            }
+        },
+        onSaveJpLimits = { q, s ->
+            scope.launch {
+                graph.repository.updateJpLimits(q, s)
+                snackbarHostState.showSnackbar("Limits saved")
+            }
+        },
+        onToggleSound = { graph.prefs.setSoundEnabled(it) },
+        onChangeThemeMode = { graph.prefs.setThemeMode(it) },
+        onAddRule = { name -> scope.launch { graph.repository.createRule(name) } },
+        onDeleteRule = { id -> scope.launch { graph.repository.deleteRule(id) } },
+    )
 }

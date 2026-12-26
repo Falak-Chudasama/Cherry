@@ -222,14 +222,14 @@ export const QuickCaptureModal: React.FC = () => {
       onClick={handleAnimatedClose}
     >
       <div
-        className={`island-modal w-full max-w-[400px] bg-white dark:bg-[#1E1E1C] border border-stone-200 dark:border-white/10 shadow-2xl overflow-visible ${
+        className={`island-modal w-full max-w-[420px] bg-surface border border-card-rim shadow-overlay overflow-visible ${
           isVisible ? 'island-modal-open pointer-events-auto' : 'island-modal-closed pointer-events-none'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Minimal Linear-style header */}
-        <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-stone-100 dark:bg-white/[0.05]">
+        {/* Minimal Airbnb-style header */}
+        <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-2">
+          <div className="box-well inline-flex items-center gap-0.5 p-1 rounded-full">
             {(['diet', 'violation'] as const).map((tab) => {
               const active = activeTab === tab;
               return (
@@ -240,10 +240,10 @@ export const QuickCaptureModal: React.FC = () => {
                     playScroll();
                     setActiveTab(tab);
                   }}
-                  className={`h-6 px-2.5 rounded-md text-xs font-medium transition-colors ${
+                  className={`h-7 px-3 rounded-full text-xs font-medium transition-colors ${
                     active
-                      ? 'bg-white dark:bg-white/10 text-stone-900 dark:text-stone-50 shadow-xs'
-                      : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
+                      ? 'bg-[#222222] text-white dark:bg-[#F4F3EF] dark:text-[#121211]'
+                      : 'text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
                   {tab === 'diet' ? 'Junk Points' : 'Violation'}
@@ -254,15 +254,17 @@ export const QuickCaptureModal: React.FC = () => {
 
           <div className="flex items-center gap-2">
             <span
-              className={`text-[11px] tabular-nums font-medium ${
-                activeTab === 'diet'
-                  ? junkPoints > junkPointLimit
-                    ? 'text-rose-500 dark:text-rose-400'
-                    : 'text-stone-400 dark:text-stone-500'
-                  : remainingKeys > 0
-                  ? 'text-stone-400 dark:text-stone-500'
-                  : 'text-rose-500 dark:text-rose-400'
-              }`}
+              className="text-[11.5px] tabular-nums font-medium"
+              style={{
+                color:
+                  activeTab === 'diet'
+                    ? junkPoints > junkPointLimit
+                      ? 'var(--tier-must-active)'
+                      : 'var(--telemetry-jp)'
+                    : remainingKeys > 0
+                    ? 'var(--telemetry-keys)'
+                    : 'var(--telemetry-viol)',
+              }}
             >
               {activeTab === 'diet'
                 ? `${junkPoints} / ${junkPointLimit} JP`
@@ -271,10 +273,10 @@ export const QuickCaptureModal: React.FC = () => {
             <button
               type="button"
               onClick={handleAnimatedClose}
-              className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] transition-colors"
+              className="h-9 w-9 flex items-center justify-center rounded-full bg-surface-icon-btn text-ink-secondary hover:text-ink-primary hover:bg-surface-hover transition-colors"
               aria-label="Close"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -364,14 +366,14 @@ export const QuickCaptureModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleAnimatedClose}
-                  className="h-7 px-2.5 rounded-lg text-xs font-medium text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/[0.06] transition-colors"
+                  className="btn-secondary h-8 px-3.5 text-xs"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={!foodItem.trim() || isSubmitting}
-                  className="btn-primary h-7 px-3"
+                  className="btn-primary h-8 px-4 text-xs"
                 >
                   {isSubmitting ? 'Saving...' : 'Log'}
                 </button>
@@ -454,14 +456,14 @@ export const QuickCaptureModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleAnimatedClose}
-                  className="h-7 px-2.5 rounded-lg text-xs font-medium text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/[0.06] transition-colors"
+                  className="btn-secondary h-8 px-3.5 text-xs"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting || !ruleId}
-                  className="btn-primary h-7 px-3"
+                  className="btn-primary h-8 px-4 text-xs"
                 >
                   {isSubmitting ? 'Saving...' : 'Record'}
                 </button>

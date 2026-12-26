@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/cherry-icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#FAFAFA" />
+    <meta name="theme-color" content="#FFFFFF" />
     <title>Cherry</title>
     <script>
       (function() {
@@ -14,17 +14,17 @@
           if (isDark) {
             document.documentElement.classList.add('dark');
             var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute('content', '#141413');
+            if (meta) meta.setAttribute('content', '#121211');
           } else {
             document.documentElement.classList.remove('dark');
             var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute('content', '#FAFAFA');
+            if (meta) meta.setAttribute('content', '#FFFFFF');
           }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="bg-[#FAFAFA] dark:bg-[#141413] text-stone-900 dark:text-stone-100 antialiased selection:bg-cherry-flesh/20 selection:text-cherry-700 dark:selection:bg-cherry-500/30 dark:selection:text-cherry-blush">
+  <body class="bg-canvas text-ink-primary antialiased selection:bg-cherry-flesh/20 selection:text-cherry-700 dark:selection:bg-cherry-500/30 dark:selection:text-cherry-blush">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

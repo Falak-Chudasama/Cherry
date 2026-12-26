@@ -35,9 +35,9 @@ interface SubtaskItem {
 }
 
 const TIER_DOT: Record<TaskTier, string> = {
-  Routine: 'bg-purple-500',
-  'Must Do': 'bg-rose-500',
-  'Should Do': 'bg-amber-500',
+  Routine: 'bg-[#1D4ED8] dark:bg-[#60A5FA]',
+  'Must Do': 'bg-[#CB2328] dark:bg-[#FF5252]',
+  'Should Do': 'bg-[#15803D] dark:bg-[#4ADE80]',
 };
 
 const TIER_SELECT_OPTIONS = (['Routine', 'Must Do', 'Should Do'] as TaskTier[]).map((t) => ({
@@ -516,7 +516,7 @@ export const TaskDrawer: React.FC = () => {
       onClick={handleAnimatedClose}
     >
       <div
-        className={`island-modal w-full max-w-[480px] bg-white dark:bg-[#1E1E1C] border border-stone-200 dark:border-white/10 shadow-2xl flex flex-col overflow-visible ${
+        className={`island-modal w-full max-w-[500px] bg-surface border border-card-rim shadow-overlay flex flex-col overflow-visible ${
           isVisible ? 'island-modal-open pointer-events-auto' : 'island-modal-closed pointer-events-none'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -524,30 +524,30 @@ export const TaskDrawer: React.FC = () => {
         aria-modal="true"
         aria-label={isReadOnly ? 'Task Details' : mode === 'edit' ? 'Edit Task' : 'New Task'}
       >
-        {/* Minimal Linear-style header */}
-        <div className="px-4 pt-3 pb-1 flex items-center justify-between shrink-0">
-          <span className="text-[11.5px] font-medium text-stone-400 dark:text-stone-500">
+        {/* Minimal Airbnb-style header */}
+        <div className="px-5 pt-4 pb-2 flex items-center justify-between shrink-0">
+          <span className="text-[13px] font-semibold text-ink-primary">
             {isReadOnly ? 'Task' : mode === 'edit' ? 'Edit task' : 'New task'}
           </span>
 
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {!isReadOnly && mode === 'edit' && existingTask && (
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(true)}
-                className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                className="h-9 w-9 flex items-center justify-center rounded-full bg-surface-icon-btn text-ink-secondary hover:text-accent-text hover:bg-accent-soft transition-colors"
                 aria-label="Delete task"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" />
               </button>
             )}
             <button
               type="button"
               onClick={handleAnimatedClose}
-              className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/[0.06] transition-colors"
+              className="h-9 w-9 flex items-center justify-center rounded-full bg-surface-icon-btn text-ink-secondary hover:text-ink-primary hover:bg-surface-hover transition-colors"
               aria-label="Close"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -801,19 +801,19 @@ export const TaskDrawer: React.FC = () => {
             </div>
           )}
 
-          {/* Minimal Footer: ghost Cancel + single primary CTA */}
-          <div className="px-4 py-2.5 border-t border-stone-200/80 dark:border-white/[0.08] flex items-center justify-end gap-1.5 shrink-0">
+          {/* Minimal Footer: pill Cancel + single primary pill CTA */}
+          <div className="px-5 py-3.5 border-t border-divider flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={handleAnimatedClose}
-              className="h-7 px-2.5 rounded-lg text-xs font-medium text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/[0.06] transition-colors"
+              className="btn-secondary h-9 px-4"
             >
               {isReadOnly ? 'Close' : 'Cancel'}
             </button>
             {!isReadOnly && (
-              <button type="submit" disabled={isSubmitting} className="btn-primary h-7 px-3">
+              <button type="submit" disabled={isSubmitting} className="btn-primary h-9 px-5">
                 {isSubmitting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <span>{mode === 'edit' ? 'Save' : 'Create'}</span>
                 )}

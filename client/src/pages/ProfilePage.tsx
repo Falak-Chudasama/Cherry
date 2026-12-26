@@ -112,7 +112,6 @@ export const ProfilePage: React.FC = () => {
     containerRef: graphTabContainerRef,
     setItemRef: setGraphTabItemRef,
     pillStyle: graphTabPillStyle,
-    activeDisplayKey: graphDisplayKey,
     getItemTextStyle: getGraphTabTextStyle,
   } = useSlidingIndicator(graphMode, {
     itemColors: {
@@ -289,23 +288,22 @@ export const ProfilePage: React.FC = () => {
   const dotStrokeColor = isDark ? '#232320' : '#F4F4F2';
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-5 sm:px-6 py-7 sm:py-9 space-y-6">
+    <main className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-0.5">
+          <h1 className="font-display text-[28px] sm:text-[32px] font-semibold tracking-[-0.025em] text-ink-primary">
             Profile
           </h1>
         </div>
       </div>
 
-      {/* Hero Profile Card — Tier GIF (no black bg), serif badge, no pts, no cutoff boxes */}
-      <section className="box-panel rounded-xl p-5 flex items-center gap-5 sm:gap-6">
+      {/* Hero Profile Card — Soft-shadow 20px, Tier GIF, Newsreader heading (no neon ring) */}
+      <section className="box-panel rounded-[20px] p-5 sm:p-6 flex items-center gap-5 sm:gap-6">
         <div
-          className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-transparent flex items-center justify-center shrink-0 overflow-hidden"
+          className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-surface-subtle flex items-center justify-center shrink-0 overflow-hidden"
           style={{
-            border: `3.5px solid ${tierColor}`,
-            boxShadow: `0 0 0 4px ${tierColor}22`,
+            boxShadow: `inset 0 0 0 3px ${tierColor}`,
           }}
         >
           <img
@@ -315,29 +313,26 @@ export const ProfilePage: React.FC = () => {
           />
         </div>
 
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className="font-display inline-flex items-center justify-center px-3 pt-[6px] pb-[4px] rounded-full text-sm font-bold leading-none text-[#141413]"
-              style={{ backgroundColor: tierColor }}
-            >
+        <div className="space-y-2 min-w-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="font-display text-[22px] sm:text-[26px] font-semibold leading-none tracking-[-0.02em] text-ink-primary">
               {activeTier}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 dark:bg-[#242421] text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-[#32322E]">
-              <Award className="h-3 w-3 text-amber-500" />
-              <span>
+            </h2>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-surface-subtle text-ink-secondary">
+              <Award className="h-3 w-3 text-ink-muted" />
+              <span className="tabular-nums">
                 Peak: {peakTier} ({peakPercent}%)
               </span>
             </span>
           </div>
 
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl sm:text-4xl font-bold tabular-nums tracking-tight text-stone-900 dark:text-stone-50">
+            <span className="text-3xl sm:text-4xl font-semibold tabular-nums tracking-tight text-ink-primary">
               {currentPercent}%
             </span>
           </div>
 
-          <div className="w-48 sm:w-64 h-2 rounded-full bg-stone-100 dark:bg-[#262623] overflow-hidden">
+          <div className="w-48 sm:w-64 h-2 rounded-full bg-divider overflow-hidden">
             <div
               className="h-full rounded-full transition-all duration-300"
               style={{
@@ -349,22 +344,22 @@ export const ProfilePage: React.FC = () => {
         </div>
       </section>
 
-      {/* LeetCode-Style Progress Graph (By Quarters & By Seasons) */}
-      <section className="box-panel rounded-xl p-5 space-y-4">
+      {/* Progress Graph */}
+      <section className="box-panel rounded-[20px] p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <TrendingUp className="h-3.5 w-3.5 text-cherry-flesh" />
-            <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+            <TrendingUp className="h-4 w-4 text-ink-secondary" />
+            <h2 className="text-[14.5px] font-semibold text-ink-primary">
               Rating progress
             </h2>
           </div>
 
           <div
             ref={graphTabContainerRef}
-            className="relative inline-flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100 dark:bg-[#141413] border border-stone-200 dark:border-[#2C2C29] self-start sm:self-auto"
+            className="box-well relative inline-flex items-center gap-0.5 p-1 rounded-full self-start sm:self-auto"
           >
             <div
-              className="absolute top-0 left-0 rounded-full bg-stone-900 dark:bg-stone-100 pointer-events-none"
+              className="absolute top-0 left-0 rounded-full bg-[#222222] dark:bg-[#F4F3EF] pointer-events-none"
               style={graphTabPillStyle}
               aria-hidden="true"
             />
@@ -375,19 +370,15 @@ export const ProfilePage: React.FC = () => {
                 ref={setGraphTabItemRef(mode)}
                 style={getGraphTabTextStyle(
                   mode,
-                  isDark ? '#1C1917' : '#FFFFFF',
-                  isDark ? '#E7E5E4' : '#141413'
+                  isDark ? '#121211' : '#FFFFFF',
+                  isDark ? '#B3B0A8' : '#55534D'
                 )}
                 onClick={() => {
                   playScroll();
                   setHoveredIdx(null);
                   setGraphMode(mode);
                 }}
-                className={`relative z-10 h-7 px-3 rounded-full text-[12.5px] font-medium transition-colors duration-300 ${
-                  graphDisplayKey === mode
-                    ? 'text-white dark:text-stone-900'
-                    : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
-                }`}
+                className="relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors duration-300"
               >
                 {mode === 'quarters' ? 'Quarters' : 'Seasons'}
               </button>
@@ -395,16 +386,16 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="relative rounded-lg bg-stone-100/85 dark:bg-[#232320] border border-stone-200 dark:border-[#343430] p-3.5 overflow-x-auto">
+        <div className="box-well relative rounded-[14px] p-3.5 overflow-x-auto">
           {/* Fixed-height hover readout so hovering never shifts chart layout */}
           <div className="h-5 mb-1 flex items-center justify-between text-xs tabular-nums px-1">
             {hoveredIdx !== null && activeSeries[hoveredIdx] ? (
               <>
-                <span className="font-medium text-stone-700 dark:text-stone-200">
+                <span className="font-medium text-ink-primary">
                   {activeSeries[hoveredIdx].label}
                 </span>
-                <span className="text-stone-600 dark:text-stone-300">
-                  <strong className="font-semibold text-stone-900 dark:text-stone-50">
+                <span className="text-ink-secondary">
+                  <strong className="font-semibold text-ink-primary">
                     {activeSeries[hoveredIdx].end_percent}%
                   </strong>{' '}
                   · {activeSeries[hoveredIdx].end_tier}
@@ -423,9 +414,9 @@ export const ProfilePage: React.FC = () => {
           >
             {/* Dashed Tier Threshold Lines */}
             {[
-              { pct: 80, label: 'Professional 80%', color: isDark ? TIER_COLORS.Professional : '#A67C23' },
-              { pct: 60, label: 'Soldier 60%', color: isDark ? TIER_COLORS.Soldier : '#C46A1A' },
-              { pct: 30, label: 'Reckless 30%', color: isDark ? TIER_COLORS.Reckless : '#7C3AED' },
+              { pct: 80, label: 'Professional 80%', color: isDark ? TIER_COLORS.Professional : '#8A6200' },
+              { pct: 60, label: 'Soldier 60%', color: isDark ? TIER_COLORS.Soldier : '#B24C05' },
+              { pct: 30, label: 'Reckless 30%', color: isDark ? TIER_COLORS.Reckless : '#7E22CE' },
             ].map((line) => {
               const y = pctToY(line.pct);
               return (
@@ -502,17 +493,17 @@ export const ProfilePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Red -> Green Consistency Heatmap (2026 .. current year, no gradient legend) */}
-      <section className="box-panel rounded-xl p-5 space-y-4">
+      {/* Red -> Green Consistency Heatmap */}
+      <section className="box-panel rounded-[20px] p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Calendar className="h-3.5 w-3.5 text-emerald-500" />
-              <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+              <Calendar className="h-4 w-4 text-ink-secondary" />
+              <h2 className="text-[14.5px] font-semibold text-ink-primary">
                 Discipline heatmap
               </h2>
             </div>
-            <p className="text-[11px] text-stone-400 dark:text-stone-500 mt-0.5 tabular-nums">
+            <p className="text-[12px] text-ink-muted mt-0.5 tabular-nums">
               {heatStats.settledDays} settled · {heatStats.activeDays} active · {heatStats.maxStreak} best streak
             </p>
           </div>
@@ -522,27 +513,27 @@ export const ProfilePage: React.FC = () => {
               type="button"
               disabled={!canGoPrevYear}
               onClick={() => canGoPrevYear && setHeatmapYear((y) => Math.max(MIN_HEATMAP_YEAR, y - 1))}
-              className="btn-secondary w-7 px-0"
+              className="btn-secondary h-8 w-8 px-0"
               aria-label="Previous year"
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="tabular-nums text-xs font-semibold px-2 text-stone-800 dark:text-stone-200">
+            <span className="tabular-nums text-[13px] font-semibold px-2 text-ink-primary">
               {heatmapYear}
             </span>
             <button
               type="button"
               disabled={!canGoNextYear}
               onClick={() => canGoNextYear && setHeatmapYear((y) => Math.min(maxHeatmapYear, y + 1))}
-              className="btn-secondary w-7 px-0"
+              className="btn-secondary h-8 w-8 px-0"
               aria-label="Next year"
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        <div className="rounded-lg bg-stone-100/85 dark:bg-[#232320] border border-stone-200 dark:border-[#343430] p-4 space-y-3 overflow-x-auto">
+        <div className="box-well rounded-[14px] p-4 space-y-3 overflow-x-auto">
           <div className="h-4 text-xs tabular-nums text-stone-600 dark:text-stone-300 flex items-center justify-between">
             {hoveredDay ? (
               <>
@@ -624,44 +615,44 @@ export const ProfilePage: React.FC = () => {
       </section>
 
       {/* Recent Rating Events Ledger */}
-      <section className="box-panel rounded-xl overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center gap-2">
-          <Flame className="h-3.5 w-3.5 text-cherry-flesh" />
-          <h2 className="text-[13px] font-semibold text-stone-900 dark:text-stone-100">
+      <section className="box-panel rounded-[20px] overflow-hidden">
+        <div className="px-4 py-3 border-b border-divider flex items-center gap-2">
+          <Flame className="h-4 w-4 text-ink-secondary" />
+          <h2 className="text-[14.5px] font-semibold text-ink-primary">
             Activity ledger
           </h2>
         </div>
 
         {loading && events.length === 0 ? (
           <div className="p-6 flex justify-center">
-            <Loader2 className="h-5 w-5 animate-spin text-stone-400" />
+            <Loader2 className="h-5 w-5 animate-spin text-ink-muted" />
           </div>
         ) : events.length === 0 ? (
-          <div className="p-6 text-xs text-stone-400 text-center">
+          <div className="p-6 text-[13px] text-ink-muted text-center">
             No events yet.
           </div>
         ) : (
-          <div className="divide-y divide-stone-200/70 dark:divide-[#2C2C29] max-h-80 overflow-y-auto">
+          <div className="divide-y divide-divider max-h-80 overflow-y-auto">
             {events.map((ev) => (
               <div
                 key={ev.event_id}
-                className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                className="px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
               >
                 <div className="min-w-0">
-                  <div className="font-semibold text-stone-800 dark:text-stone-200 truncate">
+                  <div className="font-medium text-ink-primary truncate">
                     {ev.description}
                   </div>
-                  <div className="text-[11px] tabular-nums text-stone-400">
+                  <div className="text-[11.5px] tabular-nums text-ink-muted">
                     {ev.date_str} · {ev.period_id} · {ev.rating_before} → {ev.rating_after} (
                     {ev.tier_after})
                   </div>
                 </div>
                 <span
-                  className={`tabular-nums font-semibold shrink-0 px-2 py-0.5 rounded-md ${
-                    ev.delta >= 0
-                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                      : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                  }`}
+                  className="tabular-nums font-semibold shrink-0 px-2 py-0.5 rounded-[6px] text-[12px]"
+                  style={{
+                    backgroundColor: ev.delta >= 0 ? 'var(--positive-soft)' : 'var(--accent-soft)',
+                    color: ev.delta >= 0 ? 'var(--positive)' : 'var(--tier-must-active)',
+                  }}
                 >
                   {ev.delta >= 0 ? `+${ev.delta}%` : `${ev.delta}%`}
                 </span>

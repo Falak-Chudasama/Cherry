@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import kotlin.math.round
 
 enum class Tier(val label: String, val darkColor: Color, val lightTextColor: Color) {
-    PROFESSIONAL("Professional", Color(0xFFFFE7AE), Color(0xFFD9A726)),
+    PROFESSIONAL("Professional", Color(0xFFFFE7AE), Color(0xFF8A6200)),
     SOLDIER("Soldier", Color(0xFFFFAF5D), Color(0xFFC2570C)),
     RECKLESS("Reckless", Color(0xFFA662D4), Color(0xFF7E22CE)),
     ROGUE("Rogue", Color(0xFF79788D), Color(0xFF4A495C));

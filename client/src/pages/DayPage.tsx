@@ -1,31 +1,31 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  CheckSquare,
-  Square,
   Plus,
   Clock,
   Circle,
   CheckCircle2,
-  Flame,
-  Repeat,
   Lock,
   Utensils,
   AlertTriangle,
   KeyRound,
   Check,
-  X,
-  Pin,
+  ChevronRight,
+  GripVertical,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { isTaskExpiredForToday, getTaskDaysLeftBadge, getTaskStatusForDate } from '../lib/calendar';
+import {
+  isTaskExpiredForToday,
+  getTaskDaysLeftBadge,
+  getTaskStatusForDate,
+  getTaskLastDateStr,
+  diffCalendarDays,
+} from '../lib/calendar';
 import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
-import { useTheme } from '../components/ui/ThemeProvider';
 import { useEcosystem } from '../context/EcosystemContext';
-import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
-import { Task, KanbanStatus, TaskTier, PeriodListItem, PeriodSummary } from '../types';
+import { Task, KanbanStatus, PeriodListItem, PeriodSummary } from '../types';
 
 const TIER_FILTERS = ['ALL', 'Routine', 'Must Do', 'Should Do'] as const;
 
@@ -34,6 +34,63 @@ const KANBAN_COLUMNS: Array<{ status: KanbanStatus; label: string }> = [
   { status: 'In progress', label: 'In progress' },
   { status: 'Done', label: 'Done' },
 ];
+
+function tierShortLabel(tier?: string): string {
+  const norm = (tier || '').toLowerCase();
+  if (norm.includes('must')) return 'Must';
+  if (norm.includes('routine')) return 'Routine';
+  return 'Should';
+}
+
+function tierColorVar(tier?: string): string {
+  const norm = (tier || '').toLowerCase();
+  if (norm.includes('must')) return 'var(--tier-must)';
+  if (norm.includes('routine')) return 'var(--tier-routine)';
+  return 'var(--tier-should)';
+}
+
+function tierActiveTextVar(tier?: string): string {
+  const norm = (tier || '').toLowerCase();
+  if (norm.includes('must')) return 'var(--tier-must-active)';
+  if (norm.includes('routine')) return 'var(--tier-routine)';
+  return 'var(--tier-should-active)';
+}
+
+function getDueUrgencyDays(task: Task, todayStr: string): number {
+  if ((task.tier || '').toLowerCase().includes('routine')) return Number.MAX_SAFE_INTEGER;
+  const last = getTaskLastDateStr(task);
+  if (!last || !todayStr) return Number.MAX_SAFE_INTEGER - 1;
+  return diffCalendarDays(todayStr, last);
+}
+
+const StatusTagPill: React.FC<{ status: KanbanStatus }> = ({ status }) => {
+  if (status === 'In progress') {
+    return (
+      <span
+        className="inline-flex h-[22px] items-center gap-1.5 rounded-[6px] px-2 text-[11px] font-medium whitespace-nowrap shrink-0"
+        style={{ backgroundColor: 'var(--status-ip-bg)', color: 'var(--status-ip-text)' }}
+      >
+        <span
+          className="h-[5px] w-[5px] rounded-full shrink-0"
+          style={{ backgroundColor: 'var(--status-ip-text)' }}
+        />
+        In progress
+      </span>
+    );
+  }
+  if (status === 'Done') {
+    return (
+      <span
+        className="inline-flex h-[22px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium whitespace-nowrap shrink-0"
+        style={{ backgroundColor: 'var(--status-done-bg)', color: 'var(--status-done-text)' }}
+      >
+        <Check className="h-3 w-3 shrink-0" />
+        Done
+      </span>
+    );
+  }
+  return null;
+};
 
 export const DayPage: React.FC = () => {
   const {
@@ -76,31 +133,11 @@ export const DayPage: React.FC = () => {
   }, [activeQuarterId, workspaceRevision]);
 
   const { push: toast } = useToast();
-  const { isDark } = useTheme();
   const [tasks, setTasks] = useState<Task[]>(() => {
     const disk = readCache<Task[]>(cacheKeys.dayTasks(todayStr));
     return disk ?? cachedDayTasks ?? [];
   });
   const [tierFilter, setTierFilter] = useState<(typeof TIER_FILTERS)[number]>('ALL');
-
-  const {
-    containerRef: tierContainerRef,
-    setItemRef: setTierItemRef,
-    pillStyle: tierPillStyle,
-    activeDisplayKey: tierDisplayKey,
-    getItemTextStyle: getTierTextStyle,
-  } = useSlidingIndicator(tierFilter, {
-    itemColors: {
-      ALL: '#FF5252',
-      Routine: '#9333EA',
-      'Must Do': '#F43F5E',
-      'Should Do': '#F97316',
-    },
-    onSelect: (key) => {
-      playScroll();
-      setTierFilter(key as (typeof TIER_FILTERS)[number]);
-    },
-  });
 
   const [delayedSortMap, setDelayedSortMap] = useState<
     Record<string, { sortStatus: KanbanStatus; expireAt: number }>
@@ -237,6 +274,79 @@ export const DayPage: React.FC = () => {
     return days.length >= totalDays || days.includes(currentDay);
   };
 
+  const todayTasks = useMemo(
+    () => tasks.filter(isTaskForToday),
+    [tasks, dayMeta.dayInPeriod, dayMeta.totalDays]
+  );
+
+  const hasIncompleteMustToday = useMemo(
+    () =>
+      todayTasks.some(
+        (t) =>
+          (t.tier || '').toLowerCase() === 'must do' &&
+          getTaskStatusForDate(t, todayStr) !== 'Done'
+      ),
+    [todayTasks, todayStr]
+  );
+
+  const urgencyById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of todayTasks) {
+      map.set(t.task_id, getDueUrgencyDays(t, todayStr));
+    }
+    return map;
+  }, [todayTasks, todayStr]);
+
+  const getStatusPriority = (st: KanbanStatus): number => {
+    if (st === 'In progress') return 0;
+    if (st === 'Not started') return 1;
+    return 2;
+  };
+
+  const sortTasks = (taskList: Task[]): Task[] => {
+    const now = Date.now();
+    return [...taskList].sort((a, b) => {
+      const aDelay = delayedSortMap[a.task_id];
+      const bDelay = delayedSortMap[b.task_id];
+
+      const aEff =
+        aDelay && aDelay.expireAt > now
+          ? aDelay.sortStatus
+          : getTaskStatusForDate(a, todayStr);
+      const bEff =
+        bDelay && bDelay.expireAt > now
+          ? bDelay.sortStatus
+          : getTaskStatusForDate(b, todayStr);
+
+      const prioDiff = getStatusPriority(aEff) - getStatusPriority(bEff);
+      if (prioDiff !== 0) return prioDiff;
+
+      const urgDiff =
+        (urgencyById.get(a.task_id) ?? Number.MAX_SAFE_INTEGER) -
+        (urgencyById.get(b.task_id) ?? Number.MAX_SAFE_INTEGER);
+      if (urgDiff !== 0) return urgDiff;
+
+      const orderDiff = (a.order_index ?? 0) - (b.order_index ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+
+      const createdDiff = (a.created_at || '').localeCompare(b.created_at || '');
+      if (createdDiff !== 0) return createdDiff;
+      return (a.title || '').localeCompare(b.title || '');
+    });
+  };
+
+  const sortedAllTasks = useMemo(
+    () => sortTasks(todayTasks),
+    [todayTasks, urgencyById, delayedSortMap, todayStr]
+  );
+
+  const selectedTierTasks = useMemo(() => {
+    if (tierFilter === 'ALL') return sortedAllTasks;
+    return sortedAllTasks.filter(
+      (t) => (t.tier || '').toLowerCase() === tierFilter.toLowerCase()
+    );
+  }, [sortedAllTasks, tierFilter]);
+
   const cycleTaskStatus = async (
     task: Task,
     e: React.MouseEvent,
@@ -245,9 +355,7 @@ export const DayPage: React.FC = () => {
     e.stopPropagation();
 
     const curStatus = getTaskStatusForDate(task, todayStr);
-    if (curStatus === 'Done') {
-      return;
-    }
+    if (curStatus === 'Done') return;
 
     const isRoutine = (task.tier || '').toLowerCase().includes('routine');
     if (!isRoutine && isTaskExpiredForToday(task, todayStr)) {
@@ -268,7 +376,7 @@ export const DayPage: React.FC = () => {
       hasIncompleteMustToday
     ) {
       playFailed();
-      toast('error', "Finish today's Must Do tasks before completing Should Do tasks.");
+      toast('error', 'Complete open Must Do tasks to unlock');
       return;
     }
 
@@ -334,93 +442,6 @@ export const DayPage: React.FC = () => {
     }
   };
 
-  const handleToggleSubtask = async (
-    taskId: string,
-    subtaskId: string,
-    currentVal: boolean,
-    e: React.MouseEvent
-  ) => {
-    e.stopPropagation();
-    const parentTask = tasks.find((t) => t.task_id === taskId);
-    if (parentTask?.status === 'Done') return;
-    playScroll();
-    try {
-      const updated = await api.toggleSubtask(taskId, subtaskId, !currentVal);
-      setTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
-      setCachedDayTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
-      playNotification();
-      bumpWorkspaceRevision();
-    } catch {
-      playFailed();
-      toast('error', 'Failed to update subtask.');
-    }
-  };
-
-  const getStatusPriority = (st: KanbanStatus): number => {
-    if (st === 'In progress') return 0;
-    if (st === 'Not started') return 1;
-    return 2;
-  };
-
-  const sortTasks = (taskList: Task[]): Task[] => {
-    return [...taskList].sort((a, b) => {
-      const aDelay = delayedSortMap[a.task_id];
-      const bDelay = delayedSortMap[b.task_id];
-
-      const aEffectiveStatus =
-        aDelay && aDelay.expireAt > Date.now()
-          ? aDelay.sortStatus
-          : getTaskStatusForDate(a, todayStr);
-      const bEffectiveStatus =
-        bDelay && bDelay.expireAt > Date.now()
-          ? bDelay.sortStatus
-          : getTaskStatusForDate(b, todayStr);
-
-      const prioA = getStatusPriority(aEffectiveStatus);
-      const prioB = getStatusPriority(bEffectiveStatus);
-
-      if (prioA !== prioB) return prioA - prioB;
-      const orderDiff = (a.order_index ?? 0) - (b.order_index ?? 0);
-      if (orderDiff !== 0) return orderDiff;
-      const createdDiff = (a.created_at || '').localeCompare(b.created_at || '');
-      if (createdDiff !== 0) return createdDiff;
-      return (a.title || '').localeCompare(b.title || '');
-    });
-  };
-
-  const todayTasks = useMemo(() => tasks.filter(isTaskForToday), [
-    tasks,
-    dayMeta.dayInPeriod,
-    dayMeta.totalDays,
-  ]);
-
-  const routineTasks = useMemo(
-    () => sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'routine')),
-    [todayTasks, delayedSortMap]
-  );
-
-  const mustDoTasks = useMemo(
-    () => sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'must do')),
-    [todayTasks, delayedSortMap]
-  );
-
-  const shouldDoTasks = useMemo(
-    () => sortTasks(todayTasks.filter((t) => (t.tier || '').toLowerCase() === 'should do')),
-    [todayTasks, delayedSortMap]
-  );
-
-  const hasIncompleteMustToday = useMemo(
-    () => mustDoTasks.some((t) => t.status !== 'Done'),
-    [mustDoTasks]
-  );
-
-  const selectedTierTasks = useMemo(() => {
-    if (tierFilter === 'Routine') return routineTasks;
-    if (tierFilter === 'Must Do') return mustDoTasks;
-    if (tierFilter === 'Should Do') return shouldDoTasks;
-    return todayTasks;
-  }, [tierFilter, routineTasks, mustDoTasks, shouldDoTasks, todayTasks]);
-
   const clearDragState = () => {
     setDraggingTaskId(null);
     setDragOverStatus(null);
@@ -428,16 +449,16 @@ export const DayPage: React.FC = () => {
     setDragOverPosition(null);
   };
 
-  const handleKanbanDragStart = (e: React.DragEvent, taskId: string) => {
+  const handleDragStart = (e: React.DragEvent, taskId: string) => {
     e.dataTransfer.setData('text/plain', taskId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggingTaskId(taskId);
   };
 
-  const handleCardDragOver = (
+  const handleRowDragOver = (
     e: React.DragEvent,
     targetTask: Task,
-    mode: 'tier' | 'kanban'
+    mode: 'unified' | 'kanban'
   ) => {
     const draggedId = draggingTaskId;
     if (!draggedId || draggedId === targetTask.task_id) {
@@ -453,24 +474,16 @@ export const DayPage: React.FC = () => {
     const sameStatus =
       getTaskStatusForDate(draggedTask, todayStr) ===
       getTaskStatusForDate(targetTask, todayStr);
-    const sameTier =
-      (draggedTask.tier || '').toLowerCase() === (targetTask.tier || '').toLowerCase();
 
-    if (mode === 'tier') {
-      // Keep In progress, Not started, and Done grouped separately
-      if (!sameTier || !sameStatus) {
-        if (dragOverTaskId) {
-          setDragOverTaskId(null);
-          setDragOverPosition(null);
-        }
-        return;
-      }
-    } else if (!sameStatus) {
-      // Cross-column drag in Kanban view: let column drop zone handle status change
+    if (!sameStatus) {
       if (dragOverTaskId) {
         setDragOverTaskId(null);
         setDragOverPosition(null);
       }
+      return;
+    }
+
+    if (mode === 'unified' && getTaskStatusForDate(targetTask, todayStr) === 'Done') {
       return;
     }
 
@@ -501,11 +514,11 @@ export const DayPage: React.FC = () => {
     }
   };
 
-  const handleCardDrop = async (
+  const handleRowDrop = async (
     e: React.DragEvent,
     targetTask: Task,
     listTasks: Task[],
-    mode: 'tier' | 'kanban'
+    mode: 'unified' | 'kanban'
   ) => {
     const draggedId = e.dataTransfer.getData('text/plain') || draggingTaskId;
     const pos: 'before' | 'after' =
@@ -518,30 +531,23 @@ export const DayPage: React.FC = () => {
     const draggedTask = tasks.find((t) => t.task_id === draggedId);
     if (!draggedTask) return;
 
-    const sameStatus =
-      getTaskStatusForDate(draggedTask, todayStr) ===
-      getTaskStatusForDate(targetTask, todayStr);
-    const sameTier =
-      (draggedTask.tier || '').toLowerCase() === (targetTask.tier || '').toLowerCase();
+    const targetStatus = getTaskStatusForDate(targetTask, todayStr);
+    const sameStatus = getTaskStatusForDate(draggedTask, todayStr) === targetStatus;
 
-    if (mode === 'tier' && (!sameTier || !sameStatus)) {
-      return;
-    }
     if (mode === 'kanban' && !sameStatus) {
-      await handleKanbanDrop(e, targetTask.status);
+      await handleKanbanDrop(e, targetStatus);
       return;
     }
+    if (!sameStatus) return;
 
     e.preventDefault();
     e.stopPropagation();
 
-    // Reorder strictly within the matching status group while keeping status order intact
     const groupOrder: KanbanStatus[] = ['In progress', 'Not started', 'Done'];
-    const targetEffectiveStatus = getTaskStatusForDate(targetTask, todayStr);
     const rebuilt: Task[] = [];
     for (const st of groupOrder) {
       const bucket = listTasks.filter((t) => getTaskStatusForDate(t, todayStr) === st);
-      if (st === targetEffectiveStatus) {
+      if (st === targetStatus) {
         const withoutDragged = bucket.filter((t) => t.task_id !== draggedId);
         const targetIdx = withoutDragged.findIndex((t) => t.task_id === targetTask.task_id);
         if (targetIdx === -1) {
@@ -562,7 +568,13 @@ export const DayPage: React.FC = () => {
 
   const handleKanbanDragOver = (e: React.DragEvent, status: KanbanStatus) => {
     const draggedTask = draggingTaskId ? tasks.find((t) => t.task_id === draggingTaskId) : null;
-    if (draggedTask && getTaskStatusForDate(draggedTask, todayStr) === 'Done' && status !== 'Done') return;
+    if (
+      draggedTask &&
+      getTaskStatusForDate(draggedTask, todayStr) === 'Done' &&
+      status !== 'Done'
+    ) {
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverStatus !== status) setDragOverStatus(status);
@@ -597,7 +609,7 @@ export const DayPage: React.FC = () => {
       hasIncompleteMustToday
     ) {
       playFailed();
-      toast('error', "Finish today's Must Do tasks before completing Should Do tasks.");
+      toast('error', 'Complete open Must Do tasks to unlock');
       return;
     }
 
@@ -624,420 +636,512 @@ export const DayPage: React.FC = () => {
     }
   };
 
-  const getTaskDaysBadge = (task: Task) => {
+  const renderDaysBadge = (task: Task, isDone: boolean) => {
+    if (isDone) return null;
     const info = getTaskDaysLeftBadge(task, todayStr);
     if (!info) return null;
-
-    const toneClass =
-      info.tone === 'overdue' || info.tone === 'urgent'
-        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-        : 'bg-stone-100 dark:bg-[#2C2C28] text-stone-600 dark:text-stone-400';
-
+    const isUrgent = info.tone === 'overdue' || info.tone === 'urgent';
     return (
       <span
-        className={`px-2 py-0.5 rounded-md tabular-nums text-[11px] font-medium shrink-0 whitespace-nowrap ${toneClass}`}
+        className={`tabular-nums text-[12px] font-medium whitespace-nowrap ${
+          isUrgent ? 'text-accent-text dark:text-accent' : 'text-ink-muted'
+        }`}
       >
         {info.label}
       </span>
     );
   };
 
-  const renderTaskCard = (task: Task, listTasks: Task[], mode: 'tier' | 'kanban') => {
+  const renderCheckbox = (
+    task: Task,
+    effectiveStatus: KanbanStatus,
+    isLockedShould: boolean,
+    directComplete: boolean
+  ) => {
+    const isDone = effectiveStatus === 'Done';
+    const isInProgress = effectiveStatus === 'In progress';
+    const tierColor = tierColorVar(task.tier);
+
+    return (
+      <button
+        type="button"
+        disabled={isDone}
+        onClick={(e) => cycleTaskStatus(task, e, directComplete)}
+        aria-label={
+          isDone
+            ? `${task.title}, completed`
+            : isLockedShould
+            ? `${task.title}, locked until Must Do tasks are completed`
+            : directComplete
+            ? `Mark ${task.title} done`
+            : `Cycle ${task.title} status`
+        }
+        className="flex h-10 w-10 -ml-1.5 items-center justify-center rounded-full hover:bg-surface-hover/70 transition-colors shrink-0 disabled:hover:bg-transparent disabled:cursor-default"
+      >
+        <span
+          className="flex h-[21px] w-[21px] items-center justify-center rounded-full border-[1.6px] transition-colors"
+          style={{
+            borderColor: isDone
+              ? 'var(--positive)'
+              : isLockedShould
+              ? 'var(--tier-should)'
+              : tierColor,
+            backgroundColor: isDone
+              ? 'var(--positive-soft)'
+              : isLockedShould
+              ? 'rgba(21, 128, 61, 0.08)'
+              : isInProgress
+              ? `color-mix(in srgb, ${tierColor} 14%, transparent)`
+              : 'transparent',
+            opacity: isLockedShould ? 0.78 : 1,
+          }}
+        >
+          {isDone ? (
+            <Check className="h-3 w-3" style={{ color: 'var(--positive)' }} strokeWidth={2.5} />
+          ) : isLockedShould ? (
+            <Lock className="h-2.5 w-2.5" style={{ color: 'var(--tier-should)' }} />
+          ) : isInProgress ? (
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: tierColor }}
+            />
+          ) : null}
+        </span>
+      </button>
+    );
+  };
+
+  const renderUnifiedTaskRow = (task: Task, idx: number, listTasks: Task[]) => {
     const effectiveStatus = getTaskStatusForDate(task, todayStr);
     const isDone = effectiveStatus === 'Done';
     const isInProgress = effectiveStatus === 'In progress';
-    const isShouldLocked =
+    const isLockedShould =
       !isDone && (task.tier || '').toLowerCase() === 'should do' && hasIncompleteMustToday;
     const isDay1Pending = task.routine_carry_status === 'day1_pending';
     const subtasks = task.subtasks || [];
     const doneSubtasks = subtasks.filter((s) => s.is_completed).length;
-    const daysBadge = getTaskDaysBadge(task);
     const isDragging = draggingTaskId === task.task_id;
     const dropPos = dragOverTaskId === task.task_id ? dragOverPosition : null;
+    const sameStatusCount = listTasks.filter(
+      (t) => getTaskStatusForDate(t, todayStr) === effectiveStatus
+    ).length;
+    const canDrag = !isDone && sameStatusCount > 1;
+    const daysBadge = renderDaysBadge(task, isDone);
+
+    return (
+      <div
+        key={task.task_id}
+        draggable={canDrag}
+        onDragStart={(e) => canDrag && handleDragStart(e, task.task_id)}
+        onDragOver={(e) => handleRowDragOver(e, task, 'unified')}
+        onDrop={(e) => handleRowDrop(e, task, listTasks, 'unified')}
+        onDragEnd={clearDragState}
+        onClick={() => openTaskDrawer({ task, mode: 'edit' })}
+        className={`relative group select-none cursor-pointer transition-colors hover:bg-surface-hover/50 ${
+          isDragging ? 'opacity-45 bg-surface-control' : ''
+        }`}
+      >
+        {dropPos === 'before' && (
+          <div className="absolute top-0 left-4 right-4 h-0.5 rounded-full bg-accent pointer-events-none z-10" />
+        )}
+        {dropPos === 'after' && (
+          <div className="absolute bottom-0 left-4 right-4 h-0.5 rounded-full bg-accent pointer-events-none z-10" />
+        )}
+
+        <div
+          className={`flex items-center gap-1.5 min-h-[60px] px-4 py-2.5 ${
+            isDone ? 'opacity-60' : ''
+          }`}
+        >
+          {renderCheckbox(task, effectiveStatus, isLockedShould, true)}
+
+          <div className="flex-1 min-w-0 py-0.5 space-y-1">
+            <h4
+              className={`text-[14px] font-medium leading-snug break-words ${
+                isDone ? 'line-through text-ink-primary' : 'text-ink-primary'
+              }`}
+            >
+              {task.title}
+            </h4>
+
+            <div className="flex items-center flex-wrap gap-x-2 gap-y-1">
+              <span
+                className="text-[11px] font-medium"
+                style={{ color: isDone ? 'var(--text-muted)' : tierColorVar(task.tier) }}
+              >
+                {tierShortLabel(task.tier)}
+              </span>
+              {daysBadge}
+              {subtasks.length > 0 && (
+                <span className="tabular-nums text-[12px] text-ink-muted">
+                  {doneSubtasks}/{subtasks.length}
+                </span>
+              )}
+              {isDay1Pending && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1.5 ml-1"
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => handleDay1RoutineDecision(task, 'keep', e)}
+                    className="h-5 px-2 rounded-full text-[11px] font-medium bg-[var(--positive-soft)] text-[var(--positive)] hover:opacity-85 transition-opacity"
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDay1RoutineDecision(task, 'remove', e)}
+                    className="h-5 px-2 rounded-full text-[11px] font-medium bg-surface-icon-btn text-ink-secondary hover:text-accent-text transition-colors"
+                  >
+                    Drop
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {(isInProgress || isDone) && (
+            <div className="pl-2 shrink-0">
+              <StatusTagPill status={effectiveStatus} />
+            </div>
+          )}
+
+          {canDrag && (
+            <GripVertical className="ml-1 h-4 w-4 text-ink-muted/45 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+          )}
+        </div>
+
+        {idx < listTasks.length - 1 && (
+          <div className="ml-[58px] mr-4 h-px bg-divider" aria-hidden="true" />
+        )}
+      </div>
+    );
+  };
+
+  const renderKanbanCard = (task: Task, colTasks: Task[]) => {
+    const effectiveStatus = getTaskStatusForDate(task, todayStr);
+    const isDone = effectiveStatus === 'Done';
+    const isLockedShould =
+      !isDone && (task.tier || '').toLowerCase() === 'should do' && hasIncompleteMustToday;
+    const subtasks = task.subtasks || [];
+    const doneSubtasks = subtasks.filter((s) => s.is_completed).length;
+    const isDragging = draggingTaskId === task.task_id;
+    const dropPos = dragOverTaskId === task.task_id ? dragOverPosition : null;
+    const daysBadge = renderDaysBadge(task, isDone);
 
     return (
       <div
         key={task.task_id}
         draggable
-        onDragStart={(e) => handleKanbanDragStart(e, task.task_id)}
-        onDragOver={(e) => handleCardDragOver(e, task, mode)}
-        onDrop={(e) => handleCardDrop(e, task, listTasks, mode)}
+        onDragStart={(e) => handleDragStart(e, task.task_id)}
+        onDragOver={(e) => handleRowDragOver(e, task, 'kanban')}
+        onDrop={(e) => handleRowDrop(e, task, colTasks, 'kanban')}
         onDragEnd={clearDragState}
         onClick={() => openTaskDrawer({ task, mode: 'edit' })}
-        className={`relative box-card rounded-lg p-3.5 transition-colors cursor-pointer group select-none hover:border-stone-300 dark:hover:border-[#464640] ${
-          isDone ? 'opacity-65' : ''
+        className={`relative box-well rounded-[14px] px-3 py-2.5 cursor-pointer select-none transition-colors hover:bg-surface-hover ${
+          isDone ? 'opacity-60' : ''
         } ${isDragging ? 'opacity-40' : ''}`}
       >
         {dropPos === 'before' && (
-          <div className="absolute -top-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+          <div className="absolute -top-[5px] left-2 right-2 h-0.5 rounded-full bg-accent pointer-events-none" />
         )}
         {dropPos === 'after' && (
-          <div className="absolute -bottom-[7px] left-1 right-1 h-0.5 rounded-full bg-cherry-flesh pointer-events-none" />
+          <div className="absolute -bottom-[5px] left-2 right-2 h-0.5 rounded-full bg-accent pointer-events-none" />
         )}
-        <div className="space-y-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2.5 flex-1 min-w-0">
-              <button
-                type="button"
-                disabled={isDone}
-                onClick={(e) => cycleTaskStatus(task, e, mode === 'tier')}
-                className={`mt-0.5 transition-colors shrink-0 ${
-                  isDone
-                    ? 'cursor-default'
-                    : 'text-stone-400 hover:text-stone-800 dark:hover:text-stone-100'
-                }`}
-                title={
-                  isDone
-                    ? 'Completed (locked)'
-                    : isShouldLocked
-                    ? "Finish today's Must Do tasks before completing Should Do"
-                    : mode === 'tier'
-                    ? 'Mark Done'
-                    : 'Cycle status'
-                }
-              >
-                {isDone ? (
-                  <CheckSquare className="h-4 w-4 text-emerald-500" />
-                ) : isShouldLocked ? (
-                  <Lock className="h-4 w-4 text-orange-400" />
-                ) : isInProgress ? (
-                  <Clock className="h-4 w-4 text-sky-500" />
-                ) : (
-                  <Square className="h-4 w-4" />
-                )}
-              </button>
-
-              <h4
-                className={`text-[13px] font-semibold leading-snug break-words min-w-0 flex-1 ${
-                  isDone
-                    ? 'line-through text-stone-400 dark:text-stone-500'
-                    : 'text-stone-900 dark:text-stone-100'
-                }`}
-              >
-                {task.title}
-              </h4>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {isInProgress && (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300">
-                  In progress
-                </span>
-              )}
-              {daysBadge}
-            </div>
-          </div>
-
-          {task.description && (
-            <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 pl-6 leading-relaxed">
-              {task.description}
-            </p>
-          )}
-
-          {isDay1Pending && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="mt-2 ml-6 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-purple-500/10 border border-purple-500/20"
-            >
-              <span className="text-[11px] font-medium text-purple-700 dark:text-purple-300">
-                Day 1 Carry-Over
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={(e) => handleDay1RoutineDecision(task, 'keep', e)}
-                  className="h-6 px-2 rounded text-[11px] font-semibold bg-emerald-500 text-white hover:bg-emerald-600 inline-flex items-center gap-1"
-                  title="Keep for this period"
-                >
-                  <Check className="h-3 w-3" />
-                  <span>Keep</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => handleDay1RoutineDecision(task, 'remove', e)}
-                  className="h-6 px-2 rounded text-[11px] font-semibold bg-stone-200 dark:bg-[#2C2C29] text-stone-700 dark:text-stone-200 hover:bg-rose-500 hover:text-white inline-flex items-center gap-1"
-                  title="Remove for this period"
-                >
-                  <X className="h-3 w-3" />
-                  <span>Drop</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {subtasks.length > 0 && (
-            <div className="pt-2.5 mt-2 border-t border-stone-200/80 dark:border-[#30302C] space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-stone-400 tabular-nums pb-0.5">
-                <span>Subtasks</span>
-                <span>
-                  {doneSubtasks}/{subtasks.length}
-                </span>
-              </div>
-
-              <div className="space-y-0.5">
-                {subtasks.map((st) => (
-                  <div
-                    key={st.subtask_id}
-                    onClick={(e) =>
-                      handleToggleSubtask(
-                        task.task_id,
-                        st.subtask_id,
-                        st.is_completed,
-                        e
-                      )
-                    }
-                    className="flex items-center justify-between px-1.5 py-1 rounded-md hover:bg-stone-200/50 dark:hover:bg-[#2B2B28] transition-colors text-xs select-none gap-2"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {st.is_completed ? (
-                        <CheckSquare className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                      ) : (
-                        <Square className="h-3.5 w-3.5 text-stone-400 shrink-0" />
-                      )}
-                      <span
-                        className={`truncate ${
-                          st.is_completed
-                            ? 'line-through text-stone-400 dark:text-stone-500'
-                            : 'text-stone-700 dark:text-stone-300'
-                        }`}
-                      >
-                        {st.title}
-                      </span>
-                    </div>
-
-                    {(st.start_day !== undefined || st.end_day !== undefined) && (
-                      <span className="tabular-nums text-[11px] text-stone-400 shrink-0">
-                        D{st.start_day ?? 1}–{st.end_day ?? 7}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  const renderSectionColumn = (
-    title: string,
-    tier: TaskTier,
-    icon: React.ReactNode,
-    taskList: Task[]
-  ) => {
-    return (
-      <div className="box-panel rounded-xl overflow-hidden flex flex-col min-w-0">
-        <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            {icon}
-            <h3 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200 truncate">
-              {title}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              playEnter();
-              openTaskDrawer({ mode: 'create', tier });
-            }}
-            className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-cherry-flesh hover:bg-cherry-500/10 transition-colors shrink-0"
-            title={`Add ${title} task`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <div className="p-4 space-y-3">
-          {taskList.length === 0 ? (
-            <div className="py-5 flex items-center justify-center">
-              <button
-                type="button"
-                onClick={() => {
-                  playEnter();
-                  openTaskDrawer({ mode: 'create', tier });
-                }}
-                className="h-6 px-2.5 rounded-md border border-dashed border-stone-300 dark:border-[#363631] text-[11.5px] font-medium text-stone-500 dark:text-stone-400 hover:text-cherry-flesh hover:border-cherry-500/50 transition-colors inline-flex items-center gap-1"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add task</span>
-              </button>
-            </div>
-          ) : (
-            taskList.map((task) => renderTaskCard(task, taskList, 'tier'))
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  return (
-    <main className="mx-auto w-full max-w-6xl px-5 sm:px-6 py-7 sm:py-9 space-y-6">
-      {/* Page Header Row */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
-            {dayMeta.periodName} · Day {dayMeta.dayInPeriod}
-          </p>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 dark:text-stone-50 mt-1">
-            {dayMeta.formattedDate}
-          </h1>
-        </div>
-
-        {/* Period Accountability Pills (Quarter Keys + JP Log + Violations) */}
-        <div className="flex items-center gap-2.5 flex-wrap text-xs self-start md:self-auto">
-          <div className="rounded-full h-7 px-3 inline-flex items-center gap-1.5 border bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200/70 dark:border-emerald-500/20">
-            <KeyRound className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span className="text-emerald-900/70 dark:text-emerald-200/75 font-medium">Quarter keys</span>
-            <span className="tabular-nums font-semibold text-emerald-950 dark:text-emerald-100">
-              {periodAccountability?.remaining_keys ?? 3} / {periodAccountability?.initial_keys ?? 3}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              playEnter();
-              openQuickCapture('diet');
-            }}
-            className={`rounded-full h-7 px-3 inline-flex items-center gap-1.5 border transition-colors ${
-              junkPoints > junkPointLimit
-                ? 'bg-rose-50/80 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/25 hover:border-rose-300 dark:hover:border-rose-500/40'
-                : 'bg-amber-50/75 dark:bg-amber-500/10 border-amber-200/70 dark:border-amber-500/20 hover:border-amber-300/80 dark:hover:border-amber-500/35'
-            }`}
-          >
-            <Utensils className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span className="text-amber-900/70 dark:text-amber-200/75 font-medium">JP Log</span>
-            <span
-              className={`tabular-nums font-semibold ${
-                junkPoints > junkPointLimit
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : 'text-amber-950 dark:text-amber-100'
+        <div className="flex items-start gap-1">
+          {renderCheckbox(task, effectiveStatus, isLockedShould, false)}
+          <div className="flex-1 min-w-0 pt-2 space-y-1">
+            <h4
+              className={`text-[13.5px] font-medium leading-snug break-words ${
+                isDone ? 'line-through text-ink-primary' : 'text-ink-primary'
               }`}
             >
-              {junkPoints} / {junkPointLimit}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              playEnter();
-              openQuickCapture('violation');
-            }}
-            className="rounded-full h-7 px-3 inline-flex items-center gap-1.5 border bg-rose-50/70 dark:bg-rose-500/10 border-rose-200/70 dark:border-rose-500/20 hover:border-rose-300/80 dark:hover:border-rose-500/35 transition-colors"
-          >
-            <AlertTriangle className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
-            <span className="text-rose-900/70 dark:text-rose-200/75 font-medium">Violations</span>
-            <span className="tabular-nums font-semibold text-rose-950 dark:text-rose-100">
-              {periodAccountability?.violations?.length ?? 0}
-            </span>
-          </button>
+              {task.title}
+            </h4>
+            {(daysBadge || subtasks.length > 0) && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {daysBadge}
+                {subtasks.length > 0 && (
+                  <span className="tabular-nums text-[12px] text-ink-muted">
+                    {doneSubtasks}/{subtasks.length}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
+    );
+  };
 
-      {/* Pinned Quarter Notices (only rendered when at least one note exists) */}
-      {periodNotices.length > 0 && (
-        <section className="w-full rounded-xl border border-stone-200 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1B1B19] px-5 py-3.5 space-y-2 group">
-          <div className="flex items-center justify-between gap-8">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
-              <Pin className="h-3 w-3 text-cherry-flesh shrink-0" />
-              <span>Notes</span>
-            </div>
-            <Link
-              to="/quarter#period-notes"
-              onClick={() => playScroll()}
-              className="text-[11px] font-medium text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 opacity-60 group-hover:opacity-100 transition-opacity shrink-0"
-            >
-              Edit
-            </Link>
+  const remainingKeys = periodAccountability?.remaining_keys ?? 3;
+  const initialKeys = periodAccountability?.initial_keys ?? 3;
+  const violationsCount = periodAccountability?.violations?.length ?? 0;
+  const jpOver = junkPoints > junkPointLimit;
+  const jpRatio = junkPointLimit > 0 ? Math.min(100, Math.max(0, (junkPoints / junkPointLimit) * 100)) : 0;
+
+  return (
+    <main className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+      {/* 1. Clean Date Header (No day-ending timer) */}
+      <div className="flex items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="font-display text-[28px] sm:text-[32px] font-semibold tracking-[-0.025em] leading-tight text-ink-primary">
+            {dayMeta.formattedDate}
+          </h1>
+          <p className="text-[12.5px] text-ink-muted tabular-nums">
+            {dayMeta.periodName} · Day {dayMeta.dayInPeriod}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            playEnter();
+            openTaskDrawer({
+              mode: 'create',
+              tier: tierFilter === 'ALL' ? undefined : tierFilter,
+            });
+          }}
+          className="focus-ring btn-primary shrink-0"
+        >
+          <Plus className="h-4 w-4" />
+          <span>New task</span>
+        </button>
+      </div>
+
+      {/* 2. Color-Coded Unified Telemetry Bar (Emerald / Amber / Rose) */}
+      <section className="box-panel rounded-[20px] grid grid-cols-3 divide-x divide-divider overflow-hidden">
+        {/* Quarter keys */}
+        <div className="p-3.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-2 min-w-0">
+          <div
+            className="h-6 w-6 rounded-[7px] flex items-center justify-center shrink-0"
+            style={{ backgroundColor: 'var(--telemetry-keys-well)' }}
+          >
+            <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--telemetry-keys)' }} />
           </div>
-          <ul className="space-y-1.5">
-            {periodNotices.map((n) => (
-              <li
-                key={n.id}
-                className="flex items-start gap-2 text-xs text-stone-800 dark:text-stone-200 leading-relaxed"
-              >
-                <span className="mt-[7px] h-1 w-1 rounded-full bg-stone-400 dark:bg-stone-500 shrink-0" />
-                <span className="break-words min-w-0">{n.text}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+          <div className="space-y-0.5 min-w-0">
+            <span className="block text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.04em] text-ink-muted truncate">
+              Quarter keys
+            </span>
+            <span
+              className="block tabular-nums text-[15.5px] sm:text-[17px] font-semibold leading-tight"
+              style={{ color: 'var(--telemetry-keys)' }}
+            >
+              {remainingKeys}/{initialKeys}
+            </span>
+          </div>
+        </div>
 
-      {/* Sliding Tier Filter Bar (+ Must-First hint when active) */}
-      <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-        <div
-          ref={tierContainerRef}
-          className="relative inline-flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100/90 dark:bg-[#1B1B19] border border-stone-200 dark:border-[#2C2C29]"
+        {/* JP Log */}
+        <button
+          type="button"
+          onClick={() => {
+            playEnter();
+            openQuickCapture('diet');
+          }}
+          className="focus-ring p-3.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-2 min-w-0 text-left hover:bg-surface-hover/50 transition-colors"
+          style={{
+            backgroundColor: jpOver ? 'var(--accent-soft)' : undefined,
+          }}
         >
           <div
-            className="absolute top-0 left-0 rounded-full pointer-events-none"
-            style={tierPillStyle}
-            aria-hidden="true"
-          />
+            className="h-6 w-6 rounded-[7px] flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: jpOver ? 'var(--accent-soft)' : 'var(--telemetry-jp-well)',
+            }}
+          >
+            <Utensils
+              className="h-3.5 w-3.5"
+              style={{ color: jpOver ? 'var(--tier-must)' : 'var(--telemetry-jp)' }}
+            />
+          </div>
+          <div className="w-full space-y-1 min-w-0">
+            <span className="block text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.04em] text-ink-muted truncate">
+              JP Log
+            </span>
+            <span
+              className="block tabular-nums text-[15.5px] sm:text-[17px] font-semibold leading-tight"
+              style={{ color: jpOver ? 'var(--tier-must)' : 'var(--telemetry-jp)' }}
+            >
+              {junkPoints}/{junkPointLimit}
+            </span>
+            <div className="h-[3px] w-full rounded-full bg-divider overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${jpRatio}%`,
+                  backgroundColor: jpOver ? 'var(--tier-must)' : 'var(--telemetry-jp)',
+                }}
+              />
+            </div>
+          </div>
+        </button>
 
+        {/* Violations */}
+        <button
+          type="button"
+          onClick={() => {
+            playEnter();
+            openQuickCapture('violation');
+          }}
+          className="focus-ring p-3.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-2 min-w-0 text-left hover:bg-surface-hover/50 transition-colors"
+          style={{
+            backgroundColor: violationsCount > 0 ? 'var(--telemetry-viol-well)' : undefined,
+          }}
+        >
+          <div
+            className="h-6 w-6 rounded-[7px] flex items-center justify-center shrink-0"
+            style={{ backgroundColor: 'var(--telemetry-viol-well)' }}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" style={{ color: 'var(--telemetry-viol)' }} />
+          </div>
+          <div className="space-y-0.5 min-w-0">
+            <span className="block text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.04em] text-ink-muted truncate">
+              Violations
+            </span>
+            <span
+              className="block tabular-nums text-[15.5px] sm:text-[17px] font-semibold leading-tight"
+              style={{ color: 'var(--telemetry-viol)' }}
+            >
+              {violationsCount}
+            </span>
+          </div>
+        </button>
+      </section>
+
+      {/* 3. Recessed Borderless Notes Well (capped at 3 notes + "+N more") */}
+      {periodNotices.length > 0 && (
+        <Link
+          to="/quarter#period-notes"
+          onClick={() => playScroll()}
+          className="focus-ring block box-well rounded-[20px] px-4 py-3.5 hover:bg-surface-hover transition-colors group"
+        >
+          <div className="flex gap-3">
+            <span
+              className="w-[2px] rounded-full bg-ink-muted/35 self-stretch shrink-0 my-0.5"
+              aria-hidden="true"
+            />
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-ink-muted">
+                  Notes
+                </span>
+                <ChevronRight className="h-4 w-4 text-ink-muted group-hover:text-ink-primary transition-colors shrink-0" />
+              </div>
+              <ul className="space-y-1">
+                {periodNotices.slice(0, 3).map((n) => (
+                  <li
+                    key={n.id}
+                    className="flex items-start gap-2 text-[13px] text-ink-primary leading-snug"
+                  >
+                    <span className="mt-[7px] h-1 w-1 rounded-full bg-ink-muted shrink-0" />
+                    <span className="break-words min-w-0">{n.text}</span>
+                  </li>
+                ))}
+              </ul>
+              {periodNotices.length > 3 && (
+                <p className="text-[11.5px] text-ink-muted tabular-nums">
+                  +{periodNotices.length - 3} more
+                </p>
+              )}
+            </div>
+          </div>
+        </Link>
+      )}
+
+      {/* 4. Color-Coded Floating Filter Chips (Airbnb rounded-full pills) */}
+      <div className="flex items-center justify-between gap-3 flex-wrap pt-0.5">
+        <div
+          className="flex items-center gap-2 flex-wrap"
+          role="tablist"
+          aria-label="Filter tasks by tier"
+        >
           {TIER_FILTERS.map((t) => {
-            const isSelected = tierDisplayKey === t;
+            const isSelected = tierFilter === t;
+            const isAll = t === 'ALL';
+            const label = isAll ? 'All' : t === 'Must Do' ? 'Must' : t === 'Should Do' ? 'Should' : 'Routine';
+            const accent = isAll ? null : tierColorVar(t);
+            const activeText = isAll ? null : tierActiveTextVar(t);
+
             return (
               <button
                 key={t}
                 type="button"
-                ref={setTierItemRef(t)}
-                style={getTierTextStyle(t, '#FFFFFF', isDark ? '#F5F5F4' : '#141413')}
+                role="tab"
+                aria-selected={isSelected}
                 onClick={() => {
                   playScroll();
                   setTierFilter(t);
                 }}
-                className={`relative z-10 h-7 px-3 rounded-full text-[12.5px] font-medium transition-colors duration-300 ease-out select-none ${
+                className={`focus-ring inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-[13px] transition-all whitespace-nowrap cursor-pointer ${
                   isSelected
-                    ? 'text-white'
-                    : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
+                    ? isAll
+                      ? 'font-semibold bg-[#222222] text-white dark:bg-[#F4F3EF] dark:text-[#121211]'
+                      : 'font-semibold'
+                    : 'airbnb-chip font-medium text-ink-secondary hover:bg-surface-hover/70'
                 }`}
+                style={
+                  isSelected && accent
+                    ? {
+                        backgroundColor: `color-mix(in srgb, ${accent} 11%, transparent)`,
+                        color: activeText ?? accent,
+                        border: `1.5px solid ${accent}`,
+                      }
+                    : !isSelected && accent
+                    ? { color: accent }
+                    : undefined
+                }
               >
-                {t === 'ALL' ? 'All' : t}
+                {accent && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: accent }}
+                  />
+                )}
+                <span>{label}</span>
               </button>
             );
           })}
         </div>
 
-        {hasIncompleteMustToday && shouldDoTasks.length > 0 && (
-          <span className="rounded-full h-7 px-3 bg-orange-500/10 border border-orange-500/20 inline-flex items-center gap-1.5 text-[11px] font-medium text-orange-600 dark:text-orange-400">
-            <Lock className="h-3 w-3 shrink-0" />
-            <span>Must Do first</span>
-          </span>
-        )}
+        {hasIncompleteMustToday &&
+          todayTasks.some((t) => (t.tier || '').toLowerCase() === 'should do') && (
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium bg-[rgba(21,128,61,0.08)] text-[var(--tier-should-active)]">
+              <Lock className="h-3 w-3 shrink-0" />
+              Must Do first
+            </span>
+          )}
       </div>
 
-      {/* Tasks Grid: 3 tier columns on All, 3-column Kanban on specific tier */}
+      {/* 5. Task List: ONE flattened soft-shadow 20px card in All mode; borderless Kanban inside tier tabs */}
       {tierFilter === 'ALL' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-start pt-1">
-          {renderSectionColumn(
-            'Routine',
-            'Routine',
-            <Repeat className="h-3.5 w-3.5 text-purple-500 shrink-0" />,
-            routineTasks
-          )}
-
-          {renderSectionColumn(
-            'Must Do',
-            'Must Do',
-            <Flame className="h-3.5 w-3.5 text-rose-500 shrink-0" />,
-            mustDoTasks
-          )}
-
-          {renderSectionColumn(
-            'Should Do',
-            'Should Do',
-            <Clock className="h-3.5 w-3.5 text-orange-500 shrink-0" />,
-            shouldDoTasks
-          )}
-        </div>
+        sortedAllTasks.length === 0 ? (
+          <div className="box-panel rounded-[20px] py-12 px-6 text-center space-y-3">
+            <p className="text-[14px] text-ink-secondary">Nothing scheduled today.</p>
+            <button
+              type="button"
+              onClick={() => {
+                playEnter();
+                openTaskDrawer({ mode: 'create' });
+              }}
+              className="focus-ring btn-secondary"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add task
+            </button>
+          </div>
+        ) : (
+          <section className="box-panel rounded-[20px] overflow-hidden">
+            {sortedAllTasks.map((task, idx) => renderUnifiedTaskRow(task, idx, sortedAllTasks))}
+          </section>
+        )
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start pt-1">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
           {KANBAN_COLUMNS.map((col) => {
-            const colTasks = selectedTierTasks.filter((t) => getTaskStatusForDate(t, todayStr) === col.status);
+            const colTasks = selectedTierTasks.filter(
+              (t) => getTaskStatusForDate(t, todayStr) === col.status
+            );
             const isDragTarget = dragOverStatus === col.status && draggingTaskId !== null;
             return (
               <div
@@ -1047,22 +1151,25 @@ export const DayPage: React.FC = () => {
                   if (dragOverStatus === col.status) setDragOverStatus(null);
                 }}
                 onDrop={(e) => handleKanbanDrop(e, col.status)}
-                className={`box-panel rounded-xl overflow-hidden flex flex-col min-h-[260px] min-w-0 transition-colors ${
-                  isDragTarget ? '!border-cherry-flesh' : ''
+                className={`box-panel rounded-[20px] overflow-hidden flex flex-col min-h-[240px] min-w-0 transition-all ${
+                  isDragTarget ? 'ring-2 ring-accent/50' : ''
                 }`}
               >
-                <div className="px-3.5 py-2.5 border-b border-stone-200 dark:border-[#2C2C29] bg-stone-50/70 dark:bg-[#171715] flex items-center justify-between gap-2">
+                <div className="px-4 py-3 border-b border-divider flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     {col.status === 'Done' ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: 'var(--positive)' }} />
                     ) : col.status === 'In progress' ? (
-                      <Clock className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                      <Clock className="h-4 w-4 shrink-0" style={{ color: 'var(--status-ip-text)' }} />
                     ) : (
-                      <Circle className="h-3.5 w-3.5 text-stone-400 shrink-0" />
+                      <Circle className="h-4 w-4 text-ink-muted shrink-0" />
                     )}
-                    <h3 className="text-[13px] font-semibold text-stone-800 dark:text-stone-200 truncate">
+                    <h3 className="text-[13.5px] font-semibold text-ink-primary truncate">
                       {col.label}
                     </h3>
+                    <span className="tabular-nums text-[12px] text-ink-muted">
+                      {colTasks.length}
+                    </span>
                   </div>
 
                   {col.status === 'Not started' && (
@@ -1072,7 +1179,7 @@ export const DayPage: React.FC = () => {
                         playEnter();
                         openTaskDrawer({ mode: 'create', tier: tierFilter });
                       }}
-                      className="h-6 w-6 flex items-center justify-center rounded-md text-stone-400 hover:text-cherry-flesh hover:bg-cherry-500/10 transition-colors shrink-0"
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-surface-icon-btn text-ink-secondary hover:text-ink-primary hover:bg-surface-hover transition-colors shrink-0"
                       title={`Add ${tierFilter} task`}
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -1080,13 +1187,13 @@ export const DayPage: React.FC = () => {
                   )}
                 </div>
 
-                <div className="flex-1 p-4 space-y-3 overflow-y-auto overflow-x-hidden">
+                <div className="flex-1 p-3 space-y-2.5 overflow-y-auto overflow-x-hidden">
                   {colTasks.length === 0 ? (
-                    <div className="h-24 flex items-center justify-center border border-dashed border-stone-200 dark:border-[#32322E] rounded-lg text-stone-400 text-xs">
+                    <div className="h-20 flex items-center justify-center text-ink-muted text-[12.5px]">
                       Empty
                     </div>
                   ) : (
-                    colTasks.map((task) => renderTaskCard(task, colTasks, 'kanban'))
+                    colTasks.map((task) => renderKanbanCard(task, colTasks))
                   )}
                 </div>
               </div>

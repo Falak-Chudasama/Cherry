@@ -1,5 +1,6 @@
 package com.cherry.app.data.local
 
+import android.util.LruCache
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -42,26 +43,39 @@ object JsonCodecs {
         isLenient = true
     }
 
+    private val intListCache = LruCache<String, List<Int>>(256)
+    private val noteItemsCache = LruCache<String, List<NoteItem>>(128)
+    private val subtasksCache = LruCache<String, List<SubtaskItem>>(256)
+
     fun nowUtcIso(): String =
         DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC))
 
     fun decodeIntList(raw: String?): List<Int> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<Int>>(raw) }.getOrDefault(emptyList())
+        if (raw.isNullOrBlank() || raw == "[]") return emptyList()
+        intListCache.get(raw)?.let { return it }
+        val parsed = runCatching { json.decodeFromString<List<Int>>(raw) }.getOrDefault(emptyList())
+        intListCache.put(raw, parsed)
+        return parsed
     }
 
     fun encodeIntList(items: List<Int>): String = json.encodeToString(items.distinct().sorted())
 
     fun decodeNoteItems(raw: String?): List<NoteItem> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<NoteItem>>(raw) }.getOrDefault(emptyList())
+        if (raw.isNullOrBlank() || raw == "[]") return emptyList()
+        noteItemsCache.get(raw)?.let { return it }
+        val parsed = runCatching { json.decodeFromString<List<NoteItem>>(raw) }.getOrDefault(emptyList())
+        noteItemsCache.put(raw, parsed)
+        return parsed
     }
 
     fun encodeNoteItems(items: List<NoteItem>): String = json.encodeToString(items)
 
     fun decodeSubtasks(raw: String?): List<SubtaskItem> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching { json.decodeFromString<List<SubtaskItem>>(raw) }.getOrDefault(emptyList())
+        if (raw.isNullOrBlank() || raw == "[]") return emptyList()
+        subtasksCache.get(raw)?.let { return it }
+        val parsed = runCatching { json.decodeFromString<List<SubtaskItem>>(raw) }.getOrDefault(emptyList())
+        subtasksCache.put(raw, parsed)
+        return parsed
     }
 
     fun encodeSubtasks(items: List<SubtaskItem>): String = json.encodeToString(items)

@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,7 +37,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,11 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -64,6 +70,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -77,9 +86,9 @@ import com.cherry.app.data.local.RatingEventEntity
 import com.cherry.app.domain.DaysLeftBadge
 import com.cherry.app.domain.HudFeedbackEvent
 import com.cherry.app.domain.Tier
+import com.cherry.app.ui.theme.DarkCanvas
 import com.cherry.app.ui.theme.HostGrotesk
 import com.cherry.app.ui.theme.LocalCherryPalette
-import com.cherry.app.ui.theme.Newsreader
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -101,17 +110,27 @@ fun tierGifRes(tier: Tier): Int = when (tier) {
 }
 
 @Composable
-fun TierDot(tier: String, size: Dp = 7.dp) {
+fun TierDot(
+    tier: String,
+    size: Dp = 6.dp,
+    modifier: Modifier = Modifier,
+) {
+    val label = when (tier.lowercase()) {
+        "routine" -> "Routine"
+        "must do", "must" -> "Must Do"
+        else -> "Should Do"
+    }
     val color = when (tier.lowercase()) {
         "routine" -> Color(0xFF60A5FA)
         "must do", "must" -> Color(0xFFFF5252)
         else -> Color(0xFFA3A096)
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(size)
             .clip(CircleShape)
             .background(color)
+            .semantics { contentDescription = label },
     )
 }
 
@@ -129,7 +148,7 @@ fun CherryInputField(
     val p = LocalCherryPalette.current
     val resolvedStyle = textStyle ?: TextStyle(
         fontFamily = HostGrotesk,
-        fontSize = 14.sp,
+        fontSize = 13.5.sp,
         fontWeight = FontWeight.Normal,
         color = p.textPrimary,
     )
@@ -146,10 +165,12 @@ fun CherryInputField(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .defaultMinSize(minHeight = 44.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(p.inputBg)
-                    .border(1.dp, p.borderStrong, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
                 if (value.isEmpty()) {
                     Text(
@@ -179,11 +200,12 @@ fun <T> CherryDropdown(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
+                .defaultMinSize(minHeight = 44.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(p.inputBg)
-                .border(1.dp, p.borderStrong, RoundedCornerShape(8.dp))
+                .border(1.dp, p.border, RoundedCornerShape(10.dp))
                 .clickable { expanded = true }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -247,37 +269,92 @@ fun <T> CherryDropdown(
 fun MetricPill(
     label: String,
     value: String,
-    tint: Color,
-    bgTint: Color,
     modifier: Modifier = Modifier,
+    dotColor: Color? = null,
+    isAlert: Boolean = false,
+    showBorder: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    tint: Color? = null,
+    bgTint: Color? = null,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = bgTint,
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.24f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+    val p = LocalCherryPalette.current
+    val resolvedBg = bgTint ?: when {
+        isAlert -> p.accentSoft
+        !showBorder -> p.surface
+        else -> p.pillBg
+    }
+    val resolvedValueColor = tint ?: if (isAlert) p.accent else p.textPrimary
+    val resolvedLabelColor = tint ?: if (isAlert) p.accent else p.textSecondary
+    val resolvedBorder = when {
+        isAlert -> null
+        showBorder -> BorderStroke(1.dp, p.border)
+        else -> null
+    }
+    val resolvedDotColor = dotColor ?: if (isAlert) p.accent else null
+
+    val visualPill: @Composable () -> Unit = {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = resolvedBg,
+            border = resolvedBorder,
+            shadowElevation = 0.dp,
         ) {
-            Text(
-                text = label,
-                fontFamily = HostGrotesk,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = tint.copy(alpha = 0.85f),
-                maxLines = 1,
-            )
-            Text(
-                text = value,
-                fontFamily = HostGrotesk,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-            )
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 28.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (resolvedDotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(resolvedDotColor),
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = resolvedLabelColor,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = resolvedValueColor,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
+    if (onClick != null) {
+        // Expand invisible hit target to 40dp while keeping the visual pill compact at ~28dp.
+        Box(
+            modifier = modifier
+                .heightIn(min = 40.dp)
+                .clip(MaterialTheme.shapes.extraLarge)
+                .clickable(role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            visualPill()
+        }
+    } else {
+        Box(
+            modifier = modifier.heightIn(min = 40.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            visualPill()
         }
     }
 }
@@ -289,16 +366,78 @@ fun DaysLeftPill(badge: DaysLeftBadge) {
     val bg = if (badge.isUrgent) p.accentSoft else p.pillBg
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(MaterialTheme.shapes.extraLarge)
             .background(bg)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(
             text = badge.label,
-            fontFamily = HostGrotesk,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFeatureSettings = "tnum",
+            ),
             color = fg,
+            maxLines = 1,
+        )
+    }
+}
+
+enum class CherryButtonVariant {
+    PRIMARY,
+    SECONDARY,
+    GHOST,
+    DESTRUCTIVE,
+}
+
+@Composable
+fun CherryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    variant: CherryButtonVariant = CherryButtonVariant.SECONDARY,
+    enabled: Boolean = true,
+) {
+    val p = LocalCherryPalette.current
+    val bg = when (variant) {
+        CherryButtonVariant.PRIMARY -> p.accent
+        CherryButtonVariant.SECONDARY -> p.inputBg
+        CherryButtonVariant.GHOST -> Color.Transparent
+        CherryButtonVariant.DESTRUCTIVE -> p.accentSoft
+    }
+    val fg = when (variant) {
+        CherryButtonVariant.PRIMARY -> p.onAccent
+        CherryButtonVariant.SECONDARY -> p.textPrimary
+        CherryButtonVariant.GHOST -> p.textSecondary
+        CherryButtonVariant.DESTRUCTIVE -> p.accent
+    }
+    val borderColor = when (variant) {
+        CherryButtonVariant.SECONDARY -> p.border
+        else -> Color.Transparent
+    }
+    val alpha = if (enabled) 1f else 0.45f
+
+    Box(
+        modifier = modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bg.copy(alpha = bg.alpha * alpha))
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(1.dp, borderColor, RoundedCornerShape(50))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontFamily = HostGrotesk,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = fg.copy(alpha = fg.alpha * alpha),
+            maxLines = 1,
         )
     }
 }
@@ -317,8 +456,8 @@ fun SegmentedPills(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val defaultActiveBg = if (p.isDark) Color(0xFFF5F5F4) else Color(0xFF1C1917)
-    val defaultActiveFg = if (p.isDark) Color(0xFF141413) else Color.White
+    val defaultActiveBg = if (p.isDark) Color(0xFFF4F3EF) else Color(0xFF171715)
+    val defaultActiveFg = if (p.isDark) Color(0xFF121211) else Color.White
 
     val count = options.size
     val maxIdx = (count - 1).coerceAtLeast(0).toFloat()
@@ -361,7 +500,11 @@ fun SegmentedPills(
 
     fun activeFgFor(idx: Int): Color {
         val opt = options[idx.coerceIn(0, options.lastIndex)]
-        return if (activeColors.containsKey(opt)) Color.White else defaultActiveFg
+        val bg = activeColors[opt] ?: return defaultActiveFg
+        val bgLum = bg.luminance()
+        val contrastWhite = 1.05f / (bgLum + 0.05f)
+        val contrastDark = (bgLum + 0.05f) / (DarkCanvas.luminance() + 0.05f)
+        return if (contrastDark > contrastWhite) DarkCanvas else Color.White
     }
 
     val pos = indicatorPos.value.coerceIn(0f, maxIdx)
@@ -502,16 +645,16 @@ fun SegmentedPills(
 
 object CherrySliderColors {
     val TIER_FILTER = mapOf(
-        "All" to Color(0xFFFF5252),
-        "Routine" to Color(0xFF9333EA),
-        "Must" to Color(0xFFF43F5E),
-        "Must Do" to Color(0xFFF43F5E),
-        "Should" to Color(0xFFF97316),
-        "Should Do" to Color(0xFFF97316),
+        "All" to Color(0xFF222222),
+        "Routine" to Color(0xFF1D4ED8),
+        "Must" to Color(0xFFCB2328),
+        "Must Do" to Color(0xFFCB2328),
+        "Should" to Color(0xFF15803D),
+        "Should Do" to Color(0xFF15803D),
     )
     val STATUS = mapOf(
-        "In progress" to Color(0xFF0EA5E9),
-        "Done" to Color(0xFF10B981),
+        "In progress" to Color(0xFFB45309),
+        "Done" to Color(0xFF15803D),
     )
 }
 
@@ -568,7 +711,7 @@ fun TemperamentHudOverlay(
     ) {
         if (event != null) {
             val tierColor = if (p.isDark) event.displayTier.darkColor else event.displayTier.lightTextColor
-            val haloColor = if (p.isDark) Color(0xE6141413) else Color(0xF2FFFFFF)
+            val haloColor = if (p.isDark) Color(0xE6121211) else Color(0xF2FFFFFF)
             val sign = if (event.isGain) "+" else "-"
             val formattedDelta = "$sign${"%.2f".format(abs(event.delta)).trimEnd('0').trimEnd('.')}"
 
@@ -617,14 +760,25 @@ fun MorningSettlementCard(
     val gain = events.filter { it.delta > 0 }.sumOf { it.delta }
     val loss = events.filter { it.delta < 0 }.sumOf { it.delta }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(0.76f),
-        shape = RoundedCornerShape(12.dp),
-        color = p.surface,
-        border = BorderStroke(1.dp, p.borderStrong),
-        shadowElevation = 6.dp,
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth(0.84f)
+            .shadow(
+                elevation = if (p.isDark) 4.dp else 12.dp,
+                shape = shape,
+                ambientColor = p.ambientShadow,
+                spotColor = p.spotShadow,
+                clip = false,
+            )
+            .background(p.surface, shape)
+            .border(
+                width = if (p.isDark) 1.dp else 0.5.dp,
+                color = p.cardRim,
+                shape = shape,
+            ),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -632,44 +786,44 @@ fun MorningSettlementCard(
             ) {
                 Text(
                     text = "Overnight update",
-                    fontFamily = Newsreader,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.titleMedium,
                     color = p.textPrimary,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (gain > 0) {
                         Text(
                             "+${"%.1f".format(gain)}",
-                            fontFamily = HostGrotesk,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
                             color = p.positive,
                         )
                     }
                     if (loss < 0) {
                         Text(
                             "%.1f".format(loss),
-                            fontFamily = HostGrotesk,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
                             color = p.accent,
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            events.take(4).forEach { ev ->
+            Spacer(Modifier.height(10.dp))
+            events.take(4).forEachIndexed { idx, ev ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = ev.description,
-                        fontFamily = HostGrotesk,
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = p.textSecondary,
                         modifier = Modifier.weight(1f),
                         maxLines = 2,
@@ -677,28 +831,32 @@ fun MorningSettlementCard(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = (if (ev.delta >= 0) "+" else "") + "%.1f".format(ev.delta),
-                        fontFamily = HostGrotesk,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = if (ev.delta >= 0) p.positive else p.accent,
                     )
                 }
+                if (idx < events.take(4).lastIndex) {
+                    HorizontalDivider(thickness = 1.dp, color = p.border)
+                }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .align(Alignment.End)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(p.pillBg)
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(p.selectedChipRing)
                     .clickable(onClick = onDismiss)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "Got it",
-                    fontFamily = HostGrotesk,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = p.textPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (p.isDark) Color(0xFF121211) else Color.White,
                 )
             }
         }

@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,9 +15,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,8 +30,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -54,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
 import com.cherry.app.data.local.JsonCodecs
 import com.cherry.app.data.local.RuleEntity
 import com.cherry.app.data.local.SubtaskItem
@@ -64,9 +66,10 @@ import com.cherry.app.domain.LocalRatingEngine
 import com.cherry.app.reminders.ReminderScheduler
 import com.cherry.app.ui.components.CherryDropdown
 import com.cherry.app.ui.components.CherryInputField
+import com.cherry.app.ui.components.CherrySliderColors
 import com.cherry.app.ui.components.SegmentedPills
-import com.cherry.app.ui.theme.HostGrotesk
 import com.cherry.app.ui.theme.LocalCherryPalette
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 @Composable
@@ -75,27 +78,48 @@ private fun CherryModalDialog(
     content: @Composable () -> Unit,
 ) {
     val p = LocalCherryPalette.current
+    val shape = RoundedCornerShape(28.dp)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .padding(vertical = 24.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = p.surface,
-            border = BorderStroke(1.dp, p.borderStrong),
-            shadowElevation = 12.dp,
+                .padding(vertical = 24.dp)
+                .shadow(
+                    elevation = if (p.isDark) 4.dp else 16.dp,
+                    shape = shape,
+                    ambientColor = p.ambientShadow,
+                    spotColor = p.spotShadow,
+                    clip = false,
+                )
+                .background(p.surface, shape)
+                .border(if (p.isDark) 1.dp else 0.5.dp, p.cardRim, shape),
         ) {
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
+                    .padding(20.dp),
             ) {
                 content()
             }
         }
+    }
+}
+
+@Composable
+private fun ModalCloseButton(onClick: () -> Unit) {
+    val p = LocalCherryPalette.current
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(p.iconButtonBg)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Rounded.Close, "Close", tint = p.textSecondary, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -148,19 +172,10 @@ fun TaskSheetModal(
         ) {
             Text(
                 text = if (existing == null) "New task" else "Edit task",
-                fontFamily = HostGrotesk,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge,
                 color = p.textPrimary,
             )
-            Icon(
-                Icons.Rounded.Close,
-                "Close",
-                tint = p.textMuted,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable(onClick = onDismiss),
-            )
+            ModalCloseButton(onClick = onDismiss)
         }
 
         Spacer(Modifier.height(14.dp))
@@ -178,18 +193,18 @@ fun TaskSheetModal(
             minLines = 2,
         )
 
-        Spacer(Modifier.height(12.dp))
-        Text("Tier", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Spacer(Modifier.height(14.dp))
+        Text("Tier", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
         SegmentedPills(
             options = listOf("Routine", "Must Do", "Should Do"),
             selected = tier,
             onSelect = { tier = it },
-            activeColors = com.cherry.app.ui.components.CherrySliderColors.TIER_FILTER,
+            activeColors = CherrySliderColors.TIER_FILTER,
         )
 
-        Spacer(Modifier.height(12.dp))
-        Text("Status", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Spacer(Modifier.height(14.dp))
+        Text("Status", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
         SegmentedPills(
             options = listOf("Not started", "In progress", "Done"),
@@ -197,88 +212,94 @@ fun TaskSheetModal(
             onSelect = {
                 if (initialStatus != "Done") status = it
             },
-            activeColors = com.cherry.app.ui.components.CherrySliderColors.STATUS,
+            activeColors = CherrySliderColors.STATUS,
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Days", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+            Text("Days", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
             Text(
                 text = "All",
-                fontFamily = HostGrotesk,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = p.accent,
-                modifier = Modifier.clickable {
-                    val all = (1..meta.totalDays).toList()
-                    if (selectedDays.size == all.size) {
-                        selectedDays.clear()
-                        selectedDays.add(1)
-                    } else {
-                        selectedDays.clear()
-                        selectedDays.addAll(all)
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable {
+                        val all = (1..meta.totalDays).toList()
+                        if (selectedDays.size == all.size) {
+                            selectedDays.clear()
+                            selectedDays.add(1)
+                        } else {
+                            selectedDays.clear()
+                            selectedDays.addAll(all)
+                        }
                     }
-                },
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
         Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (d in 1..meta.totalDays) {
                 val active = d in selectedDays
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (active) p.accent else p.inputBg)
-                        .border(1.dp, if (active) p.accent else p.borderStrong, RoundedCornerShape(7.dp))
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) p.selectedChipRing else p.inputBg)
                         .clickable {
                             if (active && selectedDays.size > 1) selectedDays.remove(d)
                             else if (!active) selectedDays.add(d)
-                        }
-                        .padding(vertical = 8.dp),
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = d.toString(),
-                        fontFamily = HostGrotesk,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (active) Color.White else p.textSecondary,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (active) (if (p.isDark) Color(0xFF121211) else Color.White) else p.textSecondary,
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        Text("Subtasks", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Spacer(Modifier.height(14.dp))
+        Text("Subtasks", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
         subtasks.forEachIndexed { idx, st ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 3.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = if (st.is_completed) "✓" else "○",
-                    color = if (st.is_completed) p.positive else p.textMuted,
-                    modifier = Modifier.clickable {
-                        subtasks[idx] = st.copy(is_completed = !st.is_completed)
-                    },
-                )
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(if (st.is_completed) p.positiveSoft else Color.Transparent)
+                        .border(1.5.dp, if (st.is_completed) p.positive else p.borderStrong, CircleShape)
+                        .clickable { subtasks[idx] = st.copy(is_completed = !st.is_completed) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (st.is_completed) {
+                        Icon(Icons.Rounded.Check, null, tint = p.positive, modifier = Modifier.size(12.dp))
+                    }
+                }
                 Text(
                     text = st.title,
-                    fontFamily = HostGrotesk,
-                    fontSize = 13.sp,
-                    color = p.textPrimary,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    color = if (st.is_completed) p.textMuted else p.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
@@ -286,15 +307,16 @@ fun TaskSheetModal(
                     "Remove",
                     tint = p.textMuted,
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(18.dp)
                         .clickable { subtasks.removeAt(idx) },
                 )
             }
         }
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CherryInputField(
                 value = newSubtask,
@@ -304,9 +326,9 @@ fun TaskSheetModal(
             )
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(p.pillBg)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(p.iconButtonBg)
                     .clickable {
                         val t = newSubtask.trim()
                         if (t.isNotEmpty()) {
@@ -316,45 +338,50 @@ fun TaskSheetModal(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Add, "Add subtask", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Add, "Add subtask", tint = p.textPrimary, modifier = Modifier.size(18.dp))
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(20.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (existing != null && onDelete != null) {
-                Icon(
-                    Icons.Rounded.DeleteOutline,
-                    "Delete task",
-                    tint = p.accent,
+                Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(p.telemetryViolationsBg)
                         .clickable {
                             onDelete()
                             onDismiss()
                         },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, "Delete task", tint = p.telemetryViolations, modifier = Modifier.size(19.dp))
+                }
             } else {
                 Spacer(Modifier.size(1.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(p.pillBg)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(p.iconButtonBg)
                         .clickable(onClick = onDismiss)
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("Cancel", fontFamily = HostGrotesk, fontSize = 13.sp, color = p.textSecondary)
+                    Text("Cancel", style = MaterialTheme.typography.labelLarge, color = p.textPrimary)
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (title.isNotBlank()) p.accent else p.pillBg)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (title.isNotBlank()) p.accent else p.iconButtonBg)
                         .clickable(enabled = title.isNotBlank()) {
                             onSave(
                                 title.trim(),
@@ -367,14 +394,13 @@ fun TaskSheetModal(
                             )
                             onDismiss()
                         }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = if (existing == null) "Create" else "Save",
-                        fontFamily = HostGrotesk,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (title.isNotBlank()) Color.White else p.textMuted,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (title.isNotBlank()) p.onAccent else p.textMuted,
                     )
                 }
             }
@@ -425,27 +451,24 @@ fun JpViolationModal(
                 onSelect = { tab = it },
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = if (tab == "Junk Points") {
-                    "${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)}"
-                } else {
-                    "$keysRemaining keys"
-                },
-                fontFamily = HostGrotesk,
-                fontSize = 11.5.sp,
-                color = p.textMuted,
-            )
-            Icon(
-                Icons.Rounded.Close,
-                "Close",
-                tint = p.textMuted,
-                modifier = Modifier
-                    .size(19.dp)
-                    .clickable(onClick = onDismiss),
-            )
+            ModalCloseButton(onClick = onDismiss)
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = if (tab == "Junk Points") {
+                "${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)} JP used"
+            } else {
+                "$keysRemaining Quarter keys remaining"
+            },
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+            ),
+            color = if (tab == "Junk Points") p.telemetryJp else p.telemetryKeys,
+        )
+
+        Spacer(Modifier.height(12.dp))
 
         if (tab == "Junk Points") {
             CherryInputField(value = food, onValueChange = { food = it }, placeholder = "Food item")
@@ -454,7 +477,7 @@ fun JpViolationModal(
             Spacer(Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("Base", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+                    Text("Base", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
                     Spacer(Modifier.height(4.dp))
                     CherryInputField(
                         value = baseStr,
@@ -464,7 +487,7 @@ fun JpViolationModal(
                     )
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Extra", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+                    Text("Extra", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
                     Spacer(Modifier.height(4.dp))
                     CherryInputField(
                         value = extraStr,
@@ -474,7 +497,7 @@ fun JpViolationModal(
                     )
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Servings", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+                    Text("Servings", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
                     Spacer(Modifier.height(4.dp))
                     CherryInputField(
                         value = servingsStr,
@@ -484,7 +507,7 @@ fun JpViolationModal(
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -492,26 +515,28 @@ fun JpViolationModal(
             ) {
                 Text(
                     text = "(${LocalRatingEngine.stripTrailingZeros(base)} + ${LocalRatingEngine.stripTrailingZeros(extra)}) × ${LocalRatingEngine.stripTrailingZeros(servings)} = ${LocalRatingEngine.stripTrailingZeros(totalJp)} JP",
-                    fontFamily = HostGrotesk,
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
                     color = p.textSecondary,
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (food.isNotBlank()) p.accent else p.pillBg)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (food.isNotBlank()) p.accent else p.iconButtonBg)
                         .clickable(enabled = food.isNotBlank() && servings > 0) {
                             onLogJp(food.trim(), base, extra, servings, jpNotes.trim())
                             onDismiss()
                         }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         "Log",
-                        fontFamily = HostGrotesk,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (food.isNotBlank()) Color.White else p.textMuted,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (food.isNotBlank()) p.onAccent else p.textMuted,
                     )
                 }
             }
@@ -529,20 +554,25 @@ fun JpViolationModal(
                     onSelect = { selectedRule = it },
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "+ Rule",
-                    fontFamily = HostGrotesk,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = p.textSecondary,
-                    modifier = Modifier.clickable { showInlineRule = !showInlineRule },
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(p.iconButtonBg)
+                        .clickable { showInlineRule = !showInlineRule }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = "+ Rule",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = p.textPrimary,
+                    )
+                }
             }
             if (showInlineRule) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CherryInputField(
@@ -553,16 +583,18 @@ fun JpViolationModal(
                     )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(p.pillBg)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(p.iconButtonBg)
                             .clickable(enabled = newRuleName.isNotBlank()) {
                                 onQuickAddRule(newRuleName.trim())
                                 newRuleName = ""
                                 showInlineRule = false
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text("Add", fontFamily = HostGrotesk, fontSize = 12.5.sp, color = p.textPrimary)
+                        Text("Add", style = MaterialTheme.typography.labelLarge, color = p.textPrimary)
                     }
                 }
             }
@@ -574,30 +606,29 @@ fun JpViolationModal(
                 singleLine = false,
                 minLines = 2,
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
                 val canRecord = selectedRule != null
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (canRecord) p.accent else p.pillBg)
+                        .heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (canRecord) p.accent else p.iconButtonBg)
                         .clickable(enabled = canRecord) {
                             val r = selectedRule ?: return@clickable
                             onLogViolation(r.ruleId, r.name, violNotes.trim())
                             onDismiss()
                         }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         "Record",
-                        fontFamily = HostGrotesk,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (canRecord) Color.White else p.textMuted,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (canRecord) p.onAccent else p.textMuted,
                     )
                 }
             }
@@ -654,12 +685,12 @@ fun SettingsModal(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Settings", fontFamily = HostGrotesk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
-            Icon(Icons.Rounded.Close, "Close", tint = p.textMuted, modifier = Modifier.size(20.dp).clickable(onClick = onDismiss))
+            Text("Settings", style = MaterialTheme.typography.titleLarge, color = p.textPrimary)
+            ModalCloseButton(onClick = onDismiss)
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("Sync server", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Text("Sync server", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
         CherryInputField(value = urlInput, onValueChange = { urlInput = it }, placeholder = "https://leopard.tail067772.ts.net:8441")
         Spacer(Modifier.height(8.dp))
@@ -670,14 +701,14 @@ fun SettingsModal(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (copiedUrl) p.positiveSoft else p.pillBg)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (copiedUrl) p.positiveSoft else p.iconButtonBg)
                     .clickable {
                         val cleanUrl = urlInput.trim().ifBlank { "https://leopard.tail067772.ts.net:8441" }
                         clipboard.setText(AnnotatedString(cleanUrl))
                         copiedUrl = true
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -689,26 +720,28 @@ fun SettingsModal(
                 )
                 Text(
                     text = if (copiedUrl) "Copied URL" else "Copy URL",
-                    fontFamily = HostGrotesk,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = if (copiedUrl) p.positive else p.textPrimary,
                 )
             }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(p.pillBg)
+                    .clip(RoundedCornerShape(50))
+                    .background(p.iconButtonBg)
                     .clickable {
                         onSaveServerUrl(urlInput)
                         onSyncNow()
                     }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(Icons.Rounded.Sync, null, tint = p.textPrimary, modifier = Modifier.size(14.dp))
-                Text("Sync", fontFamily = HostGrotesk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
+                Text(
+                    "Sync",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = p.textPrimary,
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -719,56 +752,65 @@ fun SettingsModal(
         ) {
             Text(
                 text = lastSyncStatus,
-                fontFamily = HostGrotesk,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.bodySmall,
                 color = if (syncConnected) p.positive else p.textMuted,
             )
             if (pendingOutboxCount > 0) {
                 Text(
                     text = "· $pendingOutboxCount queued",
-                    fontFamily = HostGrotesk,
-                    fontSize = 11.sp,
-                    color = p.warning,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = p.telemetryJp,
                 )
             }
         }
 
+        Spacer(Modifier.height(16.dp))
+        HorizontalDivider(thickness = 1.dp, color = p.border)
         Spacer(Modifier.height(14.dp))
-        Text("JP Limits", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+
+        Text("JP Limits", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Quarter", fontFamily = HostGrotesk, fontSize = 11.sp, color = p.textMuted)
+                Text("Quarter", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
                 Spacer(Modifier.height(4.dp))
                 CherryInputField(value = qLimitStr, onValueChange = { qLimitStr = it }, placeholder = "50", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
             Column(Modifier.weight(1f)) {
-                Text("Surplus", fontFamily = HostGrotesk, fontSize = 11.sp, color = p.textMuted)
+                Text("Surplus", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
                 Spacer(Modifier.height(4.dp))
                 CherryInputField(value = sLimitStr, onValueChange = { sLimitStr = it }, placeholder = "20", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Save limits",
-            fontFamily = HostGrotesk,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = p.accent,
-            modifier = Modifier.clickable {
-                val q = qLimitStr.toDoubleOrNull() ?: 50.0
-                val s = sLimitStr.toDoubleOrNull() ?: 20.0
-                onSaveJpLimits(q, s)
-            },
-        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(p.iconButtonBg)
+                .clickable {
+                    val q = qLimitStr.toDoubleOrNull() ?: 50.0
+                    val s = sLimitStr.toDoubleOrNull() ?: 20.0
+                    onSaveJpLimits(q, s)
+                }
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = "Save limits",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = p.textPrimary,
+            )
+        }
 
         Spacer(Modifier.height(14.dp))
+        HorizontalDivider(thickness = 1.dp, color = p.border)
+        Spacer(Modifier.height(10.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Sound effects", fontFamily = HostGrotesk, fontSize = 13.sp, color = p.textPrimary)
+            Text("Sound effects", style = MaterialTheme.typography.titleSmall, color = p.textPrimary)
             Switch(
                 checked = soundEnabled,
                 onCheckedChange = onToggleSound,
@@ -777,7 +819,7 @@ fun SettingsModal(
         }
 
         Spacer(Modifier.height(10.dp))
-        Text("Theme", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Text("Theme", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
         SegmentedPills(
             options = listOf("System", "Light", "Dark"),
@@ -789,32 +831,45 @@ fun SettingsModal(
             onSelect = { opt -> onChangeThemeMode(opt.lowercase()) },
         )
 
-        Spacer(Modifier.height(12.dp))
-        Text("Rules", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Spacer(Modifier.height(14.dp))
+        Text("Rules", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
-        rules.forEach { r ->
-            Row(
+        if (rules.isNotEmpty()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 3.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(p.inputBg),
             ) {
-                Text(r.name, fontFamily = HostGrotesk, fontSize = 13.sp, color = p.textPrimary, modifier = Modifier.weight(1f))
-                Icon(Icons.Rounded.Close, "Delete rule", tint = p.textMuted, modifier = Modifier.size(16.dp).clickable { onDeleteRule(r.ruleId) })
+                rules.forEachIndexed { idx, r ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(r.name, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = p.textPrimary, modifier = Modifier.weight(1f))
+                        Icon(Icons.Rounded.Close, "Delete rule", tint = p.textMuted, modifier = Modifier.size(16.dp).clickable { onDeleteRule(r.ruleId) })
+                    }
+                    if (idx < rules.lastIndex) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), thickness = 1.dp, color = p.border)
+                    }
+                }
             }
+            Spacer(Modifier.height(8.dp))
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CherryInputField(value = ruleInput, onValueChange = { ruleInput = it }, placeholder = "Add rule...", modifier = Modifier.weight(1f))
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(p.pillBg)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(p.iconButtonBg)
                     .clickable {
                         if (ruleInput.isNotBlank()) {
                             onAddRule(ruleInput.trim())
@@ -823,32 +878,39 @@ fun SettingsModal(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Add, "Add rule", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Add, "Add rule", tint = p.textPrimary, modifier = Modifier.size(18.dp))
             }
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("Reliability (One UI)", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Text("Reliability (One UI)", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
-        ReliabilityRow("Exact alarms", exactOk) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(p.inputBg),
+        ) {
+            ReliabilityRow("Exact alarms", exactOk) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), thickness = 1.dp, color = p.border)
+            ReliabilityRow("Battery unrestricted", batteryUnrestricted) {
                 runCatching {
                     context.startActivity(
-                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                             data = Uri.parse("package:${context.packageName}")
                         }
                     )
                 }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        ReliabilityRow("Battery unrestricted", batteryUnrestricted) {
-            runCatching {
-                context.startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                )
             }
         }
     }
@@ -864,20 +926,15 @@ private fun ReliabilityRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(p.inputBg)
-            .border(1.dp, p.border, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, fontFamily = HostGrotesk, fontSize = 13.sp, color = p.textPrimary)
+        Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = p.textPrimary)
         Text(
             text = if (ok) "On" else "Fix",
-            fontFamily = HostGrotesk,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = if (ok) p.positive else p.accent,
         )
     }
