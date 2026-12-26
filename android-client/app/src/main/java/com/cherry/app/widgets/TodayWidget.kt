@@ -8,6 +8,8 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.Image
+import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -38,6 +40,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.cherry.app.CherryApp
 import com.cherry.app.MainActivity
+import com.cherry.app.R
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.LocalRatingEngine
 import com.cherry.app.domain.Tier
@@ -125,6 +128,12 @@ class TodayWidget : GlanceAppWidget() {
                             modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity(openAppIntent)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Image(
+                                provider = ImageProvider(R.drawable.cherry_logo),
+                                contentDescription = "Cherry",
+                                modifier = GlanceModifier.size(18.dp),
+                            )
+                            Spacer(GlanceModifier.width(6.dp))
                             Text(
                                 text = "Cherry",
                                 style = TextStyle(color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold),

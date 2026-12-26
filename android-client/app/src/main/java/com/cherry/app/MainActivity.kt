@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,6 +69,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -270,17 +273,16 @@ private fun CherryLockScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(p.surface)
-                    .border(1.dp, p.borderStrong, CircleShape),
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFFFFD2D2)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Fingerprint,
-                    contentDescription = "Fingerprint lock",
-                    tint = p.accent,
-                    modifier = Modifier.size(32.dp),
+                Image(
+                    painter = painterResource(R.drawable.ic_cherry_logo),
+                    contentDescription = "Cherry logo",
+                    modifier = Modifier.size(46.dp),
+                    contentScale = ContentScale.Fit,
                 )
             }
             Text(
@@ -289,6 +291,12 @@ private fun CherryLockScreen(
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Medium,
                 color = p.textPrimary,
+            )
+            Icon(
+                imageVector = Icons.Rounded.Fingerprint,
+                contentDescription = "Fingerprint lock",
+                tint = p.accent,
+                modifier = Modifier.size(24.dp),
             )
             if (statusMessage != null) {
                 Text(
@@ -468,8 +476,14 @@ private fun CherryMainShell(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_cherry_logo),
+                            contentDescription = "Cherry",
+                            modifier = Modifier.size(22.dp),
+                            contentScale = ContentScale.Fit,
+                        )
                         Text(
                             text = "Cherry",
                             fontFamily = Newsreader,
