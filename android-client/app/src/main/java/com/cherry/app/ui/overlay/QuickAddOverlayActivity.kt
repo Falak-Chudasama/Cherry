@@ -343,12 +343,23 @@ private fun OverlayContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (initialMode == "task") {
+                        val tierShort = when (selectedTier) {
+                            "Routine" -> "Routine"
+                            "Should Do" -> "Should"
+                            else -> "Must"
+                        }
                         SegmentedPills(
-                            options = listOf("Routine", "Must Do", "Should Do"),
-                            selected = selectedTier,
-                            onSelect = { selectedTier = it },
+                            options = listOf("Routine", "Must", "Should"),
+                            selected = tierShort,
+                            onSelect = { label ->
+                                selectedTier = when (label) {
+                                    "Routine" -> "Routine"
+                                    "Should" -> "Should Do"
+                                    else -> "Must Do"
+                                }
+                            },
                             modifier = Modifier.weight(1f),
-                            activeColors = com.cherry.app.ui.components.CherrySliderColors.TIER_FILTER,
+                            activeColors = com.cherry.app.ui.components.CherrySliderColors.tierFilter(p.isDark),
                         )
                         Box(
                             modifier = Modifier

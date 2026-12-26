@@ -200,7 +200,7 @@ fun TaskSheetModal(
             options = listOf("Routine", "Must Do", "Should Do"),
             selected = tier,
             onSelect = { tier = it },
-            activeColors = CherrySliderColors.TIER_FILTER,
+            activeColors = CherrySliderColors.tierFilter(p.isDark),
         )
 
         Spacer(Modifier.height(14.dp))
@@ -212,7 +212,7 @@ fun TaskSheetModal(
             onSelect = {
                 if (initialStatus != "Done") status = it
             },
-            activeColors = CherrySliderColors.STATUS,
+            activeColors = CherrySliderColors.status(p.isDark),
         )
 
         Spacer(Modifier.height(14.dp))

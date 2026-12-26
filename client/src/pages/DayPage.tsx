@@ -12,6 +12,7 @@ import {
   Check,
   ChevronRight,
   GripVertical,
+  Pin,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -24,6 +25,8 @@ import {
 import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
+import { useTheme } from '../components/ui/ThemeProvider';
+import { Tabs } from '../components/ui/Tabs';
 import { useEcosystem } from '../context/EcosystemContext';
 import { Task, KanbanStatus, PeriodListItem, PeriodSummary } from '../types';
 
@@ -47,13 +50,6 @@ function tierColorVar(tier?: string): string {
   if (norm.includes('must')) return 'var(--tier-must)';
   if (norm.includes('routine')) return 'var(--tier-routine)';
   return 'var(--tier-should)';
-}
-
-function tierActiveTextVar(tier?: string): string {
-  const norm = (tier || '').toLowerCase();
-  if (norm.includes('must')) return 'var(--tier-must-active)';
-  if (norm.includes('routine')) return 'var(--tier-routine)';
-  return 'var(--tier-should-active)';
 }
 
 function getDueUrgencyDays(task: Task, todayStr: string): number {
@@ -133,11 +129,13 @@ export const DayPage: React.FC = () => {
   }, [activeQuarterId, workspaceRevision]);
 
   const { push: toast } = useToast();
+  const { isDark } = useTheme();
   const [tasks, setTasks] = useState<Task[]>(() => {
     const disk = readCache<Task[]>(cacheKeys.dayTasks(todayStr));
     return disk ?? cachedDayTasks ?? [];
   });
   const [tierFilter, setTierFilter] = useState<(typeof TIER_FILTERS)[number]>('ALL');
+  const [statusTab, setStatusTab] = useState<KanbanStatus>('Not started');
 
   const [delayedSortMap, setDelayedSortMap] = useState<
     Record<string, { sortStatus: KanbanStatus; expireAt: number }>
@@ -1010,38 +1008,53 @@ export const DayPage: React.FC = () => {
         </button>
       </section>
 
-      {/* 3. Recessed Borderless Notes Well (capped at 3 notes + "+N more") */}
+      {/* 3. Distinctive Pinned Notes Bullet Card (warm parchment tint, subtle border, left bar) */}
       {periodNotices.length > 0 && (
         <Link
           to="/quarter#period-notes"
           onClick={() => playScroll()}
-          className="focus-ring block box-well rounded-[20px] px-4 py-3.5 hover:bg-surface-hover transition-colors group"
+          className="focus-ring block rounded-[20px] px-4 py-3.5 transition-opacity hover:opacity-95 group"
+          style={{
+            backgroundColor: 'var(--notes-bg)',
+            border: '1px solid var(--notes-border)',
+            boxShadow: isDark ? 'none' : '0 2px 8px -2px rgba(0, 0, 0, 0.05)',
+          }}
         >
           <div className="flex gap-3">
             <span
-              className="w-[2px] rounded-full bg-ink-muted/35 self-stretch shrink-0 my-0.5"
+              className="w-[3px] rounded-full self-stretch shrink-0 my-0.5"
+              style={{ backgroundColor: 'var(--notes-accent)' }}
               aria-hidden="true"
             />
-            <div className="flex-1 min-w-0 space-y-1.5">
+            <div className="flex-1 min-w-0 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-ink-muted">
-                  Notes
-                </span>
-                <ChevronRight className="h-4 w-4 text-ink-muted group-hover:text-ink-primary transition-colors shrink-0" />
+                <div className="flex items-center gap-1.5">
+                  <Pin className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--notes-accent)' }} />
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--notes-accent)' }}
+                  >
+                    Notes
+                  </span>
+                </div>
+                <ChevronRight className="h-4 w-4 text-ink-secondary group-hover:text-ink-primary transition-colors shrink-0" />
               </div>
-              <ul className="space-y-1">
+              <ul className="space-y-1.5">
                 {periodNotices.slice(0, 3).map((n) => (
                   <li
                     key={n.id}
-                    className="flex items-start gap-2 text-[13px] text-ink-primary leading-snug"
+                    className="flex items-start gap-2.5 text-[13.5px] text-ink-primary leading-snug"
                   >
-                    <span className="mt-[7px] h-1 w-1 rounded-full bg-ink-muted shrink-0" />
+                    <span
+                      className="mt-[7px] h-[5px] w-[5px] rounded-full shrink-0"
+                      style={{ backgroundColor: 'var(--notes-accent)' }}
+                    />
                     <span className="break-words min-w-0">{n.text}</span>
                   </li>
                 ))}
               </ul>
               {periodNotices.length > 3 && (
-                <p className="text-[11.5px] text-ink-muted tabular-nums">
+                <p className="text-[11.5px] text-ink-secondary tabular-nums pl-3.5">
                   +{periodNotices.length - 3} more
                 </p>
               )}
@@ -1050,71 +1063,94 @@ export const DayPage: React.FC = () => {
         </Link>
       )}
 
-      {/* 4. Color-Coded Floating Filter Chips (Airbnb rounded-full pills) */}
-      <div className="flex items-center justify-between gap-3 flex-wrap pt-0.5">
-        <div
-          className="flex items-center gap-2 flex-wrap"
-          role="tablist"
-          aria-label="Filter tasks by tier"
-        >
-          {TIER_FILTERS.map((t) => {
-            const isSelected = tierFilter === t;
-            const isAll = t === 'ALL';
-            const label = isAll ? 'All' : t === 'Must Do' ? 'Must' : t === 'Should Do' ? 'Should' : 'Routine';
-            const accent = isAll ? null : tierColorVar(t);
-            const activeText = isAll ? null : tierActiveTextVar(t);
+      {/* 4. Sliding Segmented Controls (Purple Routine, Red Must, Orange Should / Gray Not started, Yellow In progress, Green Done) */}
+      <div className="space-y-2.5 pt-0.5">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <Tabs
+            ariaLabel="Filter tasks by tier"
+            value={tierFilter}
+            onChange={(val) => {
+              playScroll();
+              setTierFilter(val as (typeof TIER_FILTERS)[number]);
+            }}
+            options={[
+              {
+                value: 'ALL',
+                label: 'All',
+                activeColor: isDark ? '#F4F3EF' : '#222222',
+                activeTextColor: isDark ? '#121211' : '#FFFFFF',
+              },
+              {
+                value: 'Routine',
+                label: 'Routine',
+                activeColor: isDark ? '#A855F7' : '#7E22CE',
+                activeTextColor: isDark ? '#121211' : '#FFFFFF',
+              },
+              {
+                value: 'Must Do',
+                label: 'Must',
+                activeColor: isDark ? '#FF5252' : '#CB2328',
+                activeTextColor: isDark ? '#121211' : '#FFFFFF',
+              },
+              {
+                value: 'Should Do',
+                label: 'Should',
+                activeColor: isDark ? '#FB923C' : '#C2410C',
+                activeTextColor: isDark ? '#121211' : '#FFFFFF',
+              },
+            ]}
+          />
 
-            return (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                onClick={() => {
-                  playScroll();
-                  setTierFilter(t);
+          {hasIncompleteMustToday &&
+            todayTasks.some((t) => (t.tier || '').toLowerCase() === 'should do') && (
+              <span
+                className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium"
+                style={{
+                  backgroundColor: 'rgba(194, 65, 12, 0.10)',
+                  color: 'var(--tier-should-active)',
                 }}
-                className={`focus-ring inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-[13px] transition-all whitespace-nowrap cursor-pointer ${
-                  isSelected
-                    ? isAll
-                      ? 'font-semibold bg-[#222222] text-white dark:bg-[#F4F3EF] dark:text-[#121211]'
-                      : 'font-semibold'
-                    : 'airbnb-chip font-medium text-ink-secondary hover:bg-surface-hover/70'
-                }`}
-                style={
-                  isSelected && accent
-                    ? {
-                        backgroundColor: `color-mix(in srgb, ${accent} 11%, transparent)`,
-                        color: activeText ?? accent,
-                        border: `1.5px solid ${accent}`,
-                      }
-                    : !isSelected && accent
-                    ? { color: accent }
-                    : undefined
-                }
               >
-                {accent && (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: accent }}
-                  />
-                )}
-                <span>{label}</span>
-              </button>
-            );
-          })}
+                <Lock className="h-3 w-3 shrink-0" />
+                Must Do first
+              </span>
+            )}
         </div>
 
-        {hasIncompleteMustToday &&
-          todayTasks.some((t) => (t.tier || '').toLowerCase() === 'should do') && (
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium bg-[rgba(21,128,61,0.08)] text-[var(--tier-should-active)]">
-              <Lock className="h-3 w-3 shrink-0" />
-              Must Do first
-            </span>
-          )}
+        {tierFilter !== 'ALL' && (
+          <div className="md:hidden">
+            <Tabs
+              ariaLabel="Filter tasks by status"
+              value={statusTab}
+              onChange={(val) => {
+                playScroll();
+                setStatusTab(val as KanbanStatus);
+              }}
+              options={[
+                {
+                  value: 'Not started',
+                  label: 'Not started',
+                  activeColor: isDark ? '#9CA3AF' : '#52525B',
+                  activeTextColor: isDark ? '#121211' : '#FFFFFF',
+                },
+                {
+                  value: 'In progress',
+                  label: 'In progress',
+                  activeColor: isDark ? '#FACC15' : '#EAB308',
+                  activeTextColor: '#121211',
+                },
+                {
+                  value: 'Done',
+                  label: 'Done',
+                  activeColor: isDark ? '#4ADE80' : '#15803D',
+                  activeTextColor: isDark ? '#121211' : '#FFFFFF',
+                },
+              ]}
+            />
+          </div>
+        )}
       </div>
 
-      {/* 5. Task List: ONE flattened soft-shadow 20px card in All mode; borderless Kanban inside tier tabs */}
+      {/* 5. Task List: ONE flattened soft-shadow 20px card in All mode; status slider on mobile / Kanban on desktop */}
       {tierFilter === 'ALL' ? (
         sortedAllTasks.length === 0 ? (
           <div className="box-panel rounded-[20px] py-12 px-6 text-center space-y-3">
@@ -1137,7 +1173,22 @@ export const DayPage: React.FC = () => {
           </section>
         )
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+        <>
+          <div className="md:hidden">
+            {selectedTierTasks.filter((t) => getTaskStatusForDate(t, todayStr) === statusTab).length === 0 ? (
+              <div className="box-panel rounded-[20px] py-10 px-6 text-center text-[13.5px] text-ink-muted">
+                Nothing in {statusTab}
+              </div>
+            ) : (
+              <section className="box-panel rounded-[20px] overflow-hidden">
+                {selectedTierTasks
+                  .filter((t) => getTaskStatusForDate(t, todayStr) === statusTab)
+                  .map((task, idx, arr) => renderUnifiedTaskRow(task, idx, arr))}
+              </section>
+            )}
+          </div>
+
+          <div className="hidden md:grid grid-cols-3 gap-4 items-start">
           {KANBAN_COLUMNS.map((col) => {
             const colTasks = selectedTierTasks.filter(
               (t) => getTaskStatusForDate(t, todayStr) === col.status
@@ -1199,7 +1250,8 @@ export const DayPage: React.FC = () => {
               </div>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
     </main>
   );

@@ -35,9 +35,9 @@ interface SubtaskItem {
 }
 
 const TIER_DOT: Record<TaskTier, string> = {
-  Routine: 'bg-[#1D4ED8] dark:bg-[#60A5FA]',
+  Routine: 'bg-[#7E22CE] dark:bg-[#C084FC]',
   'Must Do': 'bg-[#CB2328] dark:bg-[#FF5252]',
-  'Should Do': 'bg-[#15803D] dark:bg-[#4ADE80]',
+  'Should Do': 'bg-[#C2410C] dark:bg-[#FB923C]',
 };
 
 const TIER_SELECT_OPTIONS = (['Routine', 'Must Do', 'Should Do'] as TaskTier[]).map((t) => ({

@@ -556,7 +556,7 @@ export const QuarterPage: React.FC = () => {
       return (
         <span
           className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[6px] shrink-0"
-          style={{ backgroundColor: 'rgba(21, 128, 61, 0.10)', color: 'var(--tier-should-active)' }}
+          style={{ backgroundColor: 'rgba(194, 65, 12, 0.12)', color: 'var(--tier-should-active)' }}
         >
           <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tier-should)' }} />
           <span>Should</span>
@@ -566,7 +566,7 @@ export const QuarterPage: React.FC = () => {
     return (
       <span
         className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-[6px] shrink-0"
-        style={{ backgroundColor: 'rgba(29, 78, 216, 0.10)', color: 'var(--tier-routine)' }}
+        style={{ backgroundColor: 'rgba(126, 34, 206, 0.10)', color: 'var(--tier-routine)' }}
       >
         <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--tier-routine)' }} />
         <span>Routine</span>

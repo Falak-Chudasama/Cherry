@@ -75,6 +75,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -121,9 +123,9 @@ fun TierDot(
         else -> "Should Do"
     }
     val color = when (tier.lowercase()) {
-        "routine" -> Color(0xFF60A5FA)
+        "routine" -> Color(0xFFA855F7)
         "must do", "must" -> Color(0xFFFF5252)
-        else -> Color(0xFFA3A096)
+        else -> Color(0xFFFB923C)
     }
     Box(
         modifier = modifier
@@ -635,6 +637,9 @@ fun SegmentedPills(
                             fontWeight = if (proximity > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
                             color = fg,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -644,18 +649,42 @@ fun SegmentedPills(
 }
 
 object CherrySliderColors {
-    val TIER_FILTER = mapOf(
-        "All" to Color(0xFF222222),
-        "Routine" to Color(0xFF1D4ED8),
-        "Must" to Color(0xFFCB2328),
-        "Must Do" to Color(0xFFCB2328),
-        "Should" to Color(0xFF15803D),
-        "Should Do" to Color(0xFF15803D),
-    )
-    val STATUS = mapOf(
-        "In progress" to Color(0xFFB45309),
-        "Done" to Color(0xFF15803D),
-    )
+    fun tierFilter(isDark: Boolean): Map<String, Color> = if (isDark) {
+        mapOf(
+            "All" to Color(0xFFF4F3EF),
+            "Routine" to Color(0xFFA855F7),   // Purple
+            "Must" to Color(0xFFFF5252),      // Red
+            "Must Do" to Color(0xFFFF5252),
+            "Should" to Color(0xFFFB923C),    // Orange
+            "Should Do" to Color(0xFFFB923C),
+        )
+    } else {
+        mapOf(
+            "All" to Color(0xFF222222),
+            "Routine" to Color(0xFF7E22CE),   // Purple
+            "Must" to Color(0xFFCB2328),      // Red
+            "Must Do" to Color(0xFFCB2328),
+            "Should" to Color(0xFFC2410C),    // Orange
+            "Should Do" to Color(0xFFC2410C),
+        )
+    }
+
+    fun status(isDark: Boolean): Map<String, Color> = if (isDark) {
+        mapOf(
+            "Not started" to Color(0xFF9CA3AF), // Gray
+            "In progress" to Color(0xFFFACC15), // Yellow
+            "Done" to Color(0xFF4ADE80),        // Green
+        )
+    } else {
+        mapOf(
+            "Not started" to Color(0xFF52525B), // Gray
+            "In progress" to Color(0xFFEAB308), // Yellow
+            "Done" to Color(0xFF15803D),        // Green
+        )
+    }
+
+    val TIER_FILTER: Map<String, Color> = tierFilter(isDark = false)
+    val STATUS: Map<String, Color> = status(isDark = false)
 }
 
 @Composable

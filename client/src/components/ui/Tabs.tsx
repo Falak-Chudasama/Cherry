@@ -6,6 +6,7 @@ export interface TabOption {
   value: string;
   label: React.ReactNode;
   activeColor?: string;
+  activeTextColor?: string;
 }
 
 export interface TabsProps {
@@ -49,7 +50,7 @@ export const Tabs: React.FC<TabsProps> = ({
       ref={containerRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={`relative inline-flex items-center gap-0.5 p-0.5 rounded-full bg-surface-subtle border border-divider ${className}`}
+      className={`relative inline-flex items-center gap-0.5 p-1 rounded-full bg-surface-subtle border border-divider ${className}`}
     >
       <div
         className="absolute top-0 left-0 rounded-full pointer-events-none"
@@ -59,7 +60,9 @@ export const Tabs: React.FC<TabsProps> = ({
 
       {options.map((opt) => {
         const isSelected = activeDisplayKey === opt.value;
-        const activeFg = opt.activeColor ? (isDark ? '#121211' : '#FFFFFF') : defaultActiveFg;
+        const activeFg =
+          opt.activeTextColor ??
+          (opt.activeColor ? (isDark ? '#121211' : '#FFFFFF') : defaultActiveFg);
 
         return (
           <button
@@ -70,7 +73,7 @@ export const Tabs: React.FC<TabsProps> = ({
             ref={setItemRef(opt.value)}
             style={getItemTextStyle(opt.value, activeFg, inactiveFg)}
             onClick={() => onChange(opt.value)}
-            className="focus-ring relative z-10 h-8 px-3 rounded-full text-[13px] font-medium whitespace-nowrap select-none transition-colors duration-200 cursor-pointer"
+            className="focus-ring relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium whitespace-nowrap select-none transition-colors duration-200 cursor-pointer"
           >
             {opt.label}
           </button>

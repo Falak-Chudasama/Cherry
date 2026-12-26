@@ -64,6 +64,9 @@ data class CherryPalette(
     val statusInProgressBg: Color,
     val statusDoneText: Color,
     val statusDoneBg: Color,
+    val notesBg: Color,
+    val notesBorder: Color,
+    val notesAccent: Color,
 )
 
 private val DarkPalette = CherryPalette(
@@ -116,6 +119,9 @@ private val DarkPalette = CherryPalette(
     statusInProgressBg = StatusInProgressBgDark,
     statusDoneText = StatusDoneTextDark,
     statusDoneBg = StatusDoneBgDark,
+    notesBg = NotesSurfaceDark,
+    notesBorder = NotesBorderDark,
+    notesAccent = NotesAccentDark,
 )
 
 private val LightPalette = CherryPalette(
@@ -162,12 +168,15 @@ private val LightPalette = CherryPalette(
     tierRoutineTile = TierRoutineTileLight,
     tierRoutineMuted = TierRoutineMutedLight,
     tierShould = TierShouldLight,
-    tierShouldActiveText = StatusDoneTextLight,
+    tierShouldActiveText = TierShouldLight,
     tierShouldTile = TierShouldTileLight,
     statusInProgressText = StatusInProgressTextLight,
     statusInProgressBg = StatusInProgressBgLight,
     statusDoneText = StatusDoneTextLight,
     statusDoneBg = StatusDoneBgLight,
+    notesBg = NotesSurfaceLight,
+    notesBorder = NotesBorderLight,
+    notesAccent = NotesAccentLight,
 )
 
 val LocalCherryPalette = staticCompositionLocalOf { DarkPalette }

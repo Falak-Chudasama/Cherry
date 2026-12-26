@@ -53,35 +53,43 @@ val TelemetryViolationsDark = Color(0xFFFB7185)   // 6.34:1 on #1C1C1A
 val TelemetryViolationsBgDark = Color(0x14FB7185) // Soft rose tint at 0 (~8%)
 val TelemetryViolationsActiveBgDark = Color(0x24FB7185) // Bolder fill when > 0 (~14%)
 
-// Task Tier Identification Tokens (narrow override for All task list rings/labels/chips)
-val TierMustLight = Color(0xFFCB2328)             // 5.51:1 on #FFFFFF, 4.70:1 on 10% red
-val TierMustDark = Color(0xFFFF5252)              // 5.46:1 on #1C1C1A
-val TierMustActiveTextDark = Color(0xFFFF6B6B)    // >= 4.7:1 on soft red active chip (dark)
-val TierMustTileLight = Color(0xFFFEEBEC)         // Blush pastel tile (light)
-val TierMustTileDark = Color(0xFF3A1B1E)          // Blush tile (dark)
+// Task Tier Identification Tokens (Purple Routine / Red Must / Orange Should)
+val TierMustLight = Color(0xFFCB2328)             // 5.51:1 on #FFFFFF
+val TierMustDark = Color(0xFFFF5252)              // 5.87:1 vs #121211, 5.46:1 on #1C1C1A
+val TierMustActiveTextDark = Color(0xFFFF6B6B)
+val TierMustTileLight = Color(0xFFFEEBEC)
+val TierMustTileDark = Color(0xFF3A1B1E)
 
-val TierRoutineLight = Color(0xFF1D4ED8)          // 6.70:1 on #FFFFFF, 5.72:1 on 10% blue
-val TierRoutineDark = Color(0xFF60A5FA)           // 6.86:1 on #1C1C1A, 5.34:1 on 14% blue
-val TierRoutineTileLight = Color(0xFFEAF2FE)      // Sky pastel tile (light)
-val TierRoutineTileDark = Color(0xFF17253B)       // Sky tile (dark)
-val TierRoutineMutedLight = Color(0xFF3F69DE)     // 4.90:1 on #FFFFFF (Done Routine label)
-val TierRoutineMutedDark = Color(0xFF528ACD)      // 4.78:1 on #1C1C1A (Done Routine label)
+val TierRoutineLight = Color(0xFF7E22CE)          // 6.98:1 on #FFFFFF (Purple)
+val TierRoutineDark = Color(0xFFC084FC)           // 7.10:1 on #1C1C1A (Purple)
+val TierRoutineTileLight = Color(0xFFF3E8FF)
+val TierRoutineTileDark = Color(0xFF2B1D3B)
+val TierRoutineMutedLight = Color(0xFF8B5CF6)
+val TierRoutineMutedDark = Color(0xFFA78BFA)
 
-val TierShouldLight = Color(0xFF15803D)           // 5.02:1 on #FFFFFF, 4.55:1 on #EAF7EE
-val TierShouldDark = Color(0xFF4ADE80)            // 10.00:1 on #1C1C1A, 8.38:1 on #142E1D
-val TierShouldTileLight = Color(0xFFEAF7EE)       // Sage pastel tile (light)
-val TierShouldTileDark = Color(0xFF142E1D)        // Sage tile (dark)
+val TierShouldLight = Color(0xFFC2410C)           // 5.18:1 on #FFFFFF (Orange)
+val TierShouldDark = Color(0xFFFB923C)            // 8.40:1 vs #121211 (Orange)
+val TierShouldTileLight = Color(0xFFFFF1E6)
+val TierShouldTileDark = Color(0xFF382214)
 
-// Task Status Tag Tokens (In progress / Done badges in All view)
-val StatusInProgressTextLight = Color(0xFF92400E) // 6.00:1 on 12% amber over #FFFFFF
-val StatusInProgressBgLight = Color(0x1FB45309)   // ~12% alpha of #B45309
-val StatusInProgressTextDark = Color(0xFFFBBF24)  // 8.45:1 on 12% amber over #1C1C1A
-val StatusInProgressBgDark = Color(0x1FF59E0B)    // ~12% alpha of #F59E0B
+// Task Status Tag Tokens (Gray Not started / Yellow In progress / Green Done)
+val StatusInProgressTextLight = Color(0xFF854D0E) // 6.40:1 on soft yellow over #FFFFFF
+val StatusInProgressBgLight = Color(0x2EEAB308)   // ~18% alpha of #EAB308
+val StatusInProgressTextDark = Color(0xFFFACC15)  // 10.2:1 on dark card
+val StatusInProgressBgDark = Color(0x26FACC15)    // ~15% alpha of #FACC15
 
 val StatusDoneTextLight = Color(0xFF166534)       // 6.23:1 on 10% green over #FFFFFF (#15803D was 4.38:1)
 val StatusDoneBgLight = Color(0x1A15803D)         // 10% alpha of #15803D
 val StatusDoneTextDark = Color(0xFF4ADE80)        // 8.19:1 on 10% green over #1C1C1A
 val StatusDoneBgDark = Color(0x1A4ADE80)          // 10% alpha of #4ADE80
+
+// Distinctive Pinned Notes Well (warm parchment/amber tint — calm, never distracting)
+val NotesSurfaceLight = Color(0xFFFEF9EC)
+val NotesBorderLight = Color(0xFFEADAB4)
+val NotesAccentLight = Color(0xFFD97706)
+val NotesSurfaceDark = Color(0xFF231F16)
+val NotesBorderDark = Color(0xFF473B24)
+val NotesAccentDark = Color(0xFFF59E0B)
 
 // Light Neutral Surface & Ink System (Airbnb Open Canvas + Elevation)
 val LightCanvas = Color(0xFFFFFFFF)

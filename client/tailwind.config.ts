@@ -56,7 +56,7 @@ export default {
         },
         routine: {
           DEFAULT: "var(--tier-routine)",
-          subtle: "rgba(29, 78, 216, 0.10)",
+          subtle: "rgba(126, 34, 206, 0.10)",
           text: "var(--tier-routine)",
         },
         must: {
@@ -66,7 +66,7 @@ export default {
         },
         should: {
           DEFAULT: "var(--tier-should)",
-          subtle: "rgba(21, 128, 61, 0.10)",
+          subtle: "rgba(194, 65, 12, 0.10)",
           text: "var(--tier-should-active)",
         },
         stone: {

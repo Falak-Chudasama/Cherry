@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -91,7 +90,9 @@ import com.cherry.app.domain.DaysLeftBadge
 import com.cherry.app.domain.LocalRatingEngine
 import com.cherry.app.ui.components.CherryButton
 import com.cherry.app.ui.components.CherryButtonVariant
+import com.cherry.app.ui.components.CherrySliderColors
 import com.cherry.app.ui.components.DaysLeftPill
+import com.cherry.app.ui.components.SegmentedPills
 import com.cherry.app.ui.theme.CherryPalette
 import com.cherry.app.ui.theme.LocalCherryPalette
 import kotlinx.coroutines.delay
@@ -525,7 +526,7 @@ fun TodayScreen(
             }
         }
 
-        // 3. Recessed Editorial Notes Well (unchanged)
+        // 3. Distinctive Pinned Notes Bullet Card (warm parchment tint, subtle border, left bar)
         if (noticeItems.isNotEmpty()) {
             item(key = "notes") {
                 val visibleNotes = noticeItems.take(3)
@@ -533,8 +534,16 @@ fun TodayScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .shadow(
+                            elevation = if (p.isDark) 0.dp else 2.dp,
+                            shape = cardShape,
+                            ambientColor = p.ambientShadow,
+                            spotColor = p.spotShadow,
+                            clip = false,
+                        )
+                        .background(p.notesBg, cardShape)
+                        .border(1.dp, p.notesBorder, cardShape)
                         .clip(cardShape)
-                        .background(p.inputBg)
                         .clickable(role = Role.Button, onClick = onEditNotes),
                 ) {
                     Row(
@@ -545,17 +554,17 @@ fun TodayScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .padding(start = 16.dp, top = 14.dp, bottom = 14.dp)
-                                .width(2.dp)
+                                .padding(start = 14.dp, top = 14.dp, bottom = 14.dp)
+                                .width(3.dp)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(p.textMuted.copy(alpha = 0.4f)),
+                                .background(p.notesAccent),
                         )
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                .padding(start = 12.dp, top = 13.dp, bottom = 13.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -569,34 +578,50 @@ fun TodayScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.PushPin,
                                         contentDescription = null,
-                                        tint = p.textSecondary,
+                                        tint = p.notesAccent,
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = "Notes",
+                                        text = "NOTES",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = 0.6.sp,
                                         ),
-                                        color = p.textSecondary,
+                                        color = p.notesAccent,
                                     )
                                 }
                                 Icon(
                                     imageVector = Icons.Rounded.ChevronRight,
                                     contentDescription = "Edit notes in Quarter",
-                                    tint = p.textMuted,
+                                    tint = p.textSecondary,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
-                            visibleNotes.forEach { n ->
-                                Text(
-                                    text = n.text,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                    ),
-                                    color = p.textPrimary,
-                                    maxLines = 2,
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                visibleNotes.forEach { n ->
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 7.dp)
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(p.notesAccent),
+                                        )
+                                        Text(
+                                            text = n.text,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 13.5.sp,
+                                                lineHeight = 19.sp,
+                                            ),
+                                            color = p.textPrimary,
+                                            maxLines = 2,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
                             }
                             if (overflowCount > 0) {
                                 Text(
@@ -604,7 +629,8 @@ fun TodayScreen(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFeatureSettings = "tnum",
                                     ),
-                                    color = p.textMuted,
+                                    color = p.textSecondary,
+                                    modifier = Modifier.padding(start = 14.dp),
                                 )
                             }
                         }
@@ -613,21 +639,21 @@ fun TodayScreen(
             }
         }
 
-        // 4. Color-Coded Floating Filter Chips (All neutral, Routine blue, Must red, Should green)
+        // 4. Sliding Segmented Controls (Purple Routine, Red Must, Orange Should / Gray Not started, Yellow In progress, Green Done)
         item(key = "filters") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FloatingFilterChips(
+                SegmentedPills(
                     options = listOf("All", "Routine", "Must", "Should"),
                     selected = tierFilter,
                     onSelect = { tierFilter = it },
-                    colorCoded = true,
+                    activeColors = CherrySliderColors.tierFilter(p.isDark),
                 )
                 AnimatedVisibility(visible = tierFilter != "All") {
-                    FloatingFilterChips(
+                    SegmentedPills(
                         options = listOf("Not started", "In progress", "Done"),
                         selected = statusTab,
                         onSelect = { statusTab = it },
-                        colorCoded = false,
+                        activeColors = CherrySliderColors.status(p.isDark),
                     )
                 }
             }
@@ -805,124 +831,6 @@ fun TodayScreen(
                         }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FloatingFilterChips(
-    options: List<String>,
-    selected: String,
-    onSelect: (String) -> Unit,
-    colorCoded: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val p = LocalCherryPalette.current
-    val chipShape = MaterialTheme.shapes.extraLarge
-
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val tierAccent = if (colorCoded) {
-                when (option) {
-                    "Routine" -> p.tierRoutine
-                    "Must" -> p.tierMust
-                    "Should" -> p.tierShould
-                    else -> null
-                }
-            } else {
-                null
-            }
-            val tierActiveText = if (colorCoded) {
-                when (option) {
-                    "Routine" -> p.tierRoutine
-                    "Must" -> p.tierMustActiveText
-                    "Should" -> p.tierShouldActiveText
-                    else -> p.textPrimary
-                }
-            } else {
-                p.textPrimary
-            }
-
-            val bg = when {
-                isSelected && tierAccent != null -> tierAccent.copy(alpha = if (p.isDark) 0.14f else 0.10f)
-                isSelected && option == "All" -> p.selectedChipRing // neutral charcoal active (#222222 / #F4F3EF)
-                isSelected -> p.chipSelectedBg
-                else -> p.surface
-            }
-            val fg = when {
-                isSelected && tierAccent != null -> tierActiveText
-                isSelected && option == "All" -> if (p.isDark) Color(0xFF121211) else Color.White
-                isSelected -> p.textPrimary
-                tierAccent != null -> tierAccent
-                else -> p.textSecondary
-            }
-            val borderWidth = when {
-                isSelected && tierAccent != null -> 1.5.dp
-                isSelected -> if (option == "All") 0.dp else 1.5.dp
-                p.isDark -> 1.dp
-                else -> 0.5.dp
-            }
-            val borderColor = when {
-                isSelected && tierAccent != null -> tierAccent
-                isSelected && option == "All" -> Color.Transparent
-                isSelected -> p.selectedChipRing
-                else -> p.cardRim
-            }
-            val elevation = if (!isSelected && !p.isDark) 2.5.dp else 0.dp
-
-            Box(
-                modifier = Modifier
-                    .shadow(
-                        elevation = elevation,
-                        shape = chipShape,
-                        ambientColor = p.ambientShadow,
-                        spotColor = p.spotShadow,
-                        clip = false,
-                    )
-                    .background(bg, chipShape)
-                    .then(
-                        if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, chipShape)
-                        else Modifier
-                    )
-                    .clip(chipShape)
-                    .heightIn(min = 38.dp)
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.Tab,
-                        onClick = { onSelect(option) },
-                    )
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (tierAccent != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(tierAccent),
-                        )
-                    }
-                    Text(
-                        text = option,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = fg,
-                        maxLines = 1,
-                    )
                 }
             }
         }

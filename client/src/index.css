@@ -63,12 +63,12 @@
     --on-accent: #FFFFFF;
     --accent-leaf: #89D66D;
 
-    /* Semantic & Explicit Overrides (WCAG AA) */
+    /* Semantic & Explicit Overrides (Purple Routine / Red Must / Orange Should) */
     --tier-must: #CB2328;
     --tier-must-active: #CB2328;
-    --tier-routine: #1D4ED8;
-    --tier-should: #15803D;
-    --tier-should-active: #166534;
+    --tier-routine: #7E22CE;
+    --tier-should: #C2410C;
+    --tier-should-active: #C2410C;
 
     --telemetry-keys: #047857;
     --telemetry-keys-well: rgba(4, 120, 87, 0.10);
@@ -77,10 +77,14 @@
     --telemetry-viol: #BE123C;
     --telemetry-viol-well: rgba(190, 18, 60, 0.10);
 
-    --status-ip-bg: rgba(180, 83, 9, 0.12);
-    --status-ip-text: #92400E;
+    --status-ip-bg: rgba(234, 179, 8, 0.18);
+    --status-ip-text: #854D0E;
     --status-done-bg: rgba(21, 128, 61, 0.10);
     --status-done-text: #166534;
+
+    --notes-bg: #FEF9EC;
+    --notes-border: #EADAB4;
+    --notes-accent: #D97706;
 
     --positive: #15803D;
     --positive-soft: rgba(21, 128, 61, 0.10);
@@ -117,9 +121,9 @@
 
     --tier-must: #FF5252;
     --tier-must-active: #FF6B6B;
-    --tier-routine: #60A5FA;
-    --tier-should: #4ADE80;
-    --tier-should-active: #4ADE80;
+    --tier-routine: #C084FC;
+    --tier-should: #FB923C;
+    --tier-should-active: #FB923C;
 
     --telemetry-keys: #34D399;
     --telemetry-keys-well: rgba(52, 211, 153, 0.14);
@@ -128,10 +132,14 @@
     --telemetry-viol: #FB7185;
     --telemetry-viol-well: rgba(251, 113, 133, 0.14);
 
-    --status-ip-bg: rgba(245, 158, 11, 0.12);
-    --status-ip-text: #FBBF24;
+    --status-ip-bg: rgba(250, 204, 21, 0.15);
+    --status-ip-text: #FACC15;
     --status-done-bg: rgba(74, 222, 128, 0.10);
     --status-done-text: #4ADE80;
+
+    --notes-bg: #231F16;
+    --notes-border: #473B24;
+    --notes-accent: #F59E0B;
 
     --positive: #4ADE80;
     --positive-soft: rgba(74, 222, 128, 0.12);
