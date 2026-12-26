@@ -7,7 +7,7 @@ import android.media.SoundPool
 import com.cherry.app.R
 import com.cherry.app.data.local.PreferencesStore
 
-enum class UiSfx { ENTER, BACK, FAILED, NAV, NOTIFICATION, SCROLL }
+enum class UiSfx { TASK_DONE, FAILED, NOTIFICATION }
 
 enum class TemperamentSfx { HIGH, LOW, ROGUE }
 
@@ -25,22 +25,23 @@ class SoundEffects(
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         pool = SoundPool.Builder()
-            .setMaxStreams(4)
+            .setMaxStreams(3)
             .setAudioAttributes(attrs)
             .build()
 
-        loaded[UiSfx.ENTER] = pool.load(context, R.raw.sfx_enter, 1)
-        loaded[UiSfx.BACK] = pool.load(context, R.raw.sfx_back, 1)
+        loaded[UiSfx.TASK_DONE] = pool.load(context, R.raw.sfx_task_done_bell, 1)
         loaded[UiSfx.FAILED] = pool.load(context, R.raw.sfx_failed, 1)
-        loaded[UiSfx.NAV] = pool.load(context, R.raw.sfx_nav, 1)
         loaded[UiSfx.NOTIFICATION] = pool.load(context, R.raw.sfx_notification, 1)
-        loaded[UiSfx.SCROLL] = pool.load(context, R.raw.sfx_scroll, 1)
     }
+
+    fun isTemperamentPlaying(): Boolean = activePlayer != null
 
     fun playUi(sfx: UiSfx) {
         if (!prefs.soundEnabled.value) return
+        if (sfx == UiSfx.TASK_DONE && activePlayer != null) return
         val id = loaded[sfx] ?: return
-        runCatching { pool.play(id, 0.85f, 0.85f, 1, 0, 1.0f) }
+        val vol = if (sfx == UiSfx.TASK_DONE) 0.72f else 0.75f
+        runCatching { pool.play(id, vol, vol, 1, 0, 1.0f) }
     }
 
     fun playTemperament(sfx: TemperamentSfx) {

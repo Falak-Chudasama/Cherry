@@ -136,6 +136,7 @@ fun CherryInputField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
         singleLine = singleLine,
         minLines = minLines,
         keyboardOptions = keyboardOptions,
@@ -143,7 +144,7 @@ fun CherryInputField(
         cursorBrush = SolidColor(p.accent),
         decorationBox = { inner ->
             Box(
-                modifier = modifier
+                modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(p.inputBg)
@@ -522,23 +523,25 @@ fun TierAvatar(
 ) {
     val p = LocalCherryPalette.current
     val ringColor = if (p.isDark) tier.darkColor else tier.lightTextColor
+    val innerSize = if (showRing) size * 0.72f else size * 0.84f
     Box(
         modifier = Modifier
             .size(size)
             .then(
                 if (showRing) {
-                    Modifier.border(2.dp, ringColor.copy(alpha = 0.7f), CircleShape)
+                    Modifier.border(2.dp, ringColor.copy(alpha = 0.75f), CircleShape)
                 } else {
                     Modifier
                 }
-            )
-            .clip(CircleShape),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Image(
             painter = painterResource(tierPngRes(tier)),
             contentDescription = tier.label,
-            modifier = Modifier.size(if (showRing) size - 4.dp else size),
+            modifier = Modifier
+                .size(innerSize)
+                .offset(y = 0.5.dp),
             contentScale = ContentScale.Fit,
         )
     }

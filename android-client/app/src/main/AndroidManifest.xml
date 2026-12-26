@@ -40,7 +40,7 @@
             android:launchMode="singleInstance"
             android:taskAffinity="com.cherry.app.overlay"
             android:theme="@style/Theme.Cherry.Overlay"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="stateVisible|adjustResize" />
 
         <!-- Quick Settings Tile 1: Add Task -->
         <service

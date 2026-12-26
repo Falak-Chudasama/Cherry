@@ -233,36 +233,40 @@ export const ProfilePage: React.FC = () => {
 
   const monthGrids = useMemo(() => {
     const pad2 = (n: number) => String(n).padStart(2, '0');
-    return MONTH_LABELS.map((monthName, monthIdx) => {
-      const monthNum = monthIdx + 1;
-      const daysInMonth = new Date(heatmapYear, monthNum, 0).getDate();
-      const firstWeekday = new Date(heatmapYear, monthIdx, 1).getDay();
+    const startIdx = heatmapYear === MIN_HEATMAP_YEAR ? 11 : 0; // Start from Dec 2026
+    return MONTH_LABELS.map((monthName, monthIdx) => ({ monthName, monthIdx }))
+      .slice(startIdx)
+      .map(({ monthName, monthIdx }) => {
+        const monthNum = monthIdx + 1;
+        const daysInMonth = new Date(heatmapYear, monthNum, 0).getDate();
+        const firstWeekday = new Date(heatmapYear, monthIdx, 1).getDay();
 
-      const cells: Array<{ dateStr: string | null; entry: HeatmapEntry | null }> = [];
-      for (let i = 0; i < firstWeekday; i++) {
-        cells.push({ dateStr: null, entry: null });
-      }
-      for (let d = 1; d <= daysInMonth; d++) {
-        const ds = `${heatmapYear}-${pad2(monthNum)}-${pad2(d)}`;
-        cells.push({ dateStr: ds, entry: heatmapByDate.get(ds) || null });
-      }
-      while (cells.length % 7 !== 0) {
-        cells.push({ dateStr: null, entry: null });
-      }
+        const cells: Array<{ dateStr: string | null; entry: HeatmapEntry | null }> = [];
+        for (let i = 0; i < firstWeekday; i++) {
+          cells.push({ dateStr: null, entry: null });
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+          const ds = `${heatmapYear}-${pad2(monthNum)}-${pad2(d)}`;
+          cells.push({ dateStr: ds, entry: heatmapByDate.get(ds) || null });
+        }
+        while (cells.length % 7 !== 0) {
+          cells.push({ dateStr: null, entry: null });
+        }
 
-      const weeks: Array<typeof cells> = [];
-      for (let i = 0; i < cells.length; i += 7) {
-        weeks.push(cells.slice(i, i + 7));
-      }
-      return { monthName, weeks };
-    });
+        const weeks: Array<typeof cells> = [];
+        for (let i = 0; i < cells.length; i += 7) {
+          weeks.push(cells.slice(i, i + 7));
+        }
+        return { monthName, weeks };
+      });
   }, [heatmapYear, heatmapByDate]);
 
   const heatStats = useMemo(() => {
-    const activeDays = heatmapData.filter((d) => d.app_opened).length;
+    const visibleData = heatmapData.filter((d) => d.date_str >= '2026-12-01');
+    const activeDays = visibleData.filter((d) => d.app_opened).length;
     let maxStreak = 0;
     let streak = 0;
-    const sorted = [...heatmapData].sort((a, b) => a.date_str.localeCompare(b.date_str));
+    const sorted = [...visibleData].sort((a, b) => a.date_str.localeCompare(b.date_str));
     for (const d of sorted) {
       if (d.app_opened && !d.is_bad_day) {
         streak += 1;
@@ -272,7 +276,7 @@ export const ProfilePage: React.FC = () => {
       }
     }
     return {
-      settledDays: heatmapData.filter((d) => d.is_settled !== false).length,
+      settledDays: visibleData.filter((d) => d.is_settled !== false).length,
       activeDays,
       maxStreak,
     };

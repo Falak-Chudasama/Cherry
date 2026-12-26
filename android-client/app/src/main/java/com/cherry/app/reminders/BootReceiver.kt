@@ -23,6 +23,7 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val graph = (context.applicationContext as? CherryApp)?.graph ?: return@launch
+                graph.repository.purgeExpiredPeriodReminders()
                 val pending = graph.db.reminderDao().getFuturePending(System.currentTimeMillis())
                 pending.forEach { ReminderScheduler.schedule(context, it) }
             } finally {

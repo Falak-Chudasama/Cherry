@@ -8,17 +8,17 @@ Rules (initial scale 0-100, starting at 60 = Soldier):
   * Reckless:     30 - 59%  (#A662D4)
   * Rogue:         0 - 29%  (#79788D)
 - Percentages are ALWAYS % of scale_max (never % of current rating).
-- Tasks:
-  * Must Do: +1.5% done / -2.5% missed (after final scheduled day ends)
-  * Should Do: +2.5% done / -1.0% missed (Must-First unlocked)
-  * Routine: +1% once/day when ALL scheduled routines are Done (reverts if undone/incomplete added); missed = -(0.5 | 1.0 | 1.5 | 2.0)% by tier, 2x on Day 2 adjacent miss, 1x Day 3+
+- Tasks (tier-scaled: Rogue / Reckless / Soldier / Professional):
+  * Must Do: +(1.0 | 0.8 | 0.6 | 0.4)% done / -(0.6 | 1.2 | 2.0 | 3.0)% missed
+  * Should Do: +(1.5 | 1.15 | 0.85 | 0.6)% done / -(0.3 | 0.6 | 1.0 | 1.5)% missed (Must-First unlocked)
+  * Routine: +(0.5 | 0.35 | 0.25 | 0.2)% once/day when ALL scheduled routines are Done (reverts if undone/incomplete added); missed = -(0.5 | 1.0 | 1.5 | 2.5)% by tier, 2x on Day 2 adjacent miss, 1x Day 3+
   * Bad Day: all routine tasks undone (0 extra rating penalty)
-  * No-Login: neither laptop nor phone opened that day = -(2 | 3 | 4 | 5)% by tier
+  * No-Login: neither laptop nor phone opened that day = -(1.5 | 3.0 | 4.0 | 6.0)% by tier
 - QK & Violations:
-  * Violation or JP over limit uses 1 QK (0 rating loss) if QK > 0, else -5% of scale
-  * Unused QK at period end = +2.5% per remaining key
+  * Violation or JP over limit uses 1 QK (0 rating loss) if QK > 0, else -(2 | 4 | 6 | 10)% of scale by tier
+  * Unused QK at period end = +(3.5 | 3.0 | 2.5 | 2.0)% per remaining key by tier
 - Transitions:
-  * Q1->Q2->Q3->Q4: Quarterly decay -(3 | 5 | 8 | 10)% based on ending tier, then +2.5% * unused QK
+  * Q1->Q2->Q3->Q4: Quarterly decay -(3 | 5 | 8 | 10)% based on ending tier, then unused QK bonus
   * Q4->Surplus: No weekly decay; Q4 unused QK bonus applies
   * Season->Season: Only Seasonal soft reset (no weekly decay):
       Pro -> 70% (Soldier mid), Soldier -> 45% (Reckless mid), Reckless -> 15% (Rogue mid), Rogue -> -7%
@@ -399,12 +399,17 @@ class RatingService:
                 is_overnight=False,
             )
 
-        # Uncompleting a previously completed task reverses the exact gain earned
+        # Uncompleting a previously completed task reverses the exact gain earned (including 0 at ceiling)
         last_done = await self.db.rating_events.find_one(
             {"source_id": task.task_id, "event_type": "task_done"},
-            sort=[("created_at", -1)],
+            sort=[("created_at", -1), ("_id", -1)],
         )
-        revert_amount = float(last_done["delta"]) if last_done and last_done.get("delta", 0) > 0 else base_gain
+        if last_done is not None:
+            revert_amount = max(0.0, float(last_done.get("delta", 0.0)))
+        else:
+            revert_amount = base_gain
+        if revert_amount <= 0.0:
+            return None
         return await self._apply_delta(
             date_str=target_str,
             period_id=task.period_id,

@@ -24,7 +24,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
@@ -33,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,13 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import com.cherry.app.data.local.JsonCodecs
 import com.cherry.app.data.local.RuleEntity
 import com.cherry.app.data.local.SubtaskItem
@@ -608,22 +614,33 @@ fun SettingsModal(
     quarterJpLimit: Double,
     surplusJpLimit: Double,
     soundEnabled: Boolean,
+    themeMode: String,
     rules: List<RuleEntity>,
     onDismiss: () -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onSyncNow: () -> Unit,
     onSaveJpLimits: (Double, Double) -> Unit,
     onToggleSound: (Boolean) -> Unit,
+    onChangeThemeMode: (String) -> Unit,
     onAddRule: (String) -> Unit,
     onDeleteRule: (String) -> Unit,
 ) {
     val p = LocalCherryPalette.current
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
+    var copiedUrl by remember { mutableStateOf(false) }
     var qLimitStr by remember(quarterJpLimit) { mutableStateOf(LocalRatingEngine.stripTrailingZeros(quarterJpLimit)) }
     var sLimitStr by remember(surplusJpLimit) { mutableStateOf(LocalRatingEngine.stripTrailingZeros(surplusJpLimit)) }
     var ruleInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(copiedUrl) {
+        if (copiedUrl) {
+            delay(1800)
+            copiedUrl = false
+        }
+    }
 
     val exactOk = ReminderScheduler.canScheduleExactAlarms(context)
     val pm = context.getSystemService(PowerManager::class.java)
@@ -651,21 +668,32 @@ fun SettingsModal(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (copiedUrl) p.positiveSoft else p.pillBg)
+                    .clickable {
+                        val cleanUrl = urlInput.trim().ifBlank { "https://leopard.tail067772.ts.net:8441" }
+                        clipboard.setText(AnnotatedString(cleanUrl))
+                        copiedUrl = true
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = if (copiedUrl) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy webapp URL",
+                    tint = if (copiedUrl) p.positive else p.textSecondary,
+                    modifier = Modifier.size(13.dp),
+                )
                 Text(
-                    text = lastSyncStatus,
+                    text = if (copiedUrl) "Copied URL" else "Copy URL",
                     fontFamily = HostGrotesk,
                     fontSize = 12.sp,
-                    color = if (syncConnected) p.positive else p.textMuted,
+                    fontWeight = FontWeight.Medium,
+                    color = if (copiedUrl) p.positive else p.textPrimary,
                 )
-                if (pendingOutboxCount > 0) {
-                    Text(
-                        text = "$pendingOutboxCount queued",
-                        fontFamily = HostGrotesk,
-                        fontSize = 11.sp,
-                        color = p.warning,
-                    )
-                }
             }
             Row(
                 modifier = Modifier
@@ -675,12 +703,33 @@ fun SettingsModal(
                         onSaveServerUrl(urlInput)
                         onSyncNow()
                     }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(Icons.Rounded.Sync, null, tint = p.textPrimary, modifier = Modifier.size(14.dp))
                 Text("Sync", fontFamily = HostGrotesk, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = p.textPrimary)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = lastSyncStatus,
+                fontFamily = HostGrotesk,
+                fontSize = 12.sp,
+                color = if (syncConnected) p.positive else p.textMuted,
+            )
+            if (pendingOutboxCount > 0) {
+                Text(
+                    text = "· $pendingOutboxCount queued",
+                    fontFamily = HostGrotesk,
+                    fontSize = 11.sp,
+                    color = p.warning,
+                )
             }
         }
 
@@ -726,6 +775,19 @@ fun SettingsModal(
                 colors = SwitchDefaults.colors(checkedTrackColor = p.accent),
             )
         }
+
+        Spacer(Modifier.height(10.dp))
+        Text("Theme", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)
+        Spacer(Modifier.height(6.dp))
+        SegmentedPills(
+            options = listOf("System", "Light", "Dark"),
+            selected = when (themeMode) {
+                "light" -> "Light"
+                "dark" -> "Dark"
+                else -> "System"
+            },
+            onSelect = { opt -> onChangeThemeMode(opt.lowercase()) },
+        )
 
         Spacer(Modifier.height(12.dp))
         Text("Rules", fontFamily = HostGrotesk, fontSize = 11.5.sp, color = p.textMuted)

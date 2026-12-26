@@ -25,8 +25,10 @@ class PreferencesStore(context: Context) {
     )
     val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
 
-    private val _isDarkMode = MutableStateFlow(prefs.getBoolean(KEY_DARK_MODE, true))
-    val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
+    private val _themeMode = MutableStateFlow(
+        prefs.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
+    )
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
 
     private val _soundEnabled = MutableStateFlow(prefs.getBoolean(KEY_SOUND_ENABLED, true))
     val soundEnabled: StateFlow<Boolean> = _soundEnabled.asStateFlow()
@@ -52,9 +54,14 @@ class PreferencesStore(context: Context) {
         _serverUrl.value = clean
     }
 
-    fun setDarkMode(dark: Boolean) {
-        prefs.edit().putBoolean(KEY_DARK_MODE, dark).apply()
-        _isDarkMode.value = dark
+    fun setThemeMode(mode: String) {
+        val clean = when (mode.lowercase()) {
+            THEME_DARK -> THEME_DARK
+            THEME_LIGHT -> THEME_LIGHT
+            else -> THEME_SYSTEM
+        }
+        prefs.edit().putString(KEY_THEME_MODE, clean).apply()
+        _themeMode.value = clean
     }
 
     fun setSoundEnabled(enabled: Boolean) {
@@ -84,9 +91,12 @@ class PreferencesStore(context: Context) {
 
     companion object {
         const val DEFAULT_SERVER_URL = "https://leopard.tail067772.ts.net:8441"
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
         private const val KEY_CLIENT_ID = "client_id"
         private const val KEY_SERVER_URL = "server_url"
-        private const val KEY_DARK_MODE = "dark_mode"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_SOUND_ENABLED = "sound_enabled"
         private const val KEY_LAST_SYNC_AT = "last_sync_at"
         private const val KEY_LAST_SYNC_STATUS = "last_sync_status"

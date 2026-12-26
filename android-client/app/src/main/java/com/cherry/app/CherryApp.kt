@@ -53,6 +53,7 @@ class CherryApp : Application(), ImageLoaderFactory {
         SyncWorker.schedulePeriodic(this)
 
         appScope.launch {
+            graph.repository.purgeExpiredPeriodReminders()
             graph.repository.recordAppOpenToday()
             // Best-effort quick sync on cold start
             graph.repository.syncNow()

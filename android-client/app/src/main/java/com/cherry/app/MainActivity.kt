@@ -13,16 +13,15 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricPrompt
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -67,15 +67,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.cherry.app.data.TaskUpdateResult
+import com.cherry.app.data.local.PreferencesStore
 import com.cherry.app.data.local.TaskEntity
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.HudFeedbackEvent
@@ -125,7 +130,13 @@ class MainActivity : FragmentActivity() {
         val initialNav = intent?.getStringExtra("navigate_to")
 
         setContent {
-            val isDark by graph.prefs.isDarkMode.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val themeMode by graph.prefs.themeMode.collectAsState()
+            val isDark = when (themeMode) {
+                PreferencesStore.THEME_DARK -> true
+                PreferencesStore.THEME_LIGHT -> false
+                else -> systemDark
+            }
             val unlocked by isUnlocked
             val statusMsg by lockStatusText
             val enrollRequired by needsBiometricEnroll
@@ -154,6 +165,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val graph = (application as CherryApp).graph
+        lifecycleScope.launch { graph.repository.purgeExpiredPeriodReminders() }
         if (!isUnlocked.value && !userDismissedPrompt) {
             window.decorView.post {
                 if (!isUnlocked.value && !isPromptShowing && !userDismissedPrompt) {
@@ -426,7 +439,13 @@ private fun CherryMainShell(
     val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
     val sJpLimit by graph.prefs.surplusJpLimit.collectAsState()
     val soundEnabled by graph.prefs.soundEnabled.collectAsState()
-    val isDark by graph.prefs.isDarkMode.collectAsState()
+    val themeMode by graph.prefs.themeMode.collectAsState()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        PreferencesStore.THEME_DARK -> true
+        PreferencesStore.THEME_LIGHT -> false
+        else -> systemDark
+    }
 
     var showTaskModal by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
@@ -492,18 +511,24 @@ private fun CherryMainShell(
                         Image(
                             painter = painterResource(R.drawable.ic_cherry_logo),
                             contentDescription = "Cherry",
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(23.dp),
                             contentScale = ContentScale.Fit,
                         )
                         Text(
                             text = "Cherry",
-                            fontFamily = Newsreader,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = p.textPrimary,
+                            style = TextStyle(
+                                fontFamily = Newsreader,
+                                fontSize = 22.5.sp,
+                                lineHeight = 23.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textPrimary,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            modifier = Modifier.offset(y = 2.dp),
                         )
                         Box(
                             modifier = Modifier
+                                .offset(y = 1.dp)
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(if (syncConnected) p.positive else p.textMuted.copy(alpha = 0.5f))
@@ -513,56 +538,74 @@ private fun CherryMainShell(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(p.surface)
-                                .border(1.dp, p.border, CircleShape)
+                                .clickable { showSettingsModal = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Settings,
+                                "Settings",
+                                tint = p.accent,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        // Kiwi-style cross-rotating sun/moon toggle: sun in light, moon in dark, accent colored
+                        val animSpec = tween<Float>(durationMillis = 300, easing = FastOutSlowInEasing)
+                        val sunAlpha by animateFloatAsState(if (isDark) 0f else 1f, animSpec, label = "sunAlpha")
+                        val sunRot by animateFloatAsState(if (isDark) -90f else 0f, animSpec, label = "sunRot")
+                        val sunScale by animateFloatAsState(if (isDark) 0.5f else 1f, animSpec, label = "sunScale")
+                        val moonAlpha by animateFloatAsState(if (isDark) 1f else 0f, animSpec, label = "moonAlpha")
+                        val moonRot by animateFloatAsState(if (isDark) 0f else 90f, animSpec, label = "moonRot")
+                        val moonScale by animateFloatAsState(if (isDark) 1f else 0.5f, animSpec, label = "moonScale")
+
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
                                 .clickable {
-                                    graph.sfx.playUi(UiSfx.NAV)
-                                    showSettingsModal = true
+                                    graph.prefs.setThemeMode(
+                                        if (isDark) PreferencesStore.THEME_LIGHT else PreferencesStore.THEME_DARK
+                                    )
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Settings, "Settings", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.LightMode,
+                                contentDescription = "Switch to dark mode",
+                                tint = p.accent,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .graphicsLayer {
+                                        alpha = sunAlpha
+                                        rotationZ = sunRot
+                                        scaleX = sunScale
+                                        scaleY = sunScale
+                                    },
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.DarkMode,
+                                contentDescription = "Switch to light mode",
+                                tint = p.accent,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .graphicsLayer {
+                                        alpha = moonAlpha
+                                        rotationZ = moonRot
+                                        scaleX = moonScale
+                                        scaleY = moonScale
+                                    },
+                            )
                         }
-                        // Dark mode shows moon, Light mode shows sun
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(p.surface)
-                                .border(1.dp, p.border, CircleShape)
-                                .clickable {
-                                    graph.sfx.playUi(UiSfx.NAV)
-                                    graph.prefs.setDarkMode(!isDark)
-                                },
-                            contentAlignment = Alignment.Center,
+                                .clickable { activeTab = MainTab.PROFILE },
                         ) {
-                            AnimatedContent(
-                                targetState = isDark,
-                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
-                                label = "themeIcon",
-                            ) { dark ->
-                                Icon(
-                                    imageVector = if (dark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                    contentDescription = "Toggle theme",
-                                    tint = p.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clickable {
-                                    graph.sfx.playUi(UiSfx.NAV)
-                                    activeTab = MainTab.PROFILE
-                                },
-                        ) {
-                            TierAvatar(tier = curTier, size = 32.dp, showRing = false)
+                            TierAvatar(tier = curTier, size = 34.dp, showRing = false)
                         }
                     }
                 }
@@ -587,7 +630,6 @@ private fun CherryMainShell(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
-                                        graph.sfx.playUi(UiSfx.NAV)
                                         activeTab = tab
                                     }
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -646,7 +688,11 @@ private fun CherryMainShell(
                         onSetTaskStatus = { task, newStatus ->
                             scope.launch {
                                 when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
-                                    is TaskUpdateResult.Ok -> graph.sfx.playUi(UiSfx.ENTER)
+                                    is TaskUpdateResult.Ok -> {
+                                        if (newStatus == "Done" && !res.emittedRatingFeedback && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
+                                            graph.sfx.playUi(UiSfx.TASK_DONE)
+                                        }
+                                    }
                                     is TaskUpdateResult.Blocked -> {
                                         graph.sfx.playUi(UiSfx.FAILED)
                                         snackbarHostState.showSnackbar(res.reason)
@@ -678,7 +724,6 @@ private fun CherryMainShell(
                         jpEntries = quarterJp,
                         violations = quarterViolations,
                         onChangePeriod = { newPid ->
-                            graph.sfx.playUi(UiSfx.SCROLL)
                             quarterPeriodId = newPid
                         },
                         onAddTaskForPeriod = { pid, day ->
@@ -690,7 +735,11 @@ private fun CherryMainShell(
                         onSetTaskStatus = { task, newStatus ->
                             scope.launch {
                                 when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
-                                    is TaskUpdateResult.Ok -> graph.sfx.playUi(UiSfx.ENTER)
+                                    is TaskUpdateResult.Ok -> {
+                                        if (newStatus == "Done" && !res.emittedRatingFeedback && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
+                                            graph.sfx.playUi(UiSfx.TASK_DONE)
+                                        }
+                                    }
                                     is TaskUpdateResult.Blocked -> {
                                         graph.sfx.playUi(UiSfx.FAILED)
                                         snackbarHostState.showSnackbar(res.reason)
@@ -707,7 +756,6 @@ private fun CherryMainShell(
                         onSaveBoard = { pid, notices, insights, summary ->
                             scope.launch {
                                 graph.repository.savePeriodBoard(pid, notices, insights, summary)
-                                graph.sfx.playUi(UiSfx.ENTER)
                                 snackbarHostState.showSnackbar("Saved")
                             }
                         },
@@ -725,7 +773,9 @@ private fun CherryMainShell(
                         onToggleComplete = { rem, done ->
                             scope.launch {
                                 graph.repository.setReminderCompleted(rem.reminderId, done)
-                                graph.sfx.playUi(UiSfx.ENTER)
+                                if (done && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
+                                    graph.sfx.playUi(UiSfx.TASK_DONE)
+                                }
                             }
                         },
                         onSnooze = { rem, mins ->
@@ -828,10 +878,19 @@ private fun CherryMainShell(
                             CherryCalendar.formatDate(today),
                         )
                         if (effBefore != status) {
-                            graph.repository.setTaskStatus(existing.taskId, status)
+                            when (val res = graph.repository.setTaskStatus(existing.taskId, status)) {
+                                is TaskUpdateResult.Ok -> {
+                                    if (status == "Done" && !res.emittedRatingFeedback && activeHud == null && !graph.sfx.isTemperamentPlaying()) {
+                                        graph.sfx.playUi(UiSfx.TASK_DONE)
+                                    }
+                                }
+                                is TaskUpdateResult.Blocked -> {
+                                    graph.sfx.playUi(UiSfx.FAILED)
+                                    snackbarHostState.showSnackbar(res.reason)
+                                }
+                            }
                         }
                     }
-                    graph.sfx.playUi(UiSfx.ENTER)
                 }
             },
             onDelete = editingTask?.let { t ->
@@ -851,7 +910,6 @@ private fun CherryMainShell(
             onLogJp = { food, base, extra, servings, notes ->
                 scope.launch {
                     graph.repository.logJunkPoints(food, base, extra, servings, notes)
-                    graph.sfx.playUi(UiSfx.ENTER)
                 }
             },
             onLogViolation = { ruleId, ruleName, notes ->
@@ -875,6 +933,7 @@ private fun CherryMainShell(
             quarterJpLimit = qJpLimit,
             surplusJpLimit = sJpLimit,
             soundEnabled = soundEnabled,
+            themeMode = themeMode,
             rules = rules,
             onDismiss = { showSettingsModal = false },
             onSaveServerUrl = { graph.prefs.setServerUrl(it) },
@@ -891,6 +950,7 @@ private fun CherryMainShell(
                 }
             },
             onToggleSound = { graph.prefs.setSoundEnabled(it) },
+            onChangeThemeMode = { graph.prefs.setThemeMode(it) },
             onAddRule = { name -> scope.launch { graph.repository.createRule(name) } },
             onDeleteRule = { id -> scope.launch { graph.repository.deleteRule(id) } },
         )

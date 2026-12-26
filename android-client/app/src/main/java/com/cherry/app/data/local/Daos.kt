@@ -265,4 +265,10 @@ interface ReminderDao {
 
     @Query("DELETE FROM reminders WHERE reminderId = :id")
     suspend fun deleteById(id: String)
+
+    @Query("SELECT * FROM reminders WHERE triggerAtMs < :cutoffMs")
+    suspend fun getBefore(cutoffMs: Long): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders WHERE triggerAtMs < :cutoffMs")
+    suspend fun deleteBefore(cutoffMs: Long)
 }

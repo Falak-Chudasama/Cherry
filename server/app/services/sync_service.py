@@ -945,6 +945,17 @@ class SyncService:
         opens_cursor = self.db.app_opens.find({"date_str": {"$in": window_dates}})
         app_opens = [_serialize(doc) async for doc in opens_cursor]
 
+        heatmap_start = max("2026-12-01", f"{today_d.year:04d}-01-01")
+        ev_cursor = self.db.rating_events.find(
+            {"date_str": {"$gte": heatmap_start}}
+        ).sort([("date_str", 1), ("created_at", 1)])
+        rating_events = [_serialize(doc) async for doc in ev_cursor]
+
+        snap_cursor = self.db.daily_rating_snapshots.find(
+            {"date_str": {"$gte": heatmap_start}}
+        ).sort("date_str", 1)
+        daily_snapshots = [_serialize(doc) async for doc in snap_cursor]
+
         return {
             "today": cal.format_date(today_d),
             "current_period_id": current_pid,
@@ -959,6 +970,8 @@ class SyncService:
             "settings": cfg,
             "profile": profile,
             "morning_settlement": morning,
+            "rating_events": rating_events,
+            "daily_snapshots": daily_snapshots,
             "app_opens": app_opens,
         }
 

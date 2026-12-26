@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -77,8 +79,14 @@ class QuickAddOverlayActivity : ComponentActivity() {
         val graph = (application as CherryApp).graph
 
         setContent {
-            val isDark by graph.prefs.isDarkMode.collectAsState()
-            CherryTheme(darkTheme = isDark) {
+            val systemDark = isSystemInDarkTheme()
+            val themeMode by graph.prefs.themeMode.collectAsState()
+            val isDark = when (themeMode) {
+                com.cherry.app.data.local.PreferencesStore.THEME_DARK -> true
+                com.cherry.app.data.local.PreferencesStore.THEME_LIGHT -> false
+                else -> systemDark
+            }
+            CherryTheme(darkTheme = isDark, updateSystemBars = false) {
                 OverlayContent(
                     initialMode = mode,
                     graph = graph,
@@ -104,6 +112,7 @@ private fun OverlayContent(
 ) {
     val p = LocalCherryPalette.current
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
 
@@ -129,8 +138,9 @@ private fun OverlayContent(
     var selectedRule by remember(rules) { mutableStateOf(rules.firstOrNull()) }
 
     LaunchedEffect(Unit) {
-        delay(80)
+        delay(120)
         runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
     }
 
     val openManualPicker: () -> Unit = {

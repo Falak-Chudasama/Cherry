@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -131,7 +133,9 @@ fun ProfileScreen(
                                 .data(tierGifRes(curTier))
                                 .build(),
                             contentDescription = curTier.label,
-                            modifier = Modifier.size(72.dp),
+                            modifier = Modifier
+                                .size(72.dp)
+                                .offset(y = 2.dp),
                             contentScale = ContentScale.Fit,
                         )
                     }
@@ -139,8 +143,8 @@ fun ProfileScreen(
                     Text(
                         text = curTier.label,
                         fontFamily = Newsreader,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.Bold,
                         color = tierColor,
                     )
                     Spacer(Modifier.height(4.dp))
@@ -243,8 +247,47 @@ fun ProfileScreen(
             }
         }
 
-        // Daily Net Gain/Loss Heatmap (diverging red <-> gray <-> green)
+        // Discipline Heatmap (starts Dec 2026, segregated into Seasons/Months, diverging red <-> gray <-> green)
         item {
+            val monthNames = remember {
+                listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+            }
+            val startMonth = if (currentYear == 2026) 12 else 1
+            val seasonMonths = remember(currentYear, startMonth) {
+                (startMonth..12).map { m ->
+                    val first = LocalDate.of(currentYear, m, 1)
+                    val daysInMonth = first.lengthOfMonth()
+                    val leadPad = first.dayOfWeek.value % 7 // Sun = 0 .. Sat = 6
+                    val cells = mutableListOf<LocalDate?>()
+                    repeat(leadPad) { cells.add(null) }
+                    for (d in 1..daysInMonth) cells.add(LocalDate.of(currentYear, m, d))
+                    while (cells.size % 7 != 0) cells.add(null)
+                    val weeks = cells.chunked(7)
+                    Triple(monthNames[m - 1], m, weeks)
+                }
+            }
+            val emptySquare = if (p.isDark) Color(0xFF32322E) else Color(0xFFE2E2DE)
+            val neutralSquare = if (p.isDark) Color(0xFF44443F) else Color(0xFFCFCFC9)
+            val settledCount = remember(yearSnapshots) {
+                yearSnapshots.count { it.dateStr >= "2026-12-01" }
+            }
+            val activeCount = remember(yearSnapshots, dailyNetMap) {
+                (yearSnapshots.filter { it.appOpened && it.dateStr >= "2026-12-01" }.map { it.dateStr } +
+                    dailyNetMap.keys.filter { it >= "2026-12-01" }).toSet().size
+            }
+
+            fun netGainColor(netDelta: Double): Color {
+                if (abs(netDelta) < 0.005) return neutralSquare
+                val intensity = (abs(netDelta) / 5.0).toFloat().coerceIn(0.18f, 1f)
+                return if (netDelta > 0) {
+                    val base = if (p.isDark) Color(0xFF2D4A36) else Color(0xFFBBF7D0)
+                    lerp(base, Color(0xFF22C55E), intensity)
+                } else {
+                    val base = if (p.isDark) Color(0xFF542B2D) else Color(0xFFFECACA)
+                    lerp(base, Color(0xFFEF4444), intensity)
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = p.surface,
@@ -255,15 +298,23 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        Text(
-                            text = "Daily net · $currentYear",
-                            fontFamily = HostGrotesk,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.textPrimary,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Discipline heatmap",
+                                fontFamily = HostGrotesk,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textPrimary,
+                            )
+                            Text(
+                                text = "$currentYear · $settledCount settled · $activeCount active",
+                                fontFamily = HostGrotesk,
+                                fontSize = 11.sp,
+                                color = p.textMuted,
+                            )
+                        }
                         selectedHeatmapDate?.let { ds ->
                             val dVal = dailyNetMap[ds] ?: 0.0
                             val sign = if (dVal > 0) "+" else ""
@@ -271,6 +322,7 @@ fun ProfileScreen(
                                 text = "${ds.takeLast(5)} · $sign${LocalRatingEngine.stripTrailingZeros(dVal)}",
                                 fontFamily = HostGrotesk,
                                 fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = when {
                                     dVal > 0 -> p.positive
                                     dVal < 0 -> p.accent
@@ -280,55 +332,67 @@ fun ProfileScreen(
                         }
                     }
 
-                    val start = LocalDate.of(currentYear, 1, 1)
-                    val today = CherryCalendar.todayLocal()
-                    val end = if (today.year == currentYear) today else LocalDate.of(currentYear, 12, 31)
-                    val weeks = remember(start, end) {
-                        val cols = mutableListOf<List<LocalDate>>()
-                        var d = start
-                        var col = mutableListOf<LocalDate>()
-                        while (!d.isAfter(end)) {
-                            col.add(d)
-                            if (col.size == 7) {
-                                cols.add(col)
-                                col = mutableListOf()
-                            }
-                            d = d.plusDays(1)
-                        }
-                        if (col.isNotEmpty()) cols.add(col)
-                        cols
-                    }
-
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (p.isDark) Color(0xFF232320) else Color(0xFFF2F1EC))
+                            .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                            .padding(12.dp),
                     ) {
-                        weeks.forEach { col ->
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                col.forEach { day ->
-                                    val ds = CherryCalendar.formatDate(day)
-                                    val net = dailyNetMap[ds]
-                                    val hasData = net != null || ds in settledDates
-                                    val color = when {
-                                        !hasData -> p.surfaceElevated
-                                        (net ?: 0.0) > 0.01 -> {
-                                            val alpha = (0.30f + (abs(net ?: 0.0).toFloat() / 6f).coerceAtMost(0.65f))
-                                            p.positive.copy(alpha = alpha)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            seasonMonths.forEach { (monthLabel, _, weeks) ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        weeks.forEach { week ->
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                week.forEach { day ->
+                                                    if (day == null) {
+                                                        Box(modifier = Modifier.size(13.dp))
+                                                    } else {
+                                                        val ds = CherryCalendar.formatDate(day)
+                                                        val net = dailyNetMap[ds]
+                                                        val hasData = net != null || ds in settledDates
+                                                        val cellColor = if (hasData) {
+                                                            netGainColor(net ?: 0.0)
+                                                        } else {
+                                                            emptySquare
+                                                        }
+                                                        val isSelected = selectedHeatmapDate == ds
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(13.dp)
+                                                                .clip(RoundedCornerShape(3.dp))
+                                                                .background(cellColor)
+                                                                .then(
+                                                                    if (isSelected) {
+                                                                        Modifier.border(1.dp, p.textPrimary, RoundedCornerShape(3.dp))
+                                                                    } else {
+                                                                        Modifier
+                                                                    }
+                                                                )
+                                                                .clickable { selectedHeatmapDate = ds },
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
-                                        (net ?: 0.0) < -0.01 -> {
-                                            val alpha = (0.30f + (abs(net ?: 0.0).toFloat() / 6f).coerceAtMost(0.65f))
-                                            p.accent.copy(alpha = alpha)
-                                        }
-                                        else -> Color(0xFF52525B).copy(alpha = 0.5f)
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(11.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(color)
-                                            .clickable { selectedHeatmapDate = ds },
+                                    Text(
+                                        text = monthLabel,
+                                        fontFamily = HostGrotesk,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = p.textMuted,
                                     )
                                 }
                             }

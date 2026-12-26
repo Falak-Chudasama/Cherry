@@ -1,5 +1,6 @@
 package com.cherry.app.ui.theme
 
+import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -7,13 +8,18 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.cherry.app.R
 
 val HostGrotesk = FontFamily(
@@ -23,10 +29,28 @@ val HostGrotesk = FontFamily(
     Font(R.font.host_grotesk_bold, FontWeight.Bold),
 )
 
+@OptIn(ExperimentalTextApi::class)
 val Newsreader = FontFamily(
-    Font(R.font.newsreader_variable, FontWeight.Normal),
-    Font(R.font.newsreader_variable, FontWeight.Medium),
-    Font(R.font.newsreader_variable, FontWeight.SemiBold),
+    Font(
+        R.font.newsreader_variable,
+        FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+    ),
+    Font(
+        R.font.newsreader_variable,
+        FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+    ),
+    Font(
+        R.font.newsreader_variable,
+        FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+    ),
+    Font(
+        R.font.newsreader_variable,
+        FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+    ),
 )
 
 val CherryAccent = Color(0xFFFF5252)
@@ -124,9 +148,21 @@ private val CherryTypography = Typography(
 @Composable
 fun CherryTheme(
     darkTheme: Boolean = true,
+    updateSystemBars: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val palette = if (darkTheme) DarkPalette else LightPalette
+    if (updateSystemBars) {
+        val view = LocalView.current
+        if (!view.isInEditMode) {
+            SideEffect {
+                val window = (view.context as? Activity)?.window ?: return@SideEffect
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
     val colorScheme = if (darkTheme) {
         darkColorScheme(
             primary = palette.accent,

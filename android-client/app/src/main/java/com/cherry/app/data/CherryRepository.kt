@@ -3,6 +3,7 @@ package com.cherry.app.data
 import android.content.Context
 import com.cherry.app.data.local.AppOpenEntity
 import com.cherry.app.data.local.CherryDatabase
+import com.cherry.app.data.local.DailySnapshotEntity
 import com.cherry.app.data.local.JsonCodecs
 import com.cherry.app.data.local.JsonCodecs.boolVal
 import com.cherry.app.data.local.JsonCodecs.dbl
@@ -42,7 +43,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 sealed class TaskUpdateResult {
-    data object Ok : TaskUpdateResult()
+    data class Ok(val emittedRatingFeedback: Boolean = false) : TaskUpdateResult()
     data class Blocked(val reason: String) : TaskUpdateResult()
 }
 
@@ -265,7 +266,7 @@ class CherryRepository(
         val isRoutine = existing.tier.equals("Routine", ignoreCase = true)
         val curStatus = LocalRatingEngine.getEffectiveStatus(existing, effectiveDate)
 
-        if (curStatus == newStatus) return TaskUpdateResult.Ok
+        if (curStatus == newStatus) return TaskUpdateResult.Ok(emittedRatingFeedback = false)
 
         // Done-lock: prevent farming points by cycling Done -> Not started -> Done
         if (curStatus == "Done" && newStatus != "Done") {
@@ -289,6 +290,7 @@ class CherryRepository(
         }
 
         val nowIso = JsonCodecs.nowUtcIso()
+        var emittedFeedback = false
         if (isRoutine) {
             val nextMap = JsonCodecs.decodeStatusMap(existing.dailyStatusesJson).toMutableMap()
             nextMap[effectiveDate] = newStatus
@@ -298,7 +300,8 @@ class CherryRepository(
                 updatedAt = nowIso,
             )
             db.taskDao().upsert(updated)
-            ratingEngine.syncDailyRoutineBonus(effectiveDate)
+            val bonusEvent = ratingEngine.syncDailyRoutineBonus(effectiveDate)
+            emittedFeedback = bonusEvent != null && kotlin.math.abs(bonusEvent.delta) > 0.001
             enqueueOp(
                 entity = "task",
                 recordId = taskId,
@@ -317,7 +320,8 @@ class CherryRepository(
             db.taskDao().upsert(updated)
 
             if (newStatus == "Done") {
-                ratingEngine.applyTaskCompleted(updated, todayStr)
+                val gainEvent = ratingEngine.applyTaskCompleted(updated, todayStr)
+                emittedFeedback = gainEvent != null && kotlin.math.abs(gainEvent.delta) > 0.001
             }
 
             enqueueOp(
@@ -331,7 +335,7 @@ class CherryRepository(
             )
         }
         refreshWidgets()
-        return TaskUpdateResult.Ok
+        return TaskUpdateResult.Ok(emittedRatingFeedback = emittedFeedback)
     }
 
     suspend fun updateTask(
@@ -389,7 +393,7 @@ class CherryRepository(
             editedAtIso = nowIso,
         )
         refreshWidgets()
-        return TaskUpdateResult.Ok
+        return TaskUpdateResult.Ok()
     }
 
     suspend fun toggleSubtask(taskId: String, subtaskId: String) {
@@ -426,8 +430,12 @@ class CherryRepository(
     }
 
     suspend fun deleteTask(taskId: String) {
+        val existing = db.taskDao().getById(taskId)
         val nowIso = JsonCodecs.nowUtcIso()
         db.taskDao().softDelete(taskId, nowIso, nowIso)
+        if (existing?.tier?.equals("Routine", ignoreCase = true) == true) {
+            ratingEngine.syncDailyRoutineBonus(CherryCalendar.formatDate(CherryCalendar.todayLocal()))
+        }
         enqueueOp(
             entity = "task",
             recordId = taskId,
@@ -730,6 +738,22 @@ class CherryRepository(
         db.reminderDao().deleteById(reminderId)
     }
 
+    /**
+     * Reminders are temporary and scoped to the current Quarter/Surplus Period.
+     * Any reminder scheduled before the current period's start (00:00 local time)
+     * is canceled and deleted automatically when the period changes.
+     */
+    suspend fun purgeExpiredPeriodReminders(today: LocalDate = CherryCalendar.todayLocal()) {
+        val (_, currentPid) = CherryCalendar.getPeriodForDay(today)
+        val meta = CherryCalendar.parsePeriodMeta(currentPid)
+        val cutoffMs = meta.startDate.atStartOfDay(CherryCalendar.ZONE).toInstant().toEpochMilli()
+        val stale = db.reminderDao().getBefore(cutoffMs)
+        stale.forEach { ReminderScheduler.cancel(context, it.reminderId) }
+        if (stale.isNotEmpty()) {
+            db.reminderDao().deleteBefore(cutoffMs)
+        }
+    }
+
     private fun defaultFallbackReminderMs(): Long {
         val zdt = java.time.ZonedDateTime.now(ReminderParser.ZONE).plusHours(1)
         val roundedMin = if (zdt.minute == 0) 0 else if (zdt.minute <= 30) 30 else 60
@@ -956,7 +980,7 @@ class CherryRepository(
             )
         }
 
-        // 8. Morning settlement events
+        // 8. Morning settlement events + synced heatmap history (events & snapshots)
         (snapshot["morning_settlement"] as? JsonObject)?.let { ms ->
             val events = (ms["events"] as? JsonArray)?.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
@@ -981,6 +1005,54 @@ class CherryRepository(
                 )
             } ?: emptyList()
             if (events.isNotEmpty()) db.ratingEventDao().upsertAll(events)
+        }
+
+        (snapshot["rating_events"] as? JsonArray)?.let { arr ->
+            val events = arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = obj.str("event_id") ?: return@mapNotNull null
+                RatingEventEntity(
+                    eventId = id,
+                    dateStr = obj.str("date_str").orEmpty(),
+                    periodId = obj.str("period_id").orEmpty(),
+                    seasonId = obj.str("season_id").orEmpty(),
+                    eventType = obj.str("event_type").orEmpty(),
+                    delta = obj.dbl("delta") ?: 0.0,
+                    percentDelta = obj.dbl("percent_delta") ?: 0.0,
+                    ratingBefore = obj.dbl("rating_before") ?: 0.0,
+                    ratingAfter = obj.dbl("rating_after") ?: 0.0,
+                    tierBefore = obj.str("tier_before").orEmpty(),
+                    tierAfter = obj.str("tier_after").orEmpty(),
+                    sourceId = obj.str("source_id"),
+                    description = obj.str("description").orEmpty(),
+                    isOvernightSettlement = obj.boolVal("is_overnight_settlement") ?: false,
+                    acknowledgedAt = obj.str("acknowledged_at"),
+                    createdAt = obj.str("created_at").orEmpty(),
+                )
+            }
+            if (events.isNotEmpty()) db.ratingEventDao().upsertAll(events)
+        }
+
+        (snapshot["daily_snapshots"] as? JsonArray)?.let { arr ->
+            arr.forEach { el ->
+                val obj = el as? JsonObject ?: return@forEach
+                val ds = obj.str("date_str") ?: return@forEach
+                db.dailySnapshotDao().upsert(
+                    DailySnapshotEntity(
+                        dateStr = ds,
+                        periodId = obj.str("period_id").orEmpty(),
+                        seasonId = obj.str("season_id").orEmpty(),
+                        startRating = obj.dbl("start_rating") ?: 0.0,
+                        endRating = obj.dbl("end_rating") ?: 0.0,
+                        endPercent = obj.dbl("end_percent") ?: 0.0,
+                        endTier = obj.str("end_tier").orEmpty(),
+                        scaleMax = obj.dbl("scale_max") ?: RatingConstants.SCALE_MAX,
+                        appOpened = obj.boolVal("app_opened") ?: false,
+                        isBadDay = obj.boolVal("is_bad_day") ?: false,
+                        eventsCount = obj.intVal("events_count") ?: 0,
+                    )
+                )
+            }
         }
 
         // 9. App opens

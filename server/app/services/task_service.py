@@ -421,7 +421,9 @@ class TaskService:
             return None
 
         task = TaskModel(**task_doc)
-        was_done = (task.status == "Done")
+        is_routine = "routine" in (task.tier or "").lower()
+        today_str = cal.format_date(cal.today_local())
+        was_done = get_task_status_for_date(task, today_str) == "Done" if is_routine else (task.status == "Done")
         if enforce_done_lock and was_done and not is_completed:
             raise ValueError(
                 f"'{task.title}' is already Done and its subtasks cannot be unchecked."
@@ -437,7 +439,7 @@ class TaskService:
         any_done = any(st.is_completed for st in task.subtasks if not st.deleted_at)
         all_done = all(st.is_completed for st in task.subtasks if not st.deleted_at) if task.subtasks else False
 
-        next_status = task.status
+        next_status = get_task_status_for_date(task, today_str) if is_routine else task.status
         if all_done and task.subtasks:
             next_status = "Done"
         elif any_done:
@@ -451,20 +453,30 @@ class TaskService:
             enforce_date_lock=enforce_date_lock,
             enforce_must_first=enforce_must_first,
             enforce_done_lock=enforce_done_lock,
+            date_str=today_str,
         )
 
-        task.status = next_status
-        task.completed_at = now if next_status == "Done" else None
+        if is_routine:
+            task.daily_statuses = dict(task.daily_statuses or {})
+            task.daily_statuses[today_str] = next_status
+            task.field_timestamps[f"daily_statuses:{today_str}"] = now
+        else:
+            task.status = next_status
+            task.field_timestamps["status"] = now
+            task.completed_at = now if next_status == "Done" else None
+            task.field_timestamps["completed_at"] = now
+        if is_routine and next_status == "Done":
+            task.completed_at = now
+            task.field_timestamps["completed_at"] = now
         task.updated_at = now
         task.field_timestamps["subtasks"] = now
-        task.field_timestamps["status"] = now
-        task.field_timestamps["completed_at"] = now
 
         await self.db.tasks.replace_one({"task_id": task_id}, task.model_dump())
         await rating_service.apply_task_status_change(
             task,
             was_done=was_done,
-            is_done=(task.status == "Done"),
+            is_done=(next_status == "Done"),
+            date_str=today_str,
         )
         return task
 
