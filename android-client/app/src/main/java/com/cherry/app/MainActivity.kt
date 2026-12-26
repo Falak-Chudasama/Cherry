@@ -116,6 +116,7 @@ class MainActivity : FragmentActivity() {
     private val lockStatusText = mutableStateOf<String?>(null)
     private val needsBiometricEnroll = mutableStateOf(false)
     private var isPromptShowing = false
+    private var userDismissedPrompt = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,7 +141,10 @@ class MainActivity : FragmentActivity() {
                     CherryLockScreen(
                         statusMessage = statusMsg,
                         needsEnroll = enrollRequired,
-                        onUnlockClick = { requestFingerprintUnlock(force = true) },
+                        onUnlockClick = {
+                            userDismissedPrompt = false
+                            requestFingerprintUnlock(force = true)
+                        },
                         onOpenEnroll = { openBiometricSettings() },
                         onExitClick = { finish() },
                     )
@@ -151,7 +155,18 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!isUnlocked.value) {
+        if (!isUnlocked.value && !userDismissedPrompt) {
+            window.decorView.post {
+                if (!isUnlocked.value && !isPromptShowing && !userDismissedPrompt) {
+                    requestFingerprintUnlock(force = false)
+                }
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isUnlocked.value && !isPromptShowing && !userDismissedPrompt) {
             requestFingerprintUnlock(force = false)
         }
     }
@@ -162,6 +177,7 @@ class MainActivity : FragmentActivity() {
             isUnlocked.value = false
             lockStatusText.value = null
             isPromptShowing = false
+            userDismissedPrompt = false
         }
     }
 
@@ -198,9 +214,9 @@ class MainActivity : FragmentActivity() {
                 val strongState = bm.canAuthenticate(BIOMETRIC_STRONG)
                 needsBiometricEnroll.value = strongState == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
                 lockStatusText.value = if (needsBiometricEnroll.value) {
-                    "Enroll a fingerprint in Settings to unlock Cherry."
+                    "Enroll a fingerprint in Settings to continue"
                 } else {
-                    "Biometric hardware unavailable on this device."
+                    "Biometric hardware unavailable"
                 }
                 return
             }
@@ -215,6 +231,7 @@ class MainActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     isPromptShowing = false
+                    userDismissedPrompt = false
                     lockStatusText.value = null
                     isUnlocked.value = true
                     requestNotificationPermissionIfNeeded()
@@ -222,11 +239,14 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     isPromptShowing = false
-                    lockStatusText.value = when (errorCode) {
-                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
-                        BiometricPrompt.ERROR_USER_CANCELED,
-                        -> "Fingerprint required"
-                        else -> errString.toString()
+                    if (
+                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                        errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                    ) {
+                        userDismissedPrompt = true
+                        lockStatusText.value = "Fingerprint required"
+                    } else if (errorCode != BiometricPrompt.ERROR_CANCELED) {
+                        lockStatusText.value = errString.toString()
                     }
                 }
 
@@ -237,15 +257,17 @@ class MainActivity : FragmentActivity() {
         )
 
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Cherry")
-            .setSubtitle("Use your fingerprint to continue")
+            .setTitle("Cherry")
+            .setSubtitle("Touch fingerprint sensor to unlock")
             .setAllowedAuthenticators(authenticators)
-            .setNegativeButtonText("Close")
+            .setNegativeButtonText("Cancel")
             .build()
 
         isPromptShowing = true
         lockStatusText.value = null
-        prompt.authenticate(info)
+        runCatching { prompt.authenticate(info) }.onFailure {
+            isPromptShowing = false
+        }
     }
 }
 
@@ -258,105 +280,95 @@ private fun CherryLockScreen(
     onExitClick: () -> Unit,
 ) {
     val p = LocalCherryPalette.current
+    // Full-bleed plain rose canvas in light mode; deep velvet cherry-obsidian in dark mode.
+    val canvasBg = if (p.isDark) Color(0xFF171112) else Color(0xFFFFD2D2)
+    val wordmarkInk = if (p.isDark) Color(0xFFF6ECEC) else Color(0xFF1E1111)
+    val subtleInk = if (p.isDark) Color(0xFFB5A4A4) else Color(0xFF6B3F3F)
+    val fpTint = if (p.isDark) Color(0xFFFF6B6B) else Color(0xFFB91C1C)
+    val actionSurface = if (p.isDark) Color(0x18FFFFFF) else Color(0x1A1E1111)
+    val actionBorder = if (p.isDark) Color(0x28FFFFFF) else Color(0x261E1111)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(p.bg)
+            .background(canvasBg)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+            .windowInsetsPadding(WindowInsets.navigationBars),
     ) {
+        // Center brand mark — real transparent cherry SVG directly on full-bleed canvas
         Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFFFFD2D2)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_cherry_logo),
-                    contentDescription = "Cherry logo",
-                    modifier = Modifier.size(46.dp),
-                    contentScale = ContentScale.Fit,
-                )
-            }
+            Image(
+                painter = painterResource(R.drawable.ic_cherry_logo),
+                contentDescription = "Cherry",
+                modifier = Modifier.size(92.dp),
+                contentScale = ContentScale.Fit,
+            )
             Text(
                 text = "Cherry",
                 fontFamily = Newsreader,
-                fontSize = 28.sp,
+                fontSize = 34.sp,
                 fontWeight = FontWeight.Medium,
-                color = p.textPrimary,
+                color = wordmarkInk,
+                letterSpacing = (-0.5).sp,
             )
-            Icon(
-                imageVector = Icons.Rounded.Fingerprint,
-                contentDescription = "Fingerprint lock",
-                tint = p.accent,
-                modifier = Modifier.size(24.dp),
-            )
-            if (statusMessage != null) {
-                Text(
-                    text = statusMessage,
-                    fontFamily = HostGrotesk,
-                    fontSize = 13.sp,
-                    color = p.textSecondary,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (needsEnroll) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.accent)
-                            .clickable(onClick = onOpenEnroll)
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = "Open Settings",
-                            fontFamily = HostGrotesk,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.accent)
-                            .clickable(onClick = onUnlockClick)
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = "Unlock",
-                            fontFamily = HostGrotesk,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.surface)
-                        .border(1.dp, p.borderStrong, RoundedCornerShape(10.dp))
-                        .clickable(onClick = onExitClick)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                ) {
+        }
+
+        // Bottom retry controls — only shown if prompt was dismissed or fingerprint unavailable
+        if (statusMessage != null || needsEnroll) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 44.dp, start = 24.dp, end = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (statusMessage != null) {
                     Text(
-                        text = "Close",
+                        text = statusMessage,
+                        fontFamily = HostGrotesk,
+                        fontSize = 12.5.sp,
+                        color = subtleInk,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(actionSurface)
+                        .border(1.dp, actionBorder, RoundedCornerShape(50))
+                        .clickable(onClick = if (needsEnroll) onOpenEnroll else onUnlockClick)
+                        .padding(horizontal = 20.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = null,
+                        tint = fpTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (needsEnroll) "Open Settings" else "Tap to unlock",
                         fontFamily = HostGrotesk,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = p.textSecondary,
+                        color = wordmarkInk,
                     )
                 }
+                Text(
+                    text = "Close",
+                    fontFamily = HostGrotesk,
+                    fontSize = 12.5.sp,
+                    color = subtleInk,
+                    modifier = Modifier
+                        .clickable(onClick = onExitClick)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
             }
         }
     }
