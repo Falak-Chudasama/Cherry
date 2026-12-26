@@ -374,5 +374,19 @@ async def test_sync_multi_quarter_jp_notes_settings_and_http(monkeypatch):
 
     q_future = await db_manager.db.quarters.find_one({"quarter_id": "2027-01-Q1"})
     assert q_future is not None
-    assert q_future["notes"] == "Plan Q1 ahead"
     assert q_future["summary_notes"] == "Clean start"
+    assert [i["text"] for i in q_future["insight_items"]] == ["Start early"]
+
+    # Notes are persistent globally across current period, surplus, and future quarters
+    global_notes = await db_manager.db.global_notes.find_one({"notes_id": "global"})
+    assert global_notes is not None
+    assert global_notes["notes"] == "Plan Q1 ahead"
+    assert [n["text"] for n in global_notes["notice_items"]] == ["No distractions"]
+
+    periods_by_id = {p["period_id"]: p for p in snap["periods"]}
+    assert [n["text"] for n in periods_by_id["2026-12-Q4"]["notice_items"]] == ["No distractions"]
+    assert [n["text"] for n in periods_by_id["2026-12-SURPLUS"]["notice_items"]] == ["No distractions"]
+    assert periods_by_id["2026-12-Q4"]["summary_notes"] == ""
+    assert periods_by_id["2026-12-Q4"]["insight_items"] == []
+    assert periods_by_id["2026-12-SURPLUS"]["summary_notes"] == ""
+    assert periods_by_id["2026-12-SURPLUS"]["insight_items"] == []

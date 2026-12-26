@@ -387,10 +387,80 @@ async def test_settings_rating_and_summary_http_endpoints(monkeypatch):
         assert [n["text"] for n in r_notes.json()["notice_items"]] == ["Sleep before 11 PM"]
         assert [i["text"] for i in r_notes.json()["insight_items"]] == ["Mornings are highest output"]
 
+        # Notes persist across other Quarters & Surplus Periods, while Insights & Summary stay contained
+        r_surplus = await client.get("/api/calendar/period/2026-12-SURPLUS/summary")
+        assert r_surplus.status_code == 200
+        assert r_surplus.json()["notes"] == "Q4 field notes"
+        assert [n["text"] for n in r_surplus.json()["notice_items"]] == ["Sleep before 11 PM"]
+        assert r_surplus.json()["summary_notes"] == ""
+        assert r_surplus.json()["insight_items"] == []
+
+        r_next_q = await client.get("/api/calendar/period/2027-01-Q1/summary")
+        assert r_next_q.status_code == 200
+        assert [n["text"] for n in r_next_q.json()["notice_items"]] == ["Sleep before 11 PM"]
+        assert r_next_q.json()["summary_notes"] == ""
+        assert r_next_q.json()["insight_items"] == []
+
+        # Clearing notes in another period clears them everywhere without resurrecting old period data
+        r_clear = await client.put("/api/calendar/period/2027-01-Q1/notes", json={"notice_items": []})
+        assert r_clear.status_code == 200
+        r_q4_after = await client.get("/api/calendar/period/2026-12-Q4/summary")
+        assert r_q4_after.json()["notice_items"] == []
+        assert r_q4_after.json()["summary_notes"] == "Q4 review"
+        assert [i["text"] for i in r_q4_after.json()["insight_items"]] == ["Mornings are highest output"]
+
         r_hist = await client.get("/api/rating/history")
         assert r_hist.status_code == 200
         r_heat = await client.get("/api/rating/heatmap?year=2026")
         assert r_heat.status_code == 200
         for item in r_heat.json():
             assert "net_delta" in item and "period_delta" in item
+
+
+@pytest.mark.asyncio
+async def test_global_notes_migration_picks_latest_and_scopes_insights_summary():
+    from datetime import datetime
+    from app.core.database import db_manager
+
+    await calendar_service.ensure_period_exists("2026-12-Q3")
+    await calendar_service.ensure_period_exists("2026-12-Q4")
+    await calendar_service.ensure_period_exists("2026-12-SURPLUS")
+
+    await db_manager.db.quarters.update_one(
+        {"quarter_id": "2026-12-Q3"},
+        {
+            "$set": {
+                "notice_items": [{"id": "old", "text": "Old note", "created_at": "2026-12-15T10:00:00"}],
+                "insight_items": [{"id": "q3i", "text": "Q3 insight", "created_at": "2026-12-15T10:00:00"}],
+                "summary_notes": "Q3 summary",
+                "field_timestamps.notice_items": datetime(2026, 12, 15, 10, 0, 0),
+            }
+        },
+    )
+    await db_manager.db.quarters.update_one(
+        {"quarter_id": "2026-12-Q4"},
+        {
+            "$set": {
+                "notice_items": [{"id": "new", "text": "Active note", "created_at": "2026-12-25T15:20:00"}],
+                "insight_items": [{"id": "q4i", "text": "Q4 insight", "created_at": "2026-12-25T14:00:00"}],
+                "summary_notes": "Q4 summary",
+                "field_timestamps.notice_items": datetime(2026, 12, 25, 15, 20, 0),
+            }
+        },
+    )
+
+    q3 = await calendar_service.get_period_summary("2026-12-Q3")
+    q4 = await calendar_service.get_period_summary("2026-12-Q4")
+    sp = await calendar_service.get_period_summary("2026-12-SURPLUS")
+
+    assert [n["text"] for n in q3["notice_items"]] == ["Active note"]
+    assert [n["text"] for n in q4["notice_items"]] == ["Active note"]
+    assert [n["text"] for n in sp["notice_items"]] == ["Active note"]
+
+    assert [i["text"] for i in q3["insight_items"]] == ["Q3 insight"]
+    assert q3["summary_notes"] == "Q3 summary"
+    assert [i["text"] for i in q4["insight_items"]] == ["Q4 insight"]
+    assert q4["summary_notes"] == "Q4 summary"
+    assert sp["insight_items"] == []
+    assert sp["summary_notes"] == ""
 

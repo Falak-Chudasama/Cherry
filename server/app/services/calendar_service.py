@@ -265,9 +265,78 @@ class CalendarService:
         else:
             await self.ensure_quarter_exists(year, month, int(p_type[1]))
 
+    async def ensure_global_notes(self) -> Dict[str, Any]:
+        """
+        Return the persistent global Notes document (`notes` + `notice_items`).
+        Notes carry across all Quarters and Surplus Periods until explicitly changed.
+        Performs a one-time migration from the most recently updated existing period
+        so previously saved notes are preserved.
+        """
+        doc = await self.db.global_notes.find_one({"notes_id": "global"})
+        if doc:
+            return doc
+
+        def _naive_utc(value: Any) -> Optional[datetime]:
+            if not isinstance(value, datetime):
+                return None
+            return value.replace(tzinfo=None)
+
+        best_notices: List[Dict[str, Any]] = []
+        best_notices_ts: Optional[datetime] = None
+        best_notes = ""
+        best_notes_ts: Optional[datetime] = None
+
+        for col in (self.db.quarters, self.db.surplus_periods):
+            cursor = col.find(
+                {
+                    "$or": [
+                        {"notice_items.0": {"$exists": True}},
+                        {"notes": {"$nin": ["", None]}},
+                    ]
+                },
+                {"notice_items": 1, "notes": 1, "field_timestamps": 1, "created_at": 1},
+            )
+            async for p_doc in cursor:
+                fts = p_doc.get("field_timestamps") or {}
+                fallback_ts = _naive_utc(p_doc.get("created_at")) or datetime.min
+
+                items = p_doc.get("notice_items") or []
+                if items:
+                    ts = _naive_utc(fts.get("notice_items")) or fallback_ts
+                    if best_notices_ts is None or ts > best_notices_ts:
+                        best_notices_ts = ts
+                        best_notices = items
+
+                text = str(p_doc.get("notes") or "")
+                if text:
+                    ts = _naive_utc(fts.get("notes")) or fallback_ts
+                    if best_notes_ts is None or ts > best_notes_ts:
+                        best_notes_ts = ts
+                        best_notes = text
+
+        field_timestamps: Dict[str, datetime] = {}
+        if best_notices_ts and best_notices_ts != datetime.min:
+            field_timestamps["notice_items"] = best_notices_ts
+        if best_notes_ts and best_notes_ts != datetime.min:
+            field_timestamps["notes"] = best_notes_ts
+
+        seed_doc = {
+            "notes_id": "global",
+            "notes": best_notes,
+            "notice_items": best_notices,
+            "field_timestamps": field_timestamps,
+        }
+        await self.db.global_notes.update_one(
+            {"notes_id": "global"},
+            {"$setOnInsert": seed_doc},
+            upsert=True,
+        )
+        return await self.db.global_notes.find_one({"notes_id": "global"}) or seed_doc
+
     async def get_period_summary(self, period_id: str) -> Dict[str, Any]:
-        """Return full Quarter or Surplus summary metrics, JP/QK, rating, and notes."""
+        """Return Quarter/Surplus summary metrics, period-scoped insights/summary, and global persistent notes."""
         await self.ensure_period_exists(period_id)
+        global_notes = await self.ensure_global_notes()
         year, month, p_type = cal.parse_period_id(period_id)
         is_surplus = p_type == "SURPLUS"
 
@@ -346,9 +415,9 @@ class CalendarService:
             "tasks_missed": tasks_missed,
             "tasks_by_tier": by_tier,
             "bad_days_count": bad_days_count,
-            "notes": p_doc.get("notes", ""),
+            "notes": global_notes.get("notes", ""),
             "summary_notes": p_doc.get("summary_notes", ""),
-            "notice_items": p_doc.get("notice_items", []),
+            "notice_items": global_notes.get("notice_items", []),
             "insight_items": p_doc.get("insight_items", []),
         }
 
@@ -360,18 +429,23 @@ class CalendarService:
         notice_items: Optional[List[Dict[str, Any]]] = None,
         insight_items: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Update Quarter or Surplus notes (notice board), insights, and summary."""
+        """
+        Update persistent global Notes (`notes`, `notice_items`) across all periods,
+        and period-scoped Insights & Summary (`insight_items`, `summary_notes`) for this Quarter/Surplus only.
+        """
         await self.ensure_period_exists(period_id)
         _, _, p_type = cal.parse_period_id(period_id)
         now = datetime.utcnow()
-        updates: Dict[str, Any] = {}
+
+        global_updates: Dict[str, Any] = {}
+        period_updates: Dict[str, Any] = {}
+
         if notes is not None:
-            updates["notes"] = notes
-            updates["field_timestamps.notes"] = now
-        if summary_notes is not None:
-            updates["summary_notes"] = summary_notes
-            updates["field_timestamps.summary_notes"] = now
+            await self.ensure_global_notes()
+            global_updates["notes"] = notes
+            global_updates["field_timestamps.notes"] = now
         if notice_items is not None:
+            await self.ensure_global_notes()
             cleaned_notices = [
                 {
                     "id": str(item.get("id") or ""),
@@ -381,8 +455,12 @@ class CalendarService:
                 for item in notice_items
                 if str(item.get("text") or "").strip()
             ]
-            updates["notice_items"] = cleaned_notices
-            updates["field_timestamps.notice_items"] = now
+            global_updates["notice_items"] = cleaned_notices
+            global_updates["field_timestamps.notice_items"] = now
+
+        if summary_notes is not None:
+            period_updates["summary_notes"] = summary_notes
+            period_updates["field_timestamps.summary_notes"] = now
         if insight_items is not None:
             cleaned_insights = [
                 {
@@ -393,14 +471,21 @@ class CalendarService:
                 for item in insight_items
                 if str(item.get("text") or "").strip()
             ]
-            updates["insight_items"] = cleaned_insights
-            updates["field_timestamps.insight_items"] = now
+            period_updates["insight_items"] = cleaned_insights
+            period_updates["field_timestamps.insight_items"] = now
 
-        if updates:
+        if global_updates:
+            await self.db.global_notes.update_one(
+                {"notes_id": "global"},
+                {"$set": global_updates},
+                upsert=True,
+            )
+
+        if period_updates:
             if p_type == "SURPLUS":
-                await self.db.surplus_periods.update_one({"surplus_id": period_id}, {"$set": updates})
+                await self.db.surplus_periods.update_one({"surplus_id": period_id}, {"$set": period_updates})
             else:
-                await self.db.quarters.update_one({"quarter_id": period_id}, {"$set": updates})
+                await self.db.quarters.update_one({"quarter_id": period_id}, {"$set": period_updates})
 
         return await self.get_period_summary(period_id)
 

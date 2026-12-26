@@ -813,29 +813,60 @@ class SyncService:
         period_id = op.record_id
         _, _, p_type = cal.parse_period_id(period_id)
         await calendar_service.ensure_period_exists(period_id)
+        global_doc = await calendar_service.ensure_global_notes()
         col = self.db.surplus_periods if p_type == "SURPLUS" else self.db.quarters
         id_field = "surplus_id" if p_type == "SURPLUS" else "quarter_id"
         existing = await col.find_one({id_field: period_id}) or {}
 
-        updates: Dict[str, Any] = {}
-        for k in ("notes", "summary_notes"):
-            if k in op.fields and _is_lww_winner(existing, k, edited_at):
-                updates[k] = str(op.fields[k])
-                updates[f"field_timestamps.{k}"] = edited_at
-        for k in ("notice_items", "insight_items"):
-            if k in op.fields and isinstance(op.fields[k], list) and _is_lww_winner(existing, k, edited_at):
-                updates[k] = [
-                    {
-                        "id": str(item.get("id") or ""),
-                        "text": str(item.get("text") or "").strip(),
-                        "created_at": str(item.get("created_at") or edited_at.isoformat()),
-                    }
-                    for item in op.fields[k]
-                    if isinstance(item, dict) and str(item.get("text") or "").strip()
-                ]
-                updates[f"field_timestamps.{k}"] = edited_at
-        if updates:
-            await col.update_one({id_field: period_id}, {"$set": updates})
+        global_updates: Dict[str, Any] = {}
+        period_updates: Dict[str, Any] = {}
+
+        if "notes" in op.fields and _is_lww_winner(global_doc, "notes", edited_at):
+            global_updates["notes"] = str(op.fields["notes"])
+            global_updates["field_timestamps.notes"] = edited_at
+        if (
+            "notice_items" in op.fields
+            and isinstance(op.fields["notice_items"], list)
+            and _is_lww_winner(global_doc, "notice_items", edited_at)
+        ):
+            global_updates["notice_items"] = [
+                {
+                    "id": str(item.get("id") or ""),
+                    "text": str(item.get("text") or "").strip(),
+                    "created_at": str(item.get("created_at") or edited_at.isoformat()),
+                }
+                for item in op.fields["notice_items"]
+                if isinstance(item, dict) and str(item.get("text") or "").strip()
+            ]
+            global_updates["field_timestamps.notice_items"] = edited_at
+
+        if "summary_notes" in op.fields and _is_lww_winner(existing, "summary_notes", edited_at):
+            period_updates["summary_notes"] = str(op.fields["summary_notes"])
+            period_updates["field_timestamps.summary_notes"] = edited_at
+        if (
+            "insight_items" in op.fields
+            and isinstance(op.fields["insight_items"], list)
+            and _is_lww_winner(existing, "insight_items", edited_at)
+        ):
+            period_updates["insight_items"] = [
+                {
+                    "id": str(item.get("id") or ""),
+                    "text": str(item.get("text") or "").strip(),
+                    "created_at": str(item.get("created_at") or edited_at.isoformat()),
+                }
+                for item in op.fields["insight_items"]
+                if isinstance(item, dict) and str(item.get("text") or "").strip()
+            ]
+            period_updates["field_timestamps.insight_items"] = edited_at
+
+        if global_updates:
+            await self.db.global_notes.update_one(
+                {"notes_id": "global"},
+                {"$set": global_updates},
+                upsert=True,
+            )
+        if period_updates:
+            await col.update_one({id_field: period_id}, {"$set": period_updates})
         return "applied", None
 
     async def _apply_settings(self, op: SyncOperation) -> tuple[str, Optional[str]]:
