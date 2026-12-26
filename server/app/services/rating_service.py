@@ -25,7 +25,7 @@ Rules (initial scale 0-100, starting at 60 = Soldier):
 """
 import uuid
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any, Tuple
 from app.core.database import get_db
 from app.core.config import settings as app_config
@@ -195,6 +195,28 @@ def get_task_scheduled_dates(task: TaskModel) -> List[date]:
 def get_task_last_scheduled_date(task: TaskModel) -> Optional[date]:
     dates = get_task_scheduled_dates(task)
     return dates[-1] if dates else None
+
+
+def get_task_status_for_date(task: TaskModel, date_str: str) -> str:
+    """
+    Resolve a task's effective Kanban status for a specific YYYY-MM-DD calendar date.
+    Routine tasks reset to 'Not started' every day they are scheduled for, tracked per-day
+    in `daily_statuses`. Falls back to `completed_at` local date only for legacy records.
+    """
+    tier_l = (task.tier or "").lower()
+    if "routine" not in tier_l:
+        return task.status
+    ds_map = task.daily_statuses or {}
+    if date_str in ds_map:
+        return ds_map[date_str]
+    # Legacy fallback: before daily_statuses existed, a Routine marked Done had scalar status + completed_at
+    if task.status == "Done" and task.completed_at is not None and not ds_map:
+        ca = task.completed_at
+        if isinstance(ca, datetime):
+            aware = ca if ca.tzinfo is not None else ca.replace(tzinfo=timezone.utc)
+            if cal.format_date(aware.astimezone(cal.get_timezone()).date()) == date_str:
+                return "Done"
+    return "Not started"
 
 
 class RatingService:
@@ -425,7 +447,7 @@ class RatingService:
             t = TaskModel(**t_doc)
             if d in get_task_scheduled_dates(t):
                 routine_total += 1
-                if t.status == "Done":
+                if get_task_status_for_date(t, date_str) == "Done":
                     routine_done += 1
 
         o_cursor = self.db.routine_occurrences.find({"date_str": date_str, "deleted_at": None})
@@ -588,7 +610,7 @@ class RatingService:
             if "routine" in tier_l:
                 if target_d in scheduled:
                     routine_total += 1
-                    if t.status != "Done":
+                    if get_task_status_for_date(t, target_str) != "Done":
                         routine_missed += 1
             else:
                 if t.status != "Done" and t.settled_missed_on is None:

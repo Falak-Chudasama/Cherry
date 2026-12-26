@@ -1,0 +1,862 @@
+package com.cherry.app
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.CalendarViewWeek
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.cherry.app.data.TaskUpdateResult
+import com.cherry.app.data.local.TaskEntity
+import com.cherry.app.domain.CherryCalendar
+import com.cherry.app.domain.HudFeedbackEvent
+import com.cherry.app.domain.Tier
+import com.cherry.app.media.TemperamentSfx
+import com.cherry.app.media.UiSfx
+import com.cherry.app.ui.components.MorningSettlementCard
+import com.cherry.app.ui.components.TemperamentHudOverlay
+import com.cherry.app.ui.components.TierAvatar
+import com.cherry.app.ui.screens.JpViolationModal
+import com.cherry.app.ui.screens.ProfileScreen
+import com.cherry.app.ui.screens.QuarterScreen
+import com.cherry.app.ui.screens.RemindersScreen
+import com.cherry.app.ui.screens.SettingsModal
+import com.cherry.app.ui.screens.TaskSheetModal
+import com.cherry.app.ui.screens.TodayScreen
+import com.cherry.app.ui.theme.CherryTheme
+import com.cherry.app.ui.theme.HostGrotesk
+import com.cherry.app.ui.theme.LocalCherryPalette
+import com.cherry.app.ui.theme.Newsreader
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class MainTab(val label: String, val icon: ImageVector) {
+    TODAY("Today", Icons.Rounded.CheckCircleOutline),
+    QUARTER("Quarter", Icons.Rounded.CalendarViewWeek),
+    REMINDERS("Reminders", Icons.Rounded.Alarm),
+    PROFILE("Profile", Icons.Rounded.PersonOutline),
+}
+
+class MainActivity : FragmentActivity() {
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* handled gracefully */ }
+
+    private val isUnlocked = mutableStateOf(false)
+    private val lockStatusText = mutableStateOf<String?>(null)
+    private val needsBiometricEnroll = mutableStateOf(false)
+    private var isPromptShowing = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val graph = (application as CherryApp).graph
+        val initialNav = intent?.getStringExtra("navigate_to")
+
+        setContent {
+            val isDark by graph.prefs.isDarkMode.collectAsState()
+            val unlocked by isUnlocked
+            val statusMsg by lockStatusText
+            val enrollRequired by needsBiometricEnroll
+
+            CherryTheme(darkTheme = isDark) {
+                if (unlocked) {
+                    CherryMainShell(
+                        graph = graph,
+                        initialRoute = initialNav,
+                    )
+                } else {
+                    CherryLockScreen(
+                        statusMessage = statusMsg,
+                        needsEnroll = enrollRequired,
+                        onUnlockClick = { requestFingerprintUnlock(force = true) },
+                        onOpenEnroll = { openBiometricSettings() },
+                        onExitClick = { finish() },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isUnlocked.value) {
+            requestFingerprintUnlock(force = false)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            isUnlocked.value = false
+            lockStatusText.value = null
+            isPromptShowing = false
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun openBiometricSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_BIOMETRIC_ENROLL).apply {
+                putExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED, BIOMETRIC_STRONG)
+            }
+        } else {
+            Intent(Settings.ACTION_SECURITY_SETTINGS)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun requestFingerprintUnlock(force: Boolean) {
+        if (isUnlocked.value || isPromptShowing) return
+        val bm = BiometricManager.from(this)
+        val authenticators = when {
+            bm.canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS -> BIOMETRIC_STRONG
+            bm.canAuthenticate(BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS -> BIOMETRIC_WEAK
+            else -> {
+                val strongState = bm.canAuthenticate(BIOMETRIC_STRONG)
+                needsBiometricEnroll.value = strongState == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+                lockStatusText.value = if (needsBiometricEnroll.value) {
+                    "Enroll a fingerprint in Settings to unlock Cherry."
+                } else {
+                    "Biometric hardware unavailable on this device."
+                }
+                return
+            }
+        }
+        needsBiometricEnroll.value = false
+        if (!force && lockStatusText.value != null) return
+
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isPromptShowing = false
+                    lockStatusText.value = null
+                    isUnlocked.value = true
+                    requestNotificationPermissionIfNeeded()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    isPromptShowing = false
+                    lockStatusText.value = when (errorCode) {
+                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                        BiometricPrompt.ERROR_USER_CANCELED,
+                        -> "Fingerprint required"
+                        else -> errString.toString()
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    // System prompt stays open and lets user retry.
+                }
+            },
+        )
+
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Cherry")
+            .setSubtitle("Use your fingerprint to continue")
+            .setAllowedAuthenticators(authenticators)
+            .setNegativeButtonText("Close")
+            .build()
+
+        isPromptShowing = true
+        lockStatusText.value = null
+        prompt.authenticate(info)
+    }
+}
+
+@Composable
+private fun CherryLockScreen(
+    statusMessage: String?,
+    needsEnroll: Boolean,
+    onUnlockClick: () -> Unit,
+    onOpenEnroll: () -> Unit,
+    onExitClick: () -> Unit,
+) {
+    val p = LocalCherryPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.bg)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(p.surface)
+                    .border(1.dp, p.borderStrong, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Fingerprint,
+                    contentDescription = "Fingerprint lock",
+                    tint = p.accent,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            Text(
+                text = "Cherry",
+                fontFamily = Newsreader,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Medium,
+                color = p.textPrimary,
+            )
+            if (statusMessage != null) {
+                Text(
+                    text = statusMessage,
+                    fontFamily = HostGrotesk,
+                    fontSize = 13.sp,
+                    color = p.textSecondary,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (needsEnroll) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.accent)
+                            .clickable(onClick = onOpenEnroll)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = "Open Settings",
+                            fontFamily = HostGrotesk,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.accent)
+                            .clickable(onClick = onUnlockClick)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = "Unlock",
+                            fontFamily = HostGrotesk,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.surface)
+                        .border(1.dp, p.borderStrong, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onExitClick)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = "Close",
+                        fontFamily = HostGrotesk,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CherryMainShell(
+    graph: CherryGraph,
+    initialRoute: String?,
+) {
+    val p = LocalCherryPalette.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val today = remember { CherryCalendar.todayLocal() }
+    val currentPid = remember { CherryCalendar.getPeriodForDay(today).second }
+    val currentYear = remember { today.year.coerceAtLeast(2026) }
+
+    var activeTab by remember {
+        mutableStateOf(
+            when (initialRoute) {
+                "reminders" -> MainTab.REMINDERS
+                "quarter" -> MainTab.QUARTER
+                "profile" -> MainTab.PROFILE
+                else -> MainTab.TODAY
+            }
+        )
+    }
+    var quarterPeriodId by remember { mutableStateOf(currentPid) }
+
+    val profile by graph.db.profileDao().observeProfile().collectAsState(initial = null)
+    val currentPeriod by graph.db.periodDao().observeById(currentPid).collectAsState(initial = null)
+    val currentTasks by graph.db.taskDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val currentJp by graph.db.jpDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val currentViolations by graph.db.violationDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+
+    val quarterPeriod by graph.db.periodDao().observeById(quarterPeriodId).collectAsState(initial = null)
+    val quarterTasks by graph.db.taskDao().observeByPeriod(quarterPeriodId).collectAsState(initial = emptyList())
+    val quarterJp by graph.db.jpDao().observeByPeriod(quarterPeriodId).collectAsState(initial = emptyList())
+    val quarterViolations by graph.db.violationDao().observeByPeriod(quarterPeriodId).collectAsState(initial = emptyList())
+
+    val closedPeriods by graph.db.periodDao().observeClosedPeriods().collectAsState(initial = emptyList())
+    val recentEvents by graph.db.ratingEventDao().observeRecent(60).collectAsState(initial = emptyList())
+    val yearEvents by graph.db.ratingEventDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
+    val yearSnapshots by graph.db.dailySnapshotDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
+    val pendingSettlement by graph.db.ratingEventDao().observePendingSettlement().collectAsState(initial = emptyList())
+
+    val rules by graph.db.ruleDao().observeActive().collectAsState(initial = emptyList())
+    val upcomingReminders by graph.db.reminderDao().observeUpcoming().collectAsState(initial = emptyList())
+    val completedReminders by graph.db.reminderDao().observeCompleted().collectAsState(initial = emptyList())
+
+    val serverUrl by graph.prefs.serverUrl.collectAsState()
+    val syncConnected by graph.prefs.syncConnected.collectAsState()
+    val lastSyncStatus by graph.prefs.lastSyncStatus.collectAsState()
+    val pendingOutboxCount by graph.db.outboxDao().observePendingCount().collectAsState(initial = 0)
+    val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
+    val sJpLimit by graph.prefs.surplusJpLimit.collectAsState()
+    val soundEnabled by graph.prefs.soundEnabled.collectAsState()
+    val isDark by graph.prefs.isDarkMode.collectAsState()
+
+    var showTaskModal by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
+    var taskModalPeriodId by remember { mutableStateOf(currentPid) }
+    var taskModalDay by remember { mutableStateOf<Int?>(null) }
+
+    var showJpViolModal by remember { mutableStateOf<String?>(null) }
+    var showSettingsModal by remember { mutableStateOf(false) }
+    var rogueBanner by remember { mutableStateOf<String?>(null) }
+    var activeHud by remember { mutableStateOf<HudFeedbackEvent?>(null) }
+
+    // Ensure selected quarter period row exists locally when navigating
+    LaunchedEffect(quarterPeriodId) {
+        graph.repository.ensurePeriod(quarterPeriodId)
+    }
+
+    // Temperament HUD queue (immediate 2s subtle display, gain before loss if simultaneous)
+    LaunchedEffect(Unit) {
+        graph.ratingEngine.hudEvents.collect { ev ->
+            if (ev.becameRogueFromReckless && ev.label != null) {
+                rogueBanner = ev.label
+                graph.sfx.playTemperament(TemperamentSfx.ROGUE)
+            } else {
+                graph.sfx.playTemperament(if (ev.isGain) TemperamentSfx.HIGH else TemperamentSfx.LOW)
+            }
+            activeHud = ev
+            delay(3600)
+            if (activeHud?.id == ev.id) activeHud = null
+        }
+    }
+
+    LaunchedEffect(rogueBanner) {
+        if (rogueBanner != null) {
+            delay(6500)
+            rogueBanner = null
+        }
+    }
+
+    val curTier = Tier.fromLabel(profile?.currentTier)
+    val jpUsedCurrent = remember(currentJp) { currentJp.sumOf { it.jpValue } }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.bg),
+    ) {
+        Scaffold(
+            containerColor = p.bg,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Cherry",
+                            fontFamily = Newsreader,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = p.textPrimary,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (syncConnected) p.positive else p.textMuted.copy(alpha = 0.5f))
+                                .clickable { showSettingsModal = true },
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(p.surface)
+                                .border(1.dp, p.border, CircleShape)
+                                .clickable {
+                                    graph.sfx.playUi(UiSfx.NAV)
+                                    showSettingsModal = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Settings, "Settings", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                        }
+                        // Dark mode shows moon, Light mode shows sun
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(p.surface)
+                                .border(1.dp, p.border, CircleShape)
+                                .clickable {
+                                    graph.sfx.playUi(UiSfx.NAV)
+                                    graph.prefs.setDarkMode(!isDark)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedContent(
+                                targetState = isDark,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
+                                label = "themeIcon",
+                            ) { dark ->
+                                Icon(
+                                    imageVector = if (dark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                    contentDescription = "Toggle theme",
+                                    tint = p.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clickable {
+                                    graph.sfx.playUi(UiSfx.NAV)
+                                    activeTab = MainTab.PROFILE
+                                },
+                        ) {
+                            TierAvatar(tier = curTier, size = 32.dp, showRing = false)
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                Surface(
+                    color = p.surface,
+                    border = BorderStroke(1.dp, p.border),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        graph.sfx.playUi(UiSfx.NAV)
+                                        activeTab = tab
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = if (selected) p.accent else p.textMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = tab.label,
+                                    fontFamily = HostGrotesk,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) p.textPrimary else p.textMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (activeTab == MainTab.TODAY) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(p.accent)
+                            .clickable {
+                                editingTask = null
+                                taskModalPeriodId = currentPid
+                                taskModalDay = null
+                                showTaskModal = true
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Add, "Add task", tint = Color.White, modifier = Modifier.size(24.dp))
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (activeTab) {
+                    MainTab.TODAY -> TodayScreen(
+                        period = currentPeriod,
+                        periodTasks = currentTasks,
+                        jpUsed = jpUsedCurrent,
+                        violationsCount = currentViolations.size,
+                        onSetTaskStatus = { task, newStatus ->
+                            scope.launch {
+                                when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
+                                    is TaskUpdateResult.Ok -> graph.sfx.playUi(UiSfx.ENTER)
+                                    is TaskUpdateResult.Blocked -> {
+                                        graph.sfx.playUi(UiSfx.FAILED)
+                                        snackbarHostState.showSnackbar(res.reason)
+                                    }
+                                }
+                            }
+                        },
+                        onEditTask = { task ->
+                            editingTask = task
+                            taskModalPeriodId = task.periodId
+                            taskModalDay = null
+                            showTaskModal = true
+                        },
+                        onReorderTasks = { orderedIds ->
+                            scope.launch { graph.repository.reorderTasks(orderedIds) }
+                        },
+                        onOpenJp = { showJpViolModal = "Junk Points" },
+                        onOpenViolation = { showJpViolModal = "Violation" },
+                        onEditNotes = {
+                            quarterPeriodId = currentPid
+                            activeTab = MainTab.QUARTER
+                        },
+                    )
+
+                    MainTab.QUARTER -> QuarterScreen(
+                        periodId = quarterPeriodId,
+                        period = quarterPeriod,
+                        tasks = quarterTasks,
+                        jpEntries = quarterJp,
+                        violations = quarterViolations,
+                        onChangePeriod = { newPid ->
+                            graph.sfx.playUi(UiSfx.SCROLL)
+                            quarterPeriodId = newPid
+                        },
+                        onAddTaskForPeriod = { pid, day ->
+                            editingTask = null
+                            taskModalPeriodId = pid
+                            taskModalDay = day
+                            showTaskModal = true
+                        },
+                        onEditTask = { task ->
+                            editingTask = task
+                            taskModalPeriodId = task.periodId
+                            taskModalDay = null
+                            showTaskModal = true
+                        },
+                        onSaveBoard = { pid, notices, insights, summary ->
+                            scope.launch {
+                                graph.repository.savePeriodBoard(pid, notices, insights, summary)
+                                graph.sfx.playUi(UiSfx.ENTER)
+                                snackbarHostState.showSnackbar("Saved")
+                            }
+                        },
+                    )
+
+                    MainTab.REMINDERS -> RemindersScreen(
+                        upcoming = upcomingReminders,
+                        completed = completedReminders,
+                        onCreateReminder = { raw, overrideMs ->
+                            scope.launch {
+                                graph.repository.createReminderFromInput(raw, overrideMs)
+                                graph.sfx.playUi(UiSfx.NOTIFICATION)
+                            }
+                        },
+                        onToggleComplete = { rem, done ->
+                            scope.launch {
+                                graph.repository.setReminderCompleted(rem.reminderId, done)
+                                graph.sfx.playUi(UiSfx.ENTER)
+                            }
+                        },
+                        onSnooze = { rem, mins ->
+                            scope.launch {
+                                graph.repository.snoozeReminder(rem.reminderId, mins)
+                                snackbarHostState.showSnackbar("Snoozed ${mins}m")
+                            }
+                        },
+                        onDelete = { rem ->
+                            scope.launch { graph.repository.deleteReminder(rem.reminderId) }
+                        },
+                    )
+
+                    MainTab.PROFILE -> ProfileScreen(
+                        profile = profile,
+                        closedPeriods = closedPeriods,
+                        recentEvents = recentEvents,
+                        yearEvents = yearEvents,
+                        yearSnapshots = yearSnapshots,
+                    )
+                }
+            }
+        }
+
+        // Right-middle Floating Temperament HUD (GIF + thin Host Grotesk delta)
+        TemperamentHudOverlay(
+            event = activeHud,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 14.dp),
+        )
+
+        // Left-side Morning Settlement Card
+        if (pendingSettlement.isNotEmpty() && activeTab == MainTab.TODAY) {
+            MorningSettlementCard(
+                events = pendingSettlement,
+                onDismiss = {
+                    scope.launch { graph.repository.acknowledgeMorningSettlement() }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = 86.dp),
+            )
+        }
+
+        // Special Reckless -> Rogue transition banner
+        rogueBanner?.let { msg ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = p.surface,
+                border = BorderStroke(1.dp, p.accent.copy(alpha = 0.5f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 56.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Text(
+                    text = msg,
+                    fontFamily = HostGrotesk,
+                    fontSize = 13.sp,
+                    color = p.textPrimary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+
+    if (showTaskModal) {
+        TaskSheetModal(
+            existing = editingTask,
+            defaultPeriodId = taskModalPeriodId,
+            defaultDay = taskModalDay,
+            onDismiss = { showTaskModal = false },
+            onSave = { title, desc, tier, status, pid, days, subtasks ->
+                scope.launch {
+                    val existing = editingTask
+                    if (existing == null) {
+                        graph.repository.createTask(
+                            title = title,
+                            tier = tier,
+                            status = status,
+                            periodId = pid,
+                            scheduledDays = days,
+                            description = desc,
+                            subtasks = subtasks,
+                        )
+                    } else {
+                        graph.repository.updateTask(
+                            taskId = existing.taskId,
+                            title = title,
+                            description = desc,
+                            tier = tier,
+                            periodId = pid,
+                            scheduledDays = days,
+                            subtasks = subtasks,
+                        )
+                        val effBefore = com.cherry.app.domain.LocalRatingEngine.getEffectiveStatus(
+                            existing,
+                            CherryCalendar.formatDate(today),
+                        )
+                        if (effBefore != status) {
+                            graph.repository.setTaskStatus(existing.taskId, status)
+                        }
+                    }
+                    graph.sfx.playUi(UiSfx.ENTER)
+                }
+            },
+            onDelete = editingTask?.let { t ->
+                { scope.launch { graph.repository.deleteTask(t.taskId) } }
+            },
+        )
+    }
+
+    showJpViolModal?.let { initialTab ->
+        JpViolationModal(
+            initialTab = initialTab,
+            jpUsed = jpUsedCurrent,
+            jpLimit = currentPeriod?.jpLimit ?: qJpLimit,
+            keysRemaining = currentPeriod?.remainingKeys ?: 3,
+            rules = rules,
+            onDismiss = { showJpViolModal = null },
+            onLogJp = { food, base, extra, servings, notes ->
+                scope.launch {
+                    graph.repository.logJunkPoints(food, base, extra, servings, notes)
+                    graph.sfx.playUi(UiSfx.ENTER)
+                }
+            },
+            onLogViolation = { ruleId, ruleName, notes ->
+                scope.launch {
+                    graph.repository.logViolation(ruleId, ruleName, notes)
+                    graph.sfx.playUi(UiSfx.FAILED)
+                }
+            },
+            onQuickAddRule = { name ->
+                scope.launch { graph.repository.createRule(name) }
+            },
+        )
+    }
+
+    if (showSettingsModal) {
+        SettingsModal(
+            serverUrl = serverUrl,
+            syncConnected = syncConnected,
+            lastSyncStatus = lastSyncStatus,
+            pendingOutboxCount = pendingOutboxCount,
+            quarterJpLimit = qJpLimit,
+            surplusJpLimit = sJpLimit,
+            soundEnabled = soundEnabled,
+            rules = rules,
+            onDismiss = { showSettingsModal = false },
+            onSaveServerUrl = { graph.prefs.setServerUrl(it) },
+            onSyncNow = {
+                scope.launch {
+                    val ok = graph.repository.syncNow()
+                    snackbarHostState.showSnackbar(if (ok) "Synced" else "Offline")
+                }
+            },
+            onSaveJpLimits = { q, s ->
+                scope.launch {
+                    graph.repository.updateJpLimits(q, s)
+                    snackbarHostState.showSnackbar("Limits saved")
+                }
+            },
+            onToggleSound = { graph.prefs.setSoundEnabled(it) },
+            onAddRule = { name -> scope.launch { graph.repository.createRule(name) } },
+            onDeleteRule = { id -> scope.launch { graph.repository.deleteRule(id) } },
+        )
+    }
+}

@@ -74,6 +74,7 @@ class BatchCreateTasksPayload(BaseModel):
 
 class UpdateStatusPayload(BaseModel):
     status: KanbanStatus
+    date_str: Optional[str] = None
 
 
 class ToggleSubtaskPayload(BaseModel):
@@ -228,6 +229,7 @@ async def update_status(task_id: str, payload: UpdateStatusPayload):
             enforce_date_lock=True,
             enforce_must_first=True,
             enforce_done_lock=True,
+            date_str=payload.date_str,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

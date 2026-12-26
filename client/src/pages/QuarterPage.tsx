@@ -22,6 +22,7 @@ import {
   comparePeriodIds,
   isTaskExpiredForToday,
   getTaskDaysLeftBadge,
+  getTaskStatusForDate,
 } from '../lib/calendar';
 import { readCache, writeCache, hasCacheKey, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
@@ -273,7 +274,11 @@ export const QuarterPage: React.FC = () => {
       return;
     }
     const draggedTask = tasks.find((t) => t.task_id === draggedId);
-    if (!draggedTask || draggedTask.status !== targetTask.status) {
+    if (
+      !draggedTask ||
+      getTaskStatusForDate(draggedTask, statusDateStr) !==
+        getTaskStatusForDate(targetTask, statusDateStr)
+    ) {
       if (dragOverTaskId) {
         setDragOverTaskId(null);
         setDragOverPosition(null);
@@ -308,8 +313,11 @@ export const QuarterPage: React.FC = () => {
     const draggedTask = tasks.find((t) => t.task_id === draggedId);
     if (!draggedTask) return;
 
-    if (draggedTask.status !== targetTask.status) {
-      await handleDrop(e, targetTask.status);
+    if (
+      getTaskStatusForDate(draggedTask, statusDateStr) !==
+      getTaskStatusForDate(targetTask, statusDateStr)
+    ) {
+      await handleDrop(e, getTaskStatusForDate(targetTask, statusDateStr));
       return;
     }
 
@@ -352,7 +360,7 @@ export const QuarterPage: React.FC = () => {
   const handleDragOver = (e: React.DragEvent, status: KanbanStatus) => {
     if (!canEditPeriod) return;
     const draggedTask = draggingTaskId ? tasks.find((t) => t.task_id === draggingTaskId) : null;
-    if (draggedTask && draggedTask.status === 'Done' && status !== 'Done') return;
+    if (draggedTask && getTaskStatusForDate(draggedTask, statusDateStr) === 'Done' && status !== 'Done') return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverStatus !== status) setDragOverStatus(status);
@@ -366,15 +374,17 @@ export const QuarterPage: React.FC = () => {
 
     if (!taskId) return;
     const task = tasks.find((t) => t.task_id === taskId);
-    if (!task || task.status === targetStatus) return;
+    const curStatus = task ? getTaskStatusForDate(task, statusDateStr) : null;
+    if (!task || curStatus === targetStatus) return;
 
-    if (task.status === 'Done') {
+    if (curStatus === 'Done') {
       playFailed();
       toast('info', 'Completed tasks stay Done and cannot be reopened.');
       return;
     }
 
-    if (targetStatus === 'Done' && isTaskExpiredForToday(task, todayStr)) {
+    const isRoutine = (task.tier || '').toLowerCase().includes('routine');
+    if (targetStatus === 'Done' && !isRoutine && isTaskExpiredForToday(task, todayStr)) {
       playFailed();
       toast('error', 'Expired past-day tasks cannot be marked Done from the future.');
       return;
@@ -382,7 +392,13 @@ export const QuarterPage: React.FC = () => {
 
     playScroll();
     const updateStatus = (list: Task[]) =>
-      list.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t));
+      list.map((t) =>
+        t.task_id !== taskId
+          ? t
+          : isRoutine
+          ? { ...t, daily_statuses: { ...(t.daily_statuses || {}), [statusDateStr]: targetStatus } }
+          : { ...t, status: targetStatus }
+      );
 
     setTasks(updateStatus);
     if (periodCacheRef.current[currentPeriodId]) {
@@ -395,7 +411,7 @@ export const QuarterPage: React.FC = () => {
     }
 
     try {
-      await api.updateTaskStatus(taskId, targetStatus);
+      await api.updateTaskStatus(taskId, targetStatus, statusDateStr);
       playNotification();
       bumpWorkspaceRevision();
     } catch (err: any) {
@@ -486,17 +502,26 @@ export const QuarterPage: React.FC = () => {
     });
   }, [tasks, selectedDayFilter]);
 
+  const statusDateStr = useMemo(() => {
+    if (selectedDayFilter === 'ALL') return todayStr;
+    const dayNum = Number(selectedDayFilter);
+    const calDay = periodMeta.startDay + dayNum - 1;
+    const mm = String(periodMeta.month).padStart(2, '0');
+    const dd = String(calDay).padStart(2, '0');
+    return `${periodMeta.year}-${mm}-${dd}`;
+  }, [selectedDayFilter, periodMeta, todayStr]);
+
   const notStartedCount = useMemo(
-    () => tasks.filter((t) => t.status === 'Not started').length,
-    [tasks]
+    () => tasks.filter((t) => getTaskStatusForDate(t, statusDateStr) === 'Not started').length,
+    [tasks, statusDateStr]
   );
   const inProgressCount = useMemo(
-    () => tasks.filter((t) => t.status === 'In progress').length,
-    [tasks]
+    () => tasks.filter((t) => getTaskStatusForDate(t, statusDateStr) === 'In progress').length,
+    [tasks, statusDateStr]
   );
   const completedCount = useMemo(
-    () => tasks.filter((t) => t.status === 'Done').length,
-    [tasks]
+    () => tasks.filter((t) => getTaskStatusForDate(t, statusDateStr) === 'Done').length,
+    [tasks, statusDateStr]
   );
 
   const progressPercent = useMemo(() => {
@@ -772,7 +797,7 @@ export const QuarterPage: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start pt-1">
           {KANBAN_COLUMNS.map((col) => {
             const colTasks = filteredTasks
-              .filter((t) => t.status === col.status)
+              .filter((t) => getTaskStatusForDate(t, statusDateStr) === col.status)
               .sort((a, b) => {
                 const orderDiff = (a.order_index ?? 0) - (b.order_index ?? 0);
                 if (orderDiff !== 0) return orderDiff;
@@ -816,7 +841,7 @@ export const QuarterPage: React.FC = () => {
                     </div>
                   ) : (
                     colTasks.map((task) => {
-                      const isDone = task.status === 'Done';
+                      const isDone = getTaskStatusForDate(task, statusDateStr) === 'Done';
                       const subtasks = task.subtasks || [];
                       const doneSubtasks = subtasks.filter((s) => s.is_completed).length;
 
@@ -874,7 +899,9 @@ export const QuarterPage: React.FC = () => {
                             <div className="flex items-center gap-1.5 flex-wrap">
                               {getTierBadge(task.tier)}
                               {getTaskDaysBadge(task)}
-                              {task.status !== 'Done' && isTaskExpiredForToday(task, todayStr) && (
+                              {getTaskStatusForDate(task, statusDateStr) !== 'Done' &&
+                                !(task.tier || '').toLowerCase().includes('routine') &&
+                                isTaskExpiredForToday(task, todayStr) && (
                                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
                                   Expired
                                 </span>

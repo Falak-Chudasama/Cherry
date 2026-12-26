@@ -40,13 +40,14 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-30 h-12 w-full bg-white dark:bg-[#161615] border-b border-stone-200 dark:border-[#2C2C29]">
-      <div className="mx-auto grid h-12 w-full max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-12 w-full max-w-6xl items-center justify-between gap-2 px-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 sm:px-6">
         {/* Left: Brand */}
-        <div className="justify-self-start">
+        <div className="shrink-0 sm:justify-self-start">
           <Link
             to="/"
             onClick={() => playPageNav()}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg pr-1 transition-opacity hover:opacity-85 shrink-0"
+            className="focus-ring inline-flex items-center gap-2 rounded-lg pr-0.5 sm:pr-1 transition-opacity hover:opacity-85 shrink-0"
+            aria-label="Cherry Home"
           >
             <img
               src="/icons/cherry-icon.svg"
@@ -56,7 +57,7 @@ export function Header() {
               }}
               className="h-5 w-5 object-contain"
             />
-            <span className="font-display text-[17px] font-bold leading-none translate-y-[3px] text-stone-900 dark:text-stone-50">
+            <span className="hidden sm:inline font-display text-[17px] font-bold leading-none translate-y-[3px] text-stone-900 dark:text-stone-50">
               Cherry
             </span>
           </Link>
@@ -65,7 +66,7 @@ export function Header() {
         {/* Center: Clean borderless sliding nav pills (Today <-> Quarter) */}
         <nav
           ref={containerRef}
-          className="justify-self-center relative inline-flex items-center gap-0.5 p-0.5 rounded-full"
+          className="relative inline-flex shrink-0 items-center gap-0.5 p-0.5 rounded-full sm:justify-self-center"
           aria-label="Primary navigation"
         >
           <div
@@ -93,7 +94,7 @@ export function Header() {
                     navigate('/quarter');
                   }
                 }}
-                className={`relative z-10 focus-ring flex h-7 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors duration-300 ease-out ${
+                className={`relative z-10 focus-ring flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 sm:px-3 text-[12px] sm:text-[12.5px] font-medium transition-colors duration-300 ease-out ${
                   isRouteActive
                     ? 'text-white'
                     : 'text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white'
@@ -107,14 +108,14 @@ export function Header() {
         </nav>
 
         {/* Right: Utility Controls + Profile Circle */}
-        <div className="justify-self-end flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 sm:justify-self-end">
           <button
             type="button"
             onClick={() => {
               playEnter();
               openSettings();
             }}
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-full text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
+            className="focus-ring flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors"
             aria-label="Settings"
             title="Settings & rules"
           >
@@ -124,7 +125,7 @@ export function Header() {
           <button
             type="button"
             onClick={toggleTheme}
-            className="focus-ring relative flex h-8 w-8 items-center justify-center rounded-full text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors overflow-hidden"
+            className="focus-ring relative flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-[#242421] transition-colors overflow-hidden"
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
@@ -149,7 +150,7 @@ export function Header() {
             onClick={() => playPageNav()}
             aria-label={`Profile (${currentTier})`}
             title={`Profile · ${currentTier}`}
-            className="focus-ring ml-0.5 flex h-8 w-8 items-center justify-center rounded-full bg-transparent border-2 transition-transform hover:scale-105 shrink-0 overflow-hidden"
+            className="focus-ring ml-0.5 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-transparent border-2 transition-transform hover:scale-105 shrink-0 overflow-hidden"
             style={{
               borderColor: tierColor,
             }}
@@ -157,7 +158,7 @@ export function Header() {
             <img
               src={`/profile-icons/${currentTier.toLowerCase()}.png`}
               alt={currentTier}
-              className="h-[19px] w-[19px] object-contain translate-y-[1px]"
+              className="h-[17px] w-[17px] sm:h-[19px] sm:w-[19px] object-contain translate-y-[1px]"
             />
           </Link>
         </div>

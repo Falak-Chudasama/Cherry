@@ -1,0 +1,103 @@
+package com.cherry.app.reminders
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import com.cherry.app.data.local.ReminderEntity
+
+object ReminderScheduler {
+    const val CHANNEL_REMINDERS = "cherry_reminders"
+    const val CHANNEL_SYNC = "cherry_sync"
+
+    const val EXTRA_REMINDER_ID = "extra_reminder_id"
+    const val EXTRA_TITLE = "extra_title"
+    const val EXTRA_TRIGGER_MS = "extra_trigger_ms"
+    const val EXTRA_ACTION = "extra_action"
+
+    const val ACTION_DONE = "com.cherry.app.REMINDER_DONE"
+    const val ACTION_SNOOZE_15M = "com.cherry.app.REMINDER_SNOOZE_15M"
+    const val ACTION_SNOOZE_1H = "com.cherry.app.REMINDER_SNOOZE_1H"
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val reminderChannel = NotificationChannel(
+            CHANNEL_REMINDERS,
+            "Reminders",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Phone-only scheduled reminders"
+            enableVibration(true)
+            setShowBadge(true)
+        }
+        val syncChannel = NotificationChannel(
+            CHANNEL_SYNC,
+            "Sync status",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Background sync with Cherry laptop"
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(reminderChannel)
+        nm.createNotificationChannel(syncChannel)
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return am.canScheduleExactAlarms()
+    }
+
+    fun schedule(context: Context, reminder: ReminderEntity) {
+        if (reminder.isCompleted) {
+            cancel(context, reminder.reminderId)
+            return
+        }
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = alarmPendingIntent(context, reminder.reminderId, reminder.title, reminder.triggerAtMs)
+        val triggerAt = maxOf(reminder.triggerAtMs, System.currentTimeMillis() + 1_000L)
+
+        try {
+            if (canScheduleExactAlarms(context)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
+    }
+
+    fun cancel(context: Context, reminderId: String) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = alarmPendingIntent(context, reminderId, "", 0L)
+        am.cancel(pi)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(requestCodeFor(reminderId))
+    }
+
+    fun requestCodeFor(id: String): Int = id.hashCode() and 0x7FFFFFFF
+
+    private fun alarmPendingIntent(
+        context: Context,
+        reminderId: String,
+        title: String,
+        triggerAtMs: Long,
+    ): PendingIntent {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            putExtra(EXTRA_REMINDER_ID, reminderId)
+            putExtra(EXTRA_TITLE, title)
+            putExtra(EXTRA_TRIGGER_MS, triggerAtMs)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCodeFor(reminderId),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+}

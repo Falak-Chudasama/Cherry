@@ -108,8 +108,11 @@ export const api = {
     request<Task>(`/api/tasks/${taskId}`, { method: "PUT", body: JSON.stringify(payload) }),
   deleteTask: (taskId: string) =>
     request<{ deleted: boolean; task_id: string }>(`/api/tasks/${taskId}`, { method: "DELETE" }),
-  updateTaskStatus: (taskId: string, status: KanbanStatus) =>
-    request<Task>(`/api/tasks/${taskId}/status`, { method: "PUT", body: JSON.stringify({ status }) }),
+  updateTaskStatus: (taskId: string, status: KanbanStatus, dateStr?: string) =>
+    request<Task>(`/api/tasks/${taskId}/status`, {
+      method: "PUT",
+      body: JSON.stringify(dateStr ? { status, date_str: dateStr } : { status }),
+    }),
   reorderTasks: (taskIds: string[]) =>
     request<{ updated_count: number }>("/api/tasks/reorder", {
       method: "POST",

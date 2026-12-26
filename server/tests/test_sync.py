@@ -334,6 +334,8 @@ async def test_sync_multi_quarter_jp_notes_settings_and_http(monkeypatch):
                 "fields": {
                     "notes": "Plan Q1 ahead",
                     "summary_notes": "Clean start",
+                    "notice_items": [{"id": "sn1", "text": "No distractions"}],
+                    "insight_items": [{"id": "si1", "text": "Start early"}],
                 },
                 "editedAt": "2026-12-22T10:05:00Z",
             },

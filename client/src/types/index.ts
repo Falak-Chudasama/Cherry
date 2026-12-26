@@ -39,6 +39,7 @@ export interface Task {
   routine_carry_status?: "day1_pending" | "kept" | null;
   source_routine_id?: string;
   settled_missed_on?: string;
+  daily_statuses?: Record<string, KanbanStatus>;
   order_index?: number;
   created_at?: string;
   updated_at?: string;

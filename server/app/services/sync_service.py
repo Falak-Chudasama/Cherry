@@ -31,7 +31,12 @@ from app.models.task_models import (
 )
 from app.services.accountability_service import accountability_service
 from app.services.calendar_service import calendar_service
-from app.services.rating_service import get_task_last_scheduled_date, get_task_scheduled_dates, rating_service
+from app.services.rating_service import (
+    get_task_last_scheduled_date,
+    get_task_scheduled_dates,
+    get_task_status_for_date,
+    rating_service,
+)
 from app.services.settings_service import settings_service
 from app.services.task_service import task_service
 
@@ -361,12 +366,35 @@ class SyncService:
             "scheduled_days",
             "subtasks",
             "routine_carry_status",
+            "order_index",
+            "daily_statuses",
         }
         set_updates: Dict[str, Any] = {}
         applied_fields: List[str] = []
+        daily_dates_changed: Set[str] = set()
 
         for k, v in op.fields.items():
             if k not in allowed_fields:
+                continue
+            if k == "daily_statuses" and isinstance(v, dict):
+                fts = existing.get("field_timestamps") or {}
+                for ds_date, ds_status in v.items():
+                    if ds_status not in ("Not started", "In progress", "Done"):
+                        return "rejected", f"Invalid status: {ds_status}"
+                    existing_ds_ts = _parse_iso_dt(fts.get(f"daily_statuses:{ds_date}"))
+                    if existing_ds_ts is not None and edited_at < existing_ds_ts:
+                        continue
+                    prev_st = get_task_status_for_date(existing_task, str(ds_date))
+                    if prev_st == "Done" and ds_status != "Done":
+                        return (
+                            "rejected",
+                            f"'{existing_task.title}' is already Done on {ds_date} and cannot be reopened.",
+                        )
+                    set_updates[f"daily_statuses.{ds_date}"] = ds_status
+                    set_updates[f"field_timestamps.daily_statuses:{ds_date}"] = edited_at
+                    daily_dates_changed.add(str(ds_date))
+                if daily_dates_changed:
+                    applied_fields.append("daily_statuses")
                 continue
             if not _is_lww_winner(existing, k, edited_at):
                 continue
@@ -417,6 +445,10 @@ class SyncService:
             return "rejected", "Record was deleted (delete-wins)."
 
         updated_task = TaskModel(**res)
+        if daily_dates_changed:
+            for ds_date in daily_dates_changed:
+                await rating_service.sync_daily_routine_bonus(ds_date)
+                affected_dates.add(ds_date)
         if "status" in set_updates:
             await rating_service.apply_task_status_change(
                 updated_task,
@@ -790,6 +822,18 @@ class SyncService:
             if k in op.fields and _is_lww_winner(existing, k, edited_at):
                 updates[k] = str(op.fields[k])
                 updates[f"field_timestamps.{k}"] = edited_at
+        for k in ("notice_items", "insight_items"):
+            if k in op.fields and isinstance(op.fields[k], list) and _is_lww_winner(existing, k, edited_at):
+                updates[k] = [
+                    {
+                        "id": str(item.get("id") or ""),
+                        "text": str(item.get("text") or "").strip(),
+                        "created_at": str(item.get("created_at") or edited_at.isoformat()),
+                    }
+                    for item in op.fields[k]
+                    if isinstance(item, dict) and str(item.get("text") or "").strip()
+                ]
+                updates[f"field_timestamps.{k}"] = edited_at
         if updates:
             await col.update_one({id_field: period_id}, {"$set": updates})
         return "applied", None
@@ -829,7 +873,7 @@ class SyncService:
                 {"quarter_id": {"$in": window_pids}},
                 {"status": {"$ne": "Done"}},
             ],
-        }).sort("created_at", 1)
+        }).sort([("order_index", 1), ("created_at", 1)])
         tasks = [_serialize(doc) async for doc in tasks_cursor]
 
         routine_defs = [

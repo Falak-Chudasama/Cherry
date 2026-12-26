@@ -19,7 +19,11 @@ from app.models.task_models import (
     KanbanStatus,
     PeriodType,
 )
-from app.services.rating_service import rating_service, get_task_last_scheduled_date
+from app.services.rating_service import (
+    rating_service,
+    get_task_last_scheduled_date,
+    get_task_status_for_date,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,22 +61,32 @@ class TaskService:
         enforce_date_lock: bool = False,
         enforce_must_first: bool = False,
         enforce_done_lock: bool = False,
+        date_str: Optional[str] = None,
     ) -> None:
-        if enforce_done_lock and task.status == "Done" and target_status != "Done":
+        effective_date = date_str or cal.format_date(cal.today_local())
+        cur_status = get_task_status_for_date(task, effective_date)
+
+        if enforce_done_lock and cur_status == "Done" and target_status != "Done":
             raise ValueError(
                 f"'{task.title}' is already Done and cannot be reopened."
             )
 
-        if target_status != "Done" or task.status == "Done":
+        if target_status != "Done" or cur_status == "Done":
             return
 
         today = cal.today_local()
         if enforce_date_lock:
-            last_d = get_task_last_scheduled_date(task)
-            if last_d is not None and last_d < today:
-                raise ValueError(
-                    f"Cannot mark '{task.title}' Done from the future (ended on {cal.format_date(last_d)})."
-                )
+            if (task.tier or "").lower() == "routine":
+                if effective_date < cal.format_date(today):
+                    raise ValueError(
+                        f"Cannot mark routine '{task.title}' Done for a past day ({effective_date})."
+                    )
+            else:
+                last_d = get_task_last_scheduled_date(task)
+                if last_d is not None and last_d < today:
+                    raise ValueError(
+                        f"Cannot mark '{task.title}' Done from the future (ended on {cal.format_date(last_d)})."
+                    )
 
         if enforce_must_first and (task.tier or "").lower() == "should do":
             today_str = cal.format_date(today)
@@ -338,27 +352,44 @@ class TaskService:
         enforce_date_lock: bool = False,
         enforce_must_first: bool = False,
         enforce_done_lock: bool = False,
+        date_str: Optional[str] = None,
     ) -> Optional[TaskModel]:
         existing_doc = await self.db.tasks.find_one({"task_id": task_id, "deleted_at": None})
         if not existing_doc:
             return None
         existing_task = TaskModel(**existing_doc)
+        effective_date = date_str or cal.format_date(cal.today_local())
+        is_routine = "routine" in (existing_task.tier or "").lower()
+
         await self._validate_completion_rules(
             existing_task,
             new_status,
             enforce_date_lock=enforce_date_lock,
             enforce_must_first=enforce_must_first,
             enforce_done_lock=enforce_done_lock,
+            date_str=effective_date,
         )
 
         now = datetime.utcnow()
-        update_data: Dict[str, Any] = {
-            "status": new_status,
-            "updated_at": now,
-            "completed_at": now if new_status == "Done" else None,
-            "field_timestamps.status": now,
-            "field_timestamps.completed_at": now,
-        }
+        was_done = get_task_status_for_date(existing_task, effective_date) == "Done"
+
+        if is_routine:
+            update_data: Dict[str, Any] = {
+                f"daily_statuses.{effective_date}": new_status,
+                "updated_at": now,
+                f"field_timestamps.daily_statuses:{effective_date}": now,
+            }
+            if new_status == "Done":
+                update_data["completed_at"] = now
+                update_data["field_timestamps.completed_at"] = now
+        else:
+            update_data = {
+                "status": new_status,
+                "updated_at": now,
+                "completed_at": now if new_status == "Done" else None,
+                "field_timestamps.status": now,
+                "field_timestamps.completed_at": now,
+            }
 
         res = await self.db.tasks.find_one_and_update(
             {"task_id": task_id, "deleted_at": None},
@@ -370,8 +401,9 @@ class TaskService:
         updated = TaskModel(**res)
         await rating_service.apply_task_status_change(
             updated,
-            was_done=(existing_task.status == "Done"),
+            was_done=was_done,
             is_done=(new_status == "Done"),
+            date_str=effective_date,
         )
         return updated
 
@@ -450,7 +482,15 @@ class TaskService:
         existing_task = TaskModel(**existing_doc)
 
         clean_updates = {k: v for k, v in update_dict.items() if k not in ("_id", "task_id", "field_timestamps")}
-        if "status" in clean_updates:
+        daily_statuses_update = clean_updates.pop("daily_statuses", None)
+        if isinstance(daily_statuses_update, dict):
+            now_check = datetime.utcnow()
+            for ds_date, ds_status in daily_statuses_update.items():
+                if enforce_done_lock and get_task_status_for_date(existing_task, str(ds_date)) == "Done" and ds_status != "Done":
+                    raise ValueError(f"'{existing_task.title}' is already Done on {ds_date} and cannot be reopened.")
+                clean_updates[f"daily_statuses.{ds_date}"] = ds_status
+                clean_updates[f"field_timestamps.daily_statuses:{ds_date}"] = now_check
+        if "status" in clean_updates and (clean_updates.get("tier") or existing_task.tier or "").lower() != "routine":
             await self._validate_completion_rules(
                 existing_task,
                 clean_updates["status"],
@@ -462,7 +502,7 @@ class TaskService:
         now = datetime.utcnow()
         clean_updates["updated_at"] = now
         for k in list(clean_updates.keys()):
-            if k != "updated_at":
+            if k != "updated_at" and not k.startswith("field_timestamps.") and not k.startswith("daily_statuses."):
                 clean_updates[f"field_timestamps.{k}"] = now
 
         if "status" in clean_updates:
@@ -479,7 +519,10 @@ class TaskService:
         updated = TaskModel(**res)
         tier_changed = "tier" in clean_updates
         schedule_changed = any(k in clean_updates for k in ("scheduled_days", "start_day", "end_day"))
-        if "status" in clean_updates:
+        if isinstance(daily_statuses_update, dict):
+            for ds_date in daily_statuses_update.keys():
+                await rating_service.sync_daily_routine_bonus(str(ds_date))
+        elif "status" in clean_updates:
             await rating_service.apply_task_status_change(
                 updated,
                 was_done=(existing_task.status == "Done"),
@@ -790,7 +833,7 @@ class TaskService:
             for t in day_tasks:
                 if t.period_id == period_id and (t.tier or "").lower() == "routine":
                     total += 1
-                    if t.status == "Done":
+                    if get_task_status_for_date(t, date_str) == "Done":
                         completed += 1
         except Exception:
             pass

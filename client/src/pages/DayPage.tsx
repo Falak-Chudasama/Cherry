@@ -18,7 +18,7 @@ import {
   Pin,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { isTaskExpiredForToday, getTaskDaysLeftBadge } from '../lib/calendar';
+import { isTaskExpiredForToday, getTaskDaysLeftBadge, getTaskStatusForDate } from '../lib/calendar';
 import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { playEnter, playNotification, playFailed, playScroll } from '../lib/sound';
 import { useToast } from '../components/ui/ToastProvider';
@@ -244,11 +244,13 @@ export const DayPage: React.FC = () => {
   ) => {
     e.stopPropagation();
 
-    if (task.status === 'Done') {
+    const curStatus = getTaskStatusForDate(task, todayStr);
+    if (curStatus === 'Done') {
       return;
     }
 
-    if (isTaskExpiredForToday(task, todayStr)) {
+    const isRoutine = (task.tier || '').toLowerCase().includes('routine');
+    if (!isRoutine && isTaskExpiredForToday(task, todayStr)) {
       playFailed();
       toast('error', 'Expired past-day tasks cannot be marked Done from the future.');
       return;
@@ -256,7 +258,7 @@ export const DayPage: React.FC = () => {
 
     const nextStatus: KanbanStatus = directComplete
       ? 'Done'
-      : task.status === 'Not started'
+      : curStatus === 'Not started'
       ? 'In progress'
       : 'Done';
 
@@ -275,7 +277,7 @@ export const DayPage: React.FC = () => {
     setDelayedSortMap((prev) => ({
       ...prev,
       [task.task_id]: {
-        sortStatus: task.status,
+        sortStatus: curStatus,
         expireAt: Date.now() + 3000,
       },
     }));
@@ -288,12 +290,17 @@ export const DayPage: React.FC = () => {
       });
     }, 3000);
 
-    setTasks((prev) =>
-      prev.map((t) => (t.task_id === task.task_id ? { ...t, status: nextStatus } : t))
-    );
+    const applyLocalStatus = (t: Task): Task =>
+      t.task_id !== task.task_id
+        ? t
+        : isRoutine
+        ? { ...t, daily_statuses: { ...(t.daily_statuses || {}), [todayStr]: nextStatus } }
+        : { ...t, status: nextStatus };
+
+    setTasks((prev) => prev.map(applyLocalStatus));
 
     try {
-      const updated = await api.updateTaskStatus(task.task_id, nextStatus);
+      const updated = await api.updateTaskStatus(task.task_id, nextStatus, todayStr);
       setTasks((prev) => prev.map((t) => (t.task_id === task.task_id ? updated : t)));
       setCachedDayTasks((prev) => prev.map((t) => (t.task_id === task.task_id ? updated : t)));
       playNotification();
@@ -361,9 +368,13 @@ export const DayPage: React.FC = () => {
       const bDelay = delayedSortMap[b.task_id];
 
       const aEffectiveStatus =
-        aDelay && aDelay.expireAt > Date.now() ? aDelay.sortStatus : a.status;
+        aDelay && aDelay.expireAt > Date.now()
+          ? aDelay.sortStatus
+          : getTaskStatusForDate(a, todayStr);
       const bEffectiveStatus =
-        bDelay && bDelay.expireAt > Date.now() ? bDelay.sortStatus : b.status;
+        bDelay && bDelay.expireAt > Date.now()
+          ? bDelay.sortStatus
+          : getTaskStatusForDate(b, todayStr);
 
       const prioA = getStatusPriority(aEffectiveStatus);
       const prioB = getStatusPriority(bEffectiveStatus);
@@ -439,7 +450,9 @@ export const DayPage: React.FC = () => {
     const draggedTask = tasks.find((t) => t.task_id === draggedId);
     if (!draggedTask) return;
 
-    const sameStatus = draggedTask.status === targetTask.status;
+    const sameStatus =
+      getTaskStatusForDate(draggedTask, todayStr) ===
+      getTaskStatusForDate(targetTask, todayStr);
     const sameTier =
       (draggedTask.tier || '').toLowerCase() === (targetTask.tier || '').toLowerCase();
 
@@ -505,7 +518,9 @@ export const DayPage: React.FC = () => {
     const draggedTask = tasks.find((t) => t.task_id === draggedId);
     if (!draggedTask) return;
 
-    const sameStatus = draggedTask.status === targetTask.status;
+    const sameStatus =
+      getTaskStatusForDate(draggedTask, todayStr) ===
+      getTaskStatusForDate(targetTask, todayStr);
     const sameTier =
       (draggedTask.tier || '').toLowerCase() === (targetTask.tier || '').toLowerCase();
 
@@ -522,10 +537,11 @@ export const DayPage: React.FC = () => {
 
     // Reorder strictly within the matching status group while keeping status order intact
     const groupOrder: KanbanStatus[] = ['In progress', 'Not started', 'Done'];
+    const targetEffectiveStatus = getTaskStatusForDate(targetTask, todayStr);
     const rebuilt: Task[] = [];
     for (const st of groupOrder) {
-      const bucket = listTasks.filter((t) => t.status === st);
-      if (st === targetTask.status) {
+      const bucket = listTasks.filter((t) => getTaskStatusForDate(t, todayStr) === st);
+      if (st === targetEffectiveStatus) {
         const withoutDragged = bucket.filter((t) => t.task_id !== draggedId);
         const targetIdx = withoutDragged.findIndex((t) => t.task_id === targetTask.task_id);
         if (targetIdx === -1) {
@@ -546,7 +562,7 @@ export const DayPage: React.FC = () => {
 
   const handleKanbanDragOver = (e: React.DragEvent, status: KanbanStatus) => {
     const draggedTask = draggingTaskId ? tasks.find((t) => t.task_id === draggingTaskId) : null;
-    if (draggedTask && draggedTask.status === 'Done' && status !== 'Done') return;
+    if (draggedTask && getTaskStatusForDate(draggedTask, todayStr) === 'Done' && status !== 'Done') return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverStatus !== status) setDragOverStatus(status);
@@ -559,15 +575,17 @@ export const DayPage: React.FC = () => {
     if (!taskId) return;
 
     const task = tasks.find((t) => t.task_id === taskId);
-    if (!task || task.status === targetStatus) return;
+    const curStatus = task ? getTaskStatusForDate(task, todayStr) : null;
+    if (!task || curStatus === targetStatus) return;
 
-    if (task.status === 'Done') {
+    if (curStatus === 'Done') {
       playFailed();
       toast('info', 'Completed tasks stay Done and cannot be reopened.');
       return;
     }
 
-    if (targetStatus === 'Done' && isTaskExpiredForToday(task, todayStr)) {
+    const isRoutine = (task.tier || '').toLowerCase().includes('routine');
+    if (targetStatus === 'Done' && !isRoutine && isTaskExpiredForToday(task, todayStr)) {
       playFailed();
       toast('error', 'Expired past-day tasks cannot be marked Done from the future.');
       return;
@@ -584,15 +602,17 @@ export const DayPage: React.FC = () => {
     }
 
     playScroll();
-    setTasks((prev) =>
-      prev.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t))
-    );
-    setCachedDayTasks((prev) =>
-      prev.map((t) => (t.task_id === taskId ? { ...t, status: targetStatus } : t))
-    );
+    const applyLocalStatus = (t: Task): Task =>
+      t.task_id !== taskId
+        ? t
+        : isRoutine
+        ? { ...t, daily_statuses: { ...(t.daily_statuses || {}), [todayStr]: targetStatus } }
+        : { ...t, status: targetStatus };
+    setTasks((prev) => prev.map(applyLocalStatus));
+    setCachedDayTasks((prev) => prev.map(applyLocalStatus));
 
     try {
-      const updated = await api.updateTaskStatus(taskId, targetStatus);
+      const updated = await api.updateTaskStatus(taskId, targetStatus, todayStr);
       setTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
       setCachedDayTasks((prev) => prev.map((t) => (t.task_id === taskId ? updated : t)));
       playNotification();
@@ -623,8 +643,9 @@ export const DayPage: React.FC = () => {
   };
 
   const renderTaskCard = (task: Task, listTasks: Task[], mode: 'tier' | 'kanban') => {
-    const isDone = task.status === 'Done';
-    const isInProgress = task.status === 'In progress';
+    const effectiveStatus = getTaskStatusForDate(task, todayStr);
+    const isDone = effectiveStatus === 'Done';
+    const isInProgress = effectiveStatus === 'In progress';
     const isShouldLocked =
       !isDone && (task.tier || '').toLowerCase() === 'should do' && hasIncompleteMustToday;
     const isDay1Pending = task.routine_carry_status === 'day1_pending';
@@ -1016,7 +1037,7 @@ export const DayPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start pt-1">
           {KANBAN_COLUMNS.map((col) => {
-            const colTasks = selectedTierTasks.filter((t) => t.status === col.status);
+            const colTasks = selectedTierTasks.filter((t) => getTaskStatusForDate(t, todayStr) === col.status);
             const isDragTarget = dragOverStatus === col.status && draggingTaskId !== null;
             return (
               <div

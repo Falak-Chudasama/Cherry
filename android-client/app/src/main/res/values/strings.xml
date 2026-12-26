@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Cherry</string>
+    <string name="tile_add_task">Add task</string>
+    <string name="tile_remind_me">Remind me</string>
+    <string name="widget_today_label">Cherry Today</string>
+    <string name="widget_quickbar_label">Cherry Quick Bar</string>
+</resources>

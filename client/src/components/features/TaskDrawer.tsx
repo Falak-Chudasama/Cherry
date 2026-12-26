@@ -20,6 +20,7 @@ import {
   parsePeriodMeta,
   comparePeriodIds,
   isTaskExpiredForToday,
+  getTaskStatusForDate,
 } from '../../lib/calendar';
 import { KanbanStatus, PeriodType, TaskTier } from '../../types';
 
@@ -104,14 +105,18 @@ export const TaskDrawer: React.FC = () => {
     existingTask?.quarter_id ||
     taskDrawerData?.period_id ||
     activeQuarterId;
-  const isCompletedLocked = Boolean(mode === 'edit' && existingTask?.status === 'Done');
+  const existingEffectiveStatus = existingTask
+    ? getTaskStatusForDate(existingTask, todayStr)
+    : 'Not started';
+  const isCompletedLocked = Boolean(mode === 'edit' && existingEffectiveStatus === 'Done');
   const isPastEffectivePeriod = comparePeriodIds(effectivePeriodId, activeQuarterId) < 0;
   const isReadOnly = Boolean(taskDrawerData?.readOnly || isPastEffectivePeriod);
 
   const isExpiredTask = Boolean(
     mode === 'edit' &&
       existingTask &&
-      existingTask.status !== 'Done' &&
+      !(existingTask.tier || '').toLowerCase().includes('routine') &&
+      existingEffectiveStatus !== 'Done' &&
       isTaskExpiredForToday(existingTask, todayStr)
   );
   const statusSelectOptions = (['Not started', 'In progress', 'Done'] as KanbanStatus[])
@@ -171,7 +176,7 @@ export const TaskDrawer: React.FC = () => {
       setTitle(existingTask.title || '');
       setDescription(existingTask.description || '');
       setTier((existingTask.tier as TaskTier) || 'Must Do');
-      setStatus(existingTask.status || 'Not started');
+      setStatus(getTaskStatusForDate(existingTask, todayStr) || 'Not started');
       const pid = existingTask.period_id || existingTask.quarter_id || activeQuarterId;
       const pidMeta = parsePeriodMeta(pid);
       setPeriodId(pid);
@@ -438,13 +443,14 @@ export const TaskDrawer: React.FC = () => {
       const computedTargetDate = `${periodMeta.year}-${pad2(periodMeta.month)}-${pad2(computedCalDay)}`;
 
       const category = tier === 'Must Do' ? 'MUST' : tier === 'Should Do' ? 'SHOULD' : 'ROUTINE';
+      const isRoutineTier = tier === 'Routine';
       const payload: any = {
         title: title.trim(),
         description: description.trim(),
         tier,
         category,
         priority,
-        status,
+        status: isRoutineTier ? 'Not started' : status,
         period_id: effectivePeriodId,
         quarter_id: effectivePeriodId,
         period_type: periodType,
@@ -454,6 +460,12 @@ export const TaskDrawer: React.FC = () => {
         scheduled_days: taskDays,
         subtasks: cleanSubtasks,
       };
+      if (isRoutineTier) {
+        payload.daily_statuses = {
+          ...(existingTask?.daily_statuses || {}),
+          [todayStr]: status,
+        };
+      }
       if (mode === 'edit' && existingTask?.routine_carry_status === 'day1_pending') {
         payload.routine_carry_status = 'kept';
       }

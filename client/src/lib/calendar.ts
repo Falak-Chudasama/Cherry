@@ -1,4 +1,4 @@
-import type { PeriodType } from '../types';
+import type { PeriodType, KanbanStatus } from '../types';
 
 export interface PeriodMeta {
   periodId: string;
@@ -341,4 +341,39 @@ export function isTaskExpiredForToday(
   const lastDateStr = getTaskLastDateStr(task);
   if (!lastDateStr) return false;
   return lastDateStr < todayStr;
+}
+
+/**
+ * Resolve a task's effective Kanban status for a specific YYYY-MM-DD date.
+ * Routine tasks reset to 'Not started' every scheduled day using `daily_statuses`.
+ */
+export function getTaskStatusForDate(
+  task: {
+    status: KanbanStatus;
+    tier?: string;
+    daily_statuses?: Record<string, KanbanStatus>;
+    completed_at?: string;
+  },
+  dateStr: string
+): KanbanStatus {
+  if (!(task.tier || '').toLowerCase().includes('routine')) {
+    return task.status;
+  }
+  const map = task.daily_statuses || {};
+  if (dateStr in map) {
+    return map[dateStr];
+  }
+  // Legacy fallback before daily_statuses existed
+  if (task.status === 'Done' && task.completed_at && Object.keys(map).length === 0) {
+    const dt = new Date(task.completed_at.endsWith('Z') ? task.completed_at : `${task.completed_at}Z`);
+    if (!Number.isNaN(dt.getTime())) {
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      if (`${y}-${m}-${d}` === dateStr) {
+        return 'Done';
+      }
+    }
+  }
+  return 'Not started';
 }
