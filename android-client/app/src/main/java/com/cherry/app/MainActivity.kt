@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Settings
@@ -280,13 +279,13 @@ private fun CherryLockScreen(
     onExitClick: () -> Unit,
 ) {
     val p = LocalCherryPalette.current
-    // Full-bleed plain rose canvas in light mode; deep velvet cherry-obsidian in dark mode.
-    val canvasBg = if (p.isDark) Color(0xFF171112) else Color(0xFFFFD2D2)
-    val wordmarkInk = if (p.isDark) Color(0xFFF6ECEC) else Color(0xFF1E1111)
-    val subtleInk = if (p.isDark) Color(0xFFB5A4A4) else Color(0xFF6B3F3F)
+    // Full-bleed plain rose canvas in light mode; lifted warm plum-cherry (+20% contrast) in dark mode.
+    val canvasBg = if (p.isDark) Color(0xFF47383B) else Color(0xFFFFD2D2)
+    val wordmarkInk = if (p.isDark) Color(0xFFFAF1F1) else Color(0xFF1E1111)
+    val subtleInk = if (p.isDark) Color(0xFFD6C3C6) else Color(0xFF6B3F3F)
     val fpTint = if (p.isDark) Color(0xFFFF6B6B) else Color(0xFFB91C1C)
-    val actionSurface = if (p.isDark) Color(0x18FFFFFF) else Color(0x1A1E1111)
-    val actionBorder = if (p.isDark) Color(0x28FFFFFF) else Color(0x261E1111)
+    val actionSurface = if (p.isDark) Color(0x22FFFFFF) else Color(0x1A1E1111)
+    val actionBorder = if (p.isDark) Color(0x36FFFFFF) else Color(0x261E1111)
 
     Box(
         modifier = Modifier
@@ -347,7 +346,7 @@ private fun CherryLockScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
+                        painter = painterResource(R.drawable.ic_fingerprint),
                         contentDescription = null,
                         tint = fpTint,
                         modifier = Modifier.size(20.dp),
