@@ -327,6 +327,7 @@ private fun OverlayContent(
                             selected = selectedTier,
                             onSelect = { selectedTier = it },
                             modifier = Modifier.weight(1f),
+                            activeColors = com.cherry.app.ui.components.CherrySliderColors.TIER_FILTER,
                         )
                         Box(
                             modifier = Modifier

@@ -938,7 +938,7 @@ export const DayPage: React.FC = () => {
 
       {/* Pinned Quarter Notices (only rendered when at least one note exists) */}
       {periodNotices.length > 0 && (
-        <section className="w-fit max-w-full sm:max-w-md rounded-xl border border-stone-200 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1B1B19] px-5 py-3.5 space-y-2 group">
+        <section className="w-full rounded-xl border border-stone-200 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#1B1B19] px-5 py-3.5 space-y-2 group">
           <div className="flex items-center justify-between gap-8">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
               <Pin className="h-3 w-3 text-cherry-flesh shrink-0" />

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Restaurant
@@ -53,8 +54,8 @@ import com.cherry.app.data.local.PeriodEntity
 import com.cherry.app.data.local.TaskEntity
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.LocalRatingEngine
+import com.cherry.app.ui.components.CherrySliderColors
 import com.cherry.app.ui.components.DaysLeftPill
-import com.cherry.app.ui.components.MetricPill
 import com.cherry.app.ui.components.SegmentedPills
 import com.cherry.app.ui.components.TierDot
 import com.cherry.app.ui.theme.HostGrotesk
@@ -143,7 +144,7 @@ fun TodayScreen(
                     color = p.textPrimary,
                 )
                 Text(
-                    text = "${meta.label} · Day $dayNum of ${meta.totalDays}",
+                    text = "${meta.label} · Day $dayNum",
                     fontFamily = HostGrotesk,
                     fontSize = 12.5.sp,
                     color = p.textMuted,
@@ -151,7 +152,7 @@ fun TodayScreen(
             }
         }
 
-        // Pinned Notes Card (only visible when notes exist)
+        // Pinned Notes Card (full width end-to-end, hidden when empty)
         if (noticeItems.isNotEmpty()) {
             item {
                 Surface(
@@ -159,7 +160,7 @@ fun TodayScreen(
                     color = p.surface,
                     border = BorderStroke(1.dp, p.borderStrong),
                     modifier = Modifier
-                        .widthIn(max = 380.dp)
+                        .fillMaxWidth()
                         .clickable(onClick = onEditNotes),
                 ) {
                     Column(
@@ -201,87 +202,92 @@ fun TodayScreen(
             }
         }
 
-        // Q Keys, JP Log, Violations — subtle distinct pills
+        // Quarter keys, JP Log, Violations — exact webapp styling (emerald / amber / rose)
         item {
+            val emeraldFg = if (p.isDark) Color(0xFF6EE7B7) else Color(0xFF059669)
+            val emeraldBg = if (p.isDark) Color(0x1A10B981) else Color(0xB3ECFDF5)
+            val emeraldBorder = if (p.isDark) Color(0x3310B981) else Color(0xB3A7F3D0)
+
+            val amberFg = if (p.isDark) Color(0xFFFCD34D) else Color(0xFFD97706)
+            val amberBg = if (p.isDark) Color(0x1AF59E0B) else Color(0xBFFFBEB)
+            val amberBorder = if (p.isDark) Color(0x33F59E0B) else Color(0xB3FDE68A)
+
+            val roseFg = if (p.isDark) Color(0xFFFDA4AF) else Color(0xFFE11D48)
+            val roseBg = if (p.isDark) Color(0x1AF43F5E) else Color(0xB3FFF1F2)
+            val roseBorder = if (p.isDark) Color(0x33F43F5E) else Color(0xCCFECDD3)
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MetricPill(
-                    label = "Q Keys",
-                    value = "$keysRemaining / $keysInitial",
-                    tint = if (keysRemaining == 0) p.accent else p.warning,
-                    bgTint = if (keysRemaining == 0) p.accentSoft else p.warningSoft,
-                    modifier = Modifier.clickable(onClick = onOpenViolation),
-                )
-                MetricPill(
-                    label = "JP Log",
-                    value = "${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)}",
-                    tint = if (jpOver) p.accent else p.info,
-                    bgTint = if (jpOver) p.accentSoft else p.infoSoft,
-                    modifier = Modifier.clickable(onClick = onOpenJp),
-                )
-                MetricPill(
-                    label = "Violations",
-                    value = violationsCount.toString(),
-                    tint = if (violationsCount > 0) p.accent else p.textSecondary,
-                    bgTint = if (violationsCount > 0) p.accentSoft else p.pillBg,
-                    modifier = Modifier.clickable(onClick = onOpenViolation),
-                )
-            }
-        }
-
-        // Quick Log Chips (slim monochrome)
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = p.surface,
-                    border = BorderStroke(1.dp, p.border),
-                    modifier = Modifier.clickable(onClick = onOpenJp),
+                    shape = RoundedCornerShape(50),
+                    color = emeraldBg,
+                    border = BorderStroke(1.dp, emeraldBorder),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(Icons.Rounded.Restaurant, null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
-                        Text("Log JP", fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.textSecondary)
+                        Icon(Icons.Rounded.Key, null, tint = emeraldFg, modifier = Modifier.size(13.dp))
+                        Text("Quarter keys", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = emeraldFg.copy(alpha = 0.85f))
+                        Text("$keysRemaining / $keysInitial", fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = emeraldFg)
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = p.surface,
-                    border = BorderStroke(1.dp, p.border),
-                    modifier = Modifier.clickable(onClick = onOpenViolation),
+                    shape = RoundedCornerShape(50),
+                    color = if (jpOver) roseBg else amberBg,
+                    border = BorderStroke(1.dp, if (jpOver) roseBorder else amberBorder),
+                    modifier = Modifier.clickable(onClick = onOpenJp),
                 ) {
+                    val fg = if (jpOver) roseFg else amberFg
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(Icons.Rounded.WarningAmber, null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
-                        Text("Violation", fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.textSecondary)
+                        Icon(Icons.Rounded.Restaurant, null, tint = fg, modifier = Modifier.size(13.dp))
+                        Text("JP Log", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = fg.copy(alpha = 0.85f))
+                        Text("${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)}", fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = roseBg,
+                    border = BorderStroke(1.dp, roseBorder),
+                    modifier = Modifier.clickable(onClick = onOpenViolation),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Rounded.WarningAmber, null, tint = roseFg, modifier = Modifier.size(13.dp))
+                        Text("Violations", fontFamily = HostGrotesk, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = roseFg.copy(alpha = 0.85f))
+                        Text(violationsCount.toString(), fontFamily = HostGrotesk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = roseFg)
                     }
                 }
             }
         }
 
-        // Tier Filter Pills
+        // Color-accurate Tier Filter Pills
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SegmentedPills(
                     options = listOf("All", "Routine", "Must", "Should"),
                     selected = tierFilter,
                     onSelect = { tierFilter = it },
+                    activeColors = CherrySliderColors.TIER_FILTER,
                 )
                 AnimatedVisibility(visible = tierFilter != "All") {
                     SegmentedPills(
                         options = listOf("Not started", "In progress", "Done"),
                         selected = statusTab,
                         onSelect = { statusTab = it },
+                        activeColors = CherrySliderColors.STATUS,
                     )
                 }
             }

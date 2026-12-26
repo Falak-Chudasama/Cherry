@@ -179,6 +179,7 @@ fun TaskSheetModal(
             options = listOf("Routine", "Must Do", "Should Do"),
             selected = tier,
             onSelect = { tier = it },
+            activeColors = com.cherry.app.ui.components.CherrySliderColors.TIER_FILTER,
         )
 
         Spacer(Modifier.height(12.dp))
@@ -190,6 +191,7 @@ fun TaskSheetModal(
             onSelect = {
                 if (initialStatus != "Done") status = it
             },
+            activeColors = com.cherry.app.ui.components.CherrySliderColors.STATUS,
         )
 
         Spacer(Modifier.height(12.dp))

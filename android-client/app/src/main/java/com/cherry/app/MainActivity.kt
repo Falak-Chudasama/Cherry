@@ -662,6 +662,17 @@ private fun CherryMainShell(
                             taskModalDay = day
                             showTaskModal = true
                         },
+                        onSetTaskStatus = { task, newStatus ->
+                            scope.launch {
+                                when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
+                                    is TaskUpdateResult.Ok -> graph.sfx.playUi(UiSfx.ENTER)
+                                    is TaskUpdateResult.Blocked -> {
+                                        graph.sfx.playUi(UiSfx.FAILED)
+                                        snackbarHostState.showSnackbar(res.reason)
+                                    }
+                                }
+                            }
+                        },
                         onEditTask = { task ->
                             editingTask = task
                             taskModalPeriodId = task.periodId

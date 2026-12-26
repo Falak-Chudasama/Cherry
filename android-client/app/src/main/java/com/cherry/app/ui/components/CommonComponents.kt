@@ -1,6 +1,7 @@
 package com.cherry.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,7 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -284,8 +287,10 @@ fun SegmentedPills(
     selected: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    activeColors: Map<String, Color> = emptyMap(),
 ) {
     val p = LocalCherryPalette.current
+    val defaultActiveBg = if (p.isDark) Color(0xFFF5F5F4) else Color(0xFF1C1917)
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -296,11 +301,21 @@ fun SegmentedPills(
     ) {
         options.forEach { opt ->
             val active = opt == selected
+            val targetBg = if (active) (activeColors[opt] ?: defaultActiveBg) else Color.Transparent
+            val hasCustomBg = active && activeColors.containsKey(opt)
+            val targetFg = when {
+                !active -> p.textMuted
+                hasCustomBg -> Color.White
+                p.isDark -> Color(0xFF141413)
+                else -> Color.White
+            }
+            val bg by animateColorAsState(targetBg, tween(200), label = "segBg")
+            val fg by animateColorAsState(targetFg, tween(200), label = "segFg")
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(50))
-                    .background(if (active) p.bg else Color.Transparent)
+                    .background(bg)
                     .clickable { onSelect(opt) }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
@@ -310,12 +325,27 @@ fun SegmentedPills(
                     fontFamily = HostGrotesk,
                     fontSize = 12.5.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (active) p.textPrimary else p.textMuted,
+                    color = fg,
                     maxLines = 1,
                 )
             }
         }
     }
+}
+
+object CherrySliderColors {
+    val TIER_FILTER = mapOf(
+        "All" to Color(0xFFFF5252),
+        "Routine" to Color(0xFF9333EA),
+        "Must" to Color(0xFFF43F5E),
+        "Must Do" to Color(0xFFF43F5E),
+        "Should" to Color(0xFFF97316),
+        "Should Do" to Color(0xFFF97316),
+    )
+    val STATUS = mapOf(
+        "In progress" to Color(0xFF0EA5E9),
+        "Done" to Color(0xFF10B981),
+    )
 }
 
 @Composable
@@ -349,8 +379,9 @@ fun TierAvatar(
 }
 
 /**
- * Floating Temperament HUD overlay — appears right-middle with animated tier GIF + clean
- * thin Host Grotesk delta (no background, no circle, no percentage sign).
+ * Middle-right floating Temperament HUD matching real webapp TemperamentHud.tsx:
+ * inline Host Grotesk delta on the LEFT (with subtle halo) + compact 32dp GIF on the RIGHT,
+ * no background, no circle, no percentage sign.
  */
 @Composable
 fun TemperamentHudOverlay(
@@ -363,33 +394,40 @@ fun TemperamentHudOverlay(
     AnimatedVisibility(
         visible = event != null,
         modifier = modifier,
-        enter = fadeIn(tween(260)) + slideInVertically(tween(260)) { 18 },
-        exit = fadeOut(tween(260)) + slideOutVertically(tween(260)) { 18 },
+        enter = fadeIn(tween(420)) + slideInVertically(tween(420)) { 12 },
+        exit = fadeOut(tween(450)) + slideOutVertically(tween(450)) { 12 },
     ) {
         if (event != null) {
             val tierColor = if (p.isDark) event.displayTier.darkColor else event.displayTier.lightTextColor
+            val haloColor = if (p.isDark) Color(0xE6141413) else Color(0xF2FFFFFF)
             val sign = if (event.isGain) "+" else "-"
             val formattedDelta = "$sign${"%.2f".format(abs(event.delta)).trimEnd('0').trimEnd('.')}"
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Text(
+                    text = formattedDelta,
+                    style = TextStyle(
+                        fontFamily = HostGrotesk,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = tierColor,
+                        shadow = Shadow(
+                            color = haloColor,
+                            offset = Offset.Zero,
+                            blurRadius = 6f,
+                        ),
+                    ),
+                )
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(tierGifRes(event.displayTier))
                         .build(),
                     contentDescription = event.displayTier.label,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(32.dp),
                     contentScale = ContentScale.Fit,
-                )
-                Text(
-                    text = formattedDelta,
-                    fontFamily = HostGrotesk,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = tierColor,
-                    letterSpacing = (-0.2).sp,
                 )
             }
         }
