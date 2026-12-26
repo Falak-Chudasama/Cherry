@@ -279,14 +279,13 @@ private fun CherryLockScreen(
     onExitClick: () -> Unit,
 ) {
     val p = LocalCherryPalette.current
-    // Pure #FFD2D2 plain rose in light mode; clean #141413 obsidian (matches app seamlessly) in dark mode.
-    val canvasBg = if (p.isDark) Color(0xFF141413) else Color(0xFFFFD2D2)
+    // Light mode: full-bleed plain #FFD2D2 rose. Dark mode: clean neutral matte charcoal (#32322F, matches Cherry palette).
+    val canvasBg = if (p.isDark) Color(0xFF32322F) else Color(0xFFFFD2D2)
     val wordmarkInk = if (p.isDark) Color(0xFFF4F3EF) else Color(0xFF1E1111)
-    val subtleInk = if (p.isDark) Color(0xFF9A978E) else Color(0xFF6B3F3F)
+    val subtleInk = if (p.isDark) Color(0xFFB3B0A8) else Color(0xFF6B3F3F)
     val fpTint = if (p.isDark) Color(0xFFFF5252) else Color(0xFFB91C1C)
-    val actionSurface = if (p.isDark) Color(0xFF1E1E1C) else Color(0x1A1E1111)
+    val actionSurface = if (p.isDark) Color(0xFF222220) else Color(0x1A1E1111)
     val actionBorder = if (p.isDark) Color(0x26FFFFFF) else Color(0x261E1111)
-    val logoRes = if (p.isDark) R.drawable.ic_cherry_logo_dark else R.drawable.ic_cherry_logo
 
     Box(
         modifier = Modifier
@@ -304,7 +303,7 @@ private fun CherryLockScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Image(
-                painter = painterResource(logoRes),
+                painter = painterResource(R.drawable.ic_cherry_logo),
                 contentDescription = "Cherry",
                 modifier = Modifier.size(92.dp),
                 contentScale = ContentScale.Fit,
@@ -491,7 +490,7 @@ private fun CherryMainShell(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Image(
-                            painter = painterResource(if (p.isDark) R.drawable.ic_cherry_logo_dark else R.drawable.ic_cherry_logo),
+                            painter = painterResource(R.drawable.ic_cherry_logo),
                             contentDescription = "Cherry",
                             modifier = Modifier.size(22.dp),
                             contentScale = ContentScale.Fit,
