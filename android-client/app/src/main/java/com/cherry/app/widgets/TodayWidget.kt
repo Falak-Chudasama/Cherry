@@ -129,7 +129,7 @@ class TodayWidget : GlanceAppWidget() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Image(
-                                provider = ImageProvider(R.drawable.cherry_logo),
+                                provider = ImageProvider(R.drawable.cherry_logo_dark),
                                 contentDescription = "Cherry",
                                 modifier = GlanceModifier.size(18.dp),
                             )

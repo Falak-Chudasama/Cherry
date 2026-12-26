@@ -279,13 +279,14 @@ private fun CherryLockScreen(
     onExitClick: () -> Unit,
 ) {
     val p = LocalCherryPalette.current
-    // Full-bleed plain rose canvas in light mode; lifted warm plum-cherry (+20% contrast) in dark mode.
-    val canvasBg = if (p.isDark) Color(0xFF47383B) else Color(0xFFFFD2D2)
-    val wordmarkInk = if (p.isDark) Color(0xFFFAF1F1) else Color(0xFF1E1111)
-    val subtleInk = if (p.isDark) Color(0xFFD6C3C6) else Color(0xFF6B3F3F)
-    val fpTint = if (p.isDark) Color(0xFFFF6B6B) else Color(0xFFB91C1C)
-    val actionSurface = if (p.isDark) Color(0x22FFFFFF) else Color(0x1A1E1111)
-    val actionBorder = if (p.isDark) Color(0x36FFFFFF) else Color(0x261E1111)
+    // Pure #FFD2D2 plain rose in light mode; clean #141413 obsidian (matches app seamlessly) in dark mode.
+    val canvasBg = if (p.isDark) Color(0xFF141413) else Color(0xFFFFD2D2)
+    val wordmarkInk = if (p.isDark) Color(0xFFF4F3EF) else Color(0xFF1E1111)
+    val subtleInk = if (p.isDark) Color(0xFF9A978E) else Color(0xFF6B3F3F)
+    val fpTint = if (p.isDark) Color(0xFFFF5252) else Color(0xFFB91C1C)
+    val actionSurface = if (p.isDark) Color(0xFF1E1E1C) else Color(0x1A1E1111)
+    val actionBorder = if (p.isDark) Color(0x26FFFFFF) else Color(0x261E1111)
+    val logoRes = if (p.isDark) R.drawable.ic_cherry_logo_dark else R.drawable.ic_cherry_logo
 
     Box(
         modifier = Modifier
@@ -303,7 +304,7 @@ private fun CherryLockScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Image(
-                painter = painterResource(R.drawable.ic_cherry_logo),
+                painter = painterResource(logoRes),
                 contentDescription = "Cherry",
                 modifier = Modifier.size(92.dp),
                 contentScale = ContentScale.Fit,
@@ -490,7 +491,7 @@ private fun CherryMainShell(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Image(
-                            painter = painterResource(R.drawable.ic_cherry_logo),
+                            painter = painterResource(if (p.isDark) R.drawable.ic_cherry_logo_dark else R.drawable.ic_cherry_logo),
                             contentDescription = "Cherry",
                             modifier = Modifier.size(22.dp),
                             contentScale = ContentScale.Fit,
