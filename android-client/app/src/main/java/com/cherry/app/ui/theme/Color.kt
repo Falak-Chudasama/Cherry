@@ -15,16 +15,16 @@ val CherryAccent = CherryRed
 val CherryAccentSoft = Color(0x24FF5252)       // ~14% alpha dark-mode critical tint
 val CherryAccentSoftLight = Color(0x1AFF5252)  // ~10% alpha light-mode critical tint
 
-// Semantic Status Colors
+// Semantic Status Colors (vivid fresh green + bright yellow — zero muddy pine/brown)
 val CherryPositive = Color(0xFF4ADE80)
-val CherryPositiveSoft = Color(0x1F4ADE80)
-val CherryPositiveLight = Color(0xFF15803D)
-val CherryPositiveSoftLight = Color(0x1A15803D)
+val CherryPositiveSoft = Color(0x244ADE80)
+val CherryPositiveLight = Color(0xFF22C55E)
+val CherryPositiveSoftLight = Color(0x2422C55E)
 
-val CherryAmber = Color(0xFFF59E0B)
-val CherryAmberSoft = Color(0x1FF59E0B)
-val CherryAmberLight = Color(0xFFB45309)
-val CherryAmberSoftLight = Color(0x1AB45309)
+val CherryAmber = Color(0xFFFACC15)
+val CherryAmberSoft = Color(0x24FACC15)
+val CherryAmberLight = Color(0xFFEAB308)
+val CherryAmberSoftLight = Color(0x30FACC15)
 
 val CherryBlue = Color(0xFF60A5FA)
 val CherryBlueSoft = Color(0x1F60A5FA)
@@ -72,16 +72,16 @@ val TierShouldDark = Color(0xFFFB923C)            // Vivid orange
 val TierShouldTileLight = Color(0xFFFFF1E6)
 val TierShouldTileDark = Color(0xFF382214)
 
-// Task Status Tag Tokens (Gray Not started / Yellow In progress / Green Done)
-val StatusInProgressTextLight = Color(0xFF854D0E) // 6.40:1 on soft yellow over #FFFFFF
-val StatusInProgressBgLight = Color(0x2EEAB308)   // ~18% alpha of #EAB308
-val StatusInProgressTextDark = Color(0xFFFACC15)  // 10.2:1 on dark card
-val StatusInProgressBgDark = Color(0x26FACC15)    // ~15% alpha of #FACC15
+// Task Status Tag Tokens (Gray Not started / Bright Yellow In progress / Vivid Green Done)
+val StatusInProgressTextLight = Color(0xFF171715) // Crisp charcoal ink on sunny yellow pill (zero brown!)
+val StatusInProgressBgLight = Color(0x4DFACC15)   // ~30% bright yellow (#FACC15)
+val StatusInProgressTextDark = Color(0xFFFACC15)  // Bright sunny yellow
+val StatusInProgressBgDark = Color(0x29FACC15)    // ~16% yellow
 
-val StatusDoneTextLight = Color(0xFF166534)       // 6.23:1 on 10% green over #FFFFFF (#15803D was 4.38:1)
-val StatusDoneBgLight = Color(0x1A15803D)         // 10% alpha of #15803D
-val StatusDoneTextDark = Color(0xFF4ADE80)        // 8.19:1 on 10% green over #1C1C1A
-val StatusDoneBgDark = Color(0x1A4ADE80)          // 10% alpha of #4ADE80
+val StatusDoneTextLight = Color(0xFF16A34A)       // Crisp vivid green
+val StatusDoneBgLight = Color(0x2622C55E)         // ~15% vivid green (#22C55E)
+val StatusDoneTextDark = Color(0xFF4ADE80)        // Electric green
+val StatusDoneBgDark = Color(0x244ADE80)          // ~14% green
 
 // Distinctive Pinned Notes Well (warm parchment/amber tint — calm, never distracting)
 val NotesSurfaceLight = Color(0xFFFEF9EC)

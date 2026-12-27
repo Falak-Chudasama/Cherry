@@ -952,7 +952,7 @@ private fun StatusTagPill(
                     modifier = Modifier
                         .size(5.dp)
                         .clip(CircleShape)
-                        .background(p.statusInProgressText),
+                        .background(p.warning),
                 )
                 Text(
                     text = "In progress",

@@ -23,7 +23,7 @@ export function useToast() {
 }
 
 const iconByKind: Record<ToastKind, ReactNode> = {
-  success: <CheckCircle2 className="h-4 w-4 text-[#15803D] dark:text-[#4ADE80] shrink-0" />,
+  success: <CheckCircle2 className="h-4 w-4 text-[#22C55E] dark:text-[#4ADE80] shrink-0" />,
   error: <AlertCircle className="h-4 w-4 text-accent-text dark:text-accent shrink-0" />,
   info: <Info className="h-4 w-4 text-ink-secondary shrink-0" />,
 };

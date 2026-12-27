@@ -715,7 +715,7 @@ export const QuarterPage: React.FC = () => {
         <div className="p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-[11.5px] font-medium text-ink-muted">
             <span>In progress</span>
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--status-ip-text)' }} />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--status-ip-dot)' }} />
           </div>
           <div>
             <div className="text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
@@ -728,7 +728,7 @@ export const QuarterPage: React.FC = () => {
         <div className="p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-[11.5px] font-medium text-ink-muted">
             <span>Done</span>
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--positive)' }} />
+            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: 'var(--positive)' }} />
           </div>
           <div>
             <div className="text-2xl font-semibold tracking-tight tabular-nums text-ink-primary">
@@ -833,7 +833,7 @@ export const QuarterPage: React.FC = () => {
                     {col.status === 'Done' ? (
                       <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: 'var(--positive)' }} />
                     ) : col.status === 'In progress' ? (
-                      <Clock className="h-4 w-4 shrink-0" style={{ color: 'var(--status-ip-text)' }} />
+                      <Clock className="h-4 w-4 shrink-0" style={{ color: 'var(--status-ip-dot)' }} />
                     ) : (
                       <Circle className="h-4 w-4 text-ink-muted shrink-0" />
                     )}

@@ -679,8 +679,8 @@ object CherrySliderColors {
     } else {
         mapOf(
             "Not started" to Color(0xFF52525B), // Gray
-            "In progress" to Color(0xFFEAB308), // Yellow
-            "Done" to Color(0xFF15803D),        // Green
+            "In progress" to Color(0xFFEAB308), // Bright Yellow
+            "Done" to Color(0xFF22C55E),        // Vivid Green
         )
     }
 

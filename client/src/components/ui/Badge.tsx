@@ -10,7 +10,7 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 
 const DOT_COLORS: Record<BadgeTone, string> = {
   neutral: 'bg-ink-muted',
-  positive: 'bg-[#15803D] dark:bg-[#4ADE80]',
+  positive: 'bg-[#22C55E] dark:bg-[#4ADE80]',
   warning: 'bg-[#B45309] dark:bg-[#F59E0B]',
   critical: 'bg-accent-text dark:bg-accent',
 };
