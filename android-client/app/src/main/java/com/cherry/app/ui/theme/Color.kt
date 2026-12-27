@@ -2,11 +2,11 @@ package com.cherry.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Locked Brand Accent (from cherry-icon.svg / ic_cherry_logo.xml)
+// Locked Brand Accent (vivid pure Cherry red — no dull maroon!)
 val CherryRed = Color(0xFFFF5252)          // Core logo flesh & dark-mode accent
-val CherryRedDark = Color(0xFFCB2328)      // Light-mode AA text & white-text CTA fill (5.51:1)
-val CherryRedHoverLight = Color(0xFFB81F23) // Light-mode accent hover
-val CherryRedHoverDark = Color(0xFFFF7070) // Dark-mode accent hover / inline red (6.48:1)
+val CherryRedDark = Color(0xFFF03E3E)      // Vivid light-mode CTA & red accent (zero maroon!)
+val CherryRedHoverLight = Color(0xFFE03131) // Light-mode accent hover
+val CherryRedHoverDark = Color(0xFFFF7070) // Dark-mode accent hover / inline red
 val CherryBlush = Color(0xFFFFCCCC)        // Logo pastel highlight
 val CherryLeaf = Color(0xFF89D66D)         // Logo leaf green
 
@@ -35,40 +35,40 @@ val CherryBlueSoftLight = Color(0x1A2563EB)
 val TierProfessionalLightText = Color(0xFF8A6200) // 5.49:1 on #FFFFFF, 5.11:1 on #F7F7F5
 val TierSoldierLightText = Color(0xFFB24C05)      // 5.34:1 on #FFFFFF, 4.98:1 on #F7F7F5 (replaces #C2570C which is 4.20:1 on #F7F7F5)
 
-// Telemetry Bar Accent Tokens (explicit Today/Day override — WCAG AA)
-val TelemetryKeysLight = Color(0xFF047857)        // 5.48:1 on #FFFFFF
-val TelemetryKeysBgLight = Color(0x14047857)      // Soft green tint well (~8%)
-val TelemetryKeysDark = Color(0xFF34D399)         // 8.88:1 on #1C1C1A
-val TelemetryKeysBgDark = Color(0x1F34D399)       // Soft green tint well (~12%)
+// Telemetry Bar Accent Tokens (vivid, clear, non-dull — JP Log is true yellow!)
+val TelemetryKeysLight = Color(0xFF059669)
+val TelemetryKeysBgLight = Color(0x1810B981)
+val TelemetryKeysDark = Color(0xFF34D399)
+val TelemetryKeysBgDark = Color(0x2234D399)
 
-val TelemetryJpLight = Color(0xFFB45309)          // 5.02:1 on #FFFFFF
-val TelemetryJpBgLight = Color(0x14B45309)        // Soft amber tint well (~8%)
-val TelemetryJpDark = Color(0xFFFBBF24)           // 10.22:1 on #1C1C1A
-val TelemetryJpBgDark = Color(0x1FFBBF24)         // Soft amber tint well (~12%)
+val TelemetryJpLight = Color(0xFFCA8A04)          // Crisp golden-yellow, visible on white
+val TelemetryJpBgLight = Color(0x24EAB308)        // Soft yellow tint well
+val TelemetryJpDark = Color(0xFFFACC15)           // Bright yellow
+val TelemetryJpBgDark = Color(0x24FACC15)         // Soft yellow tint well
 
-val TelemetryViolationsLight = Color(0xFFBE123C)  // 6.29:1 on #FFFFFF
-val TelemetryViolationsBgLight = Color(0x12BE123C) // Soft rose tint at 0 (~7%)
-val TelemetryViolationsActiveBgLight = Color(0x1ABE123C) // Bolder fill when > 0 (~10%)
-val TelemetryViolationsDark = Color(0xFFFB7185)   // 6.34:1 on #1C1C1A
-val TelemetryViolationsBgDark = Color(0x14FB7185) // Soft rose tint at 0 (~8%)
-val TelemetryViolationsActiveBgDark = Color(0x24FB7185) // Bolder fill when > 0 (~14%)
+val TelemetryViolationsLight = Color(0xFFE11D48)  // Vivid rose-red
+val TelemetryViolationsBgLight = Color(0x16F43F5E)
+val TelemetryViolationsActiveBgLight = Color(0x22F43F5E)
+val TelemetryViolationsDark = Color(0xFFFB7185)
+val TelemetryViolationsBgDark = Color(0x18FB7185)
+val TelemetryViolationsActiveBgDark = Color(0x28FB7185)
 
-// Task Tier Identification Tokens (Purple Routine / Red Must / Orange Should)
-val TierMustLight = Color(0xFFCB2328)             // 5.51:1 on #FFFFFF
-val TierMustDark = Color(0xFFFF5252)              // 5.87:1 vs #121211, 5.46:1 on #1C1C1A
-val TierMustActiveTextDark = Color(0xFFFF6B6B)
-val TierMustTileLight = Color(0xFFFEEBEC)
-val TierMustTileDark = Color(0xFF3A1B1E)
+// Task Tier Identification Tokens (Vivid Purple Routine / True Deep Red Must / Vivid Orange Should)
+val TierMustLight = Color(0xFFDC2626)             // Pure deep crimson red (distinct from coral accent)
+val TierMustDark = Color(0xFFFF2E2E)              // Electric true red (distinct from coral #FF5252)
+val TierMustActiveTextDark = Color(0xFFFF4D4D)
+val TierMustTileLight = Color(0xFFFEE2E2)
+val TierMustTileDark = Color(0xFF3A1616)
 
-val TierRoutineLight = Color(0xFF7E22CE)          // 6.98:1 on #FFFFFF (Purple)
-val TierRoutineDark = Color(0xFFC084FC)           // 7.10:1 on #1C1C1A (Purple)
+val TierRoutineLight = Color(0xFF9333EA)          // Proper vivid purple
+val TierRoutineDark = Color(0xFFC084FC)           // Bright purple
 val TierRoutineTileLight = Color(0xFFF3E8FF)
 val TierRoutineTileDark = Color(0xFF2B1D3B)
-val TierRoutineMutedLight = Color(0xFF8B5CF6)
+val TierRoutineMutedLight = Color(0xFFA855F7)
 val TierRoutineMutedDark = Color(0xFFA78BFA)
 
-val TierShouldLight = Color(0xFFC2410C)           // 5.18:1 on #FFFFFF (Orange)
-val TierShouldDark = Color(0xFFFB923C)            // 8.40:1 vs #121211 (Orange)
+val TierShouldLight = Color(0xFFF97316)           // Proper vivid orange
+val TierShouldDark = Color(0xFFFB923C)            // Vivid orange
 val TierShouldTileLight = Color(0xFFFFF1E6)
 val TierShouldTileDark = Color(0xFF382214)
 

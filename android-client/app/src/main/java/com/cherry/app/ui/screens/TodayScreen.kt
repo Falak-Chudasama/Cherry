@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -88,6 +89,8 @@ import com.cherry.app.data.local.TaskEntity
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.DaysLeftBadge
 import com.cherry.app.domain.LocalRatingEngine
+import com.cherry.app.reminders.ReminderParser
+import com.cherry.app.reminders.TaskAlarm
 import com.cherry.app.ui.components.CherryButton
 import com.cherry.app.ui.components.CherryButtonVariant
 import com.cherry.app.ui.components.CherrySliderColors
@@ -154,6 +157,7 @@ fun TodayScreen(
     periodTasks: List<TaskEntity>,
     jpUsed: Double,
     violationsCount: Int,
+    taskAlarms: Map<String, TaskAlarm> = emptyMap(),
     onSetTaskStatus: (TaskEntity, String) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onReorderTasks: (List<String>) -> Unit,
@@ -763,6 +767,7 @@ fun TodayScreen(
                             task = task,
                             effectiveStatus = effStatus,
                             badge = badge,
+                            alarmMs = taskAlarms[task.taskId]?.triggerAtMs,
                             isLockedShould = isLockedShould,
                             isAllMode = tierFilter == "All",
                             canDrag = canDrag,
@@ -998,6 +1003,7 @@ private fun TodayTaskRow(
     task: TaskEntity,
     effectiveStatus: String,
     badge: DaysLeftBadge?,
+    alarmMs: Long? = null,
     isLockedShould: Boolean,
     isAllMode: Boolean,
     canDrag: Boolean,
@@ -1019,7 +1025,7 @@ private fun TodayTaskRow(
     val targetLift = if (p.isDark) 3.dp else 6.dp
     val liftElevation by animateDpAsState(if (isDragging) targetLift else 0.dp, tween(140), label = "dragElev")
 
-    val hasMeta = isAllMode || badge != null || subtasks.isNotEmpty()
+    val hasMeta = isAllMode || badge != null || subtasks.isNotEmpty() || (!isDone && alarmMs != null)
 
     val checkboxDescription = when {
         isDone -> "${task.title}, completed"
@@ -1167,6 +1173,27 @@ private fun TodayTaskRow(
                         if (badge != null) {
                             Box(modifier = Modifier.align(Alignment.CenterVertically)) {
                                 DaysLeftPill(badge)
+                            }
+                        }
+                        if (!isDone && alarmMs != null) {
+                            val alarmLabel = remember(alarmMs) { ReminderParser.formatDisplayLabel(alarmMs) }
+                            Row(
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsNone,
+                                    contentDescription = null,
+                                    tint = p.textMuted,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = alarmLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = p.textMuted,
+                                    maxLines = 1,
+                                )
                             }
                         }
                         if (subtasks.isNotEmpty()) {

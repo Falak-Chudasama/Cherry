@@ -18,11 +18,10 @@
 # Room entities and DAOs
 -keep class com.cherry.app.data.local.** { *; }
 
-# Keep Glance widget receivers & WorkManager workers
+# Keep WorkManager workers
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
--keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver { *; }
 -keep class com.cherry.app.reminders.** { *; }
 -keep class com.cherry.app.tiles.** { *; }
 

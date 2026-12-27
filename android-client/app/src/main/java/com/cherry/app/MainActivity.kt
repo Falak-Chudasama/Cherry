@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -92,6 +93,7 @@ import com.cherry.app.domain.HudFeedbackEvent
 import com.cherry.app.domain.Tier
 import com.cherry.app.media.TemperamentSfx
 import com.cherry.app.media.UiSfx
+import com.cherry.app.reminders.TaskAlarmStore
 import com.cherry.app.ui.components.MorningSettlementCard
 import com.cherry.app.ui.components.TemperamentHudOverlay
 import com.cherry.app.ui.components.TierAvatar
@@ -124,6 +126,7 @@ class MainActivity : FragmentActivity() {
     private val isUnlocked = mutableStateOf(false)
     private val lockStatusText = mutableStateOf<String?>(null)
     private val needsBiometricEnroll = mutableStateOf(false)
+    private val permanentLockoutFallback = mutableStateOf(false)
     private var isPromptShowing = false
     private var userDismissedPrompt = false
 
@@ -145,6 +148,8 @@ class MainActivity : FragmentActivity() {
             val unlocked by isUnlocked
             val statusMsg by lockStatusText
             val enrollRequired by needsBiometricEnroll
+            val pinFallback by permanentLockoutFallback
+            val lockoutUntilMs by graph.prefs.biometricLockoutUntilMs.collectAsState()
 
             CherryTheme(darkTheme = isDark) {
                 if (unlocked) {
@@ -156,9 +161,22 @@ class MainActivity : FragmentActivity() {
                     CherryLockScreen(
                         statusMessage = statusMsg,
                         needsEnroll = enrollRequired,
+                        lockoutUntilMs = lockoutUntilMs,
+                        usePinFallback = pinFallback,
+                        onLockoutExpired = {
+                            graph.prefs.clearBiometricLockout()
+                            lockStatusText.value = null
+                            userDismissedPrompt = false
+                            permanentLockoutFallback.value = false
+                            requestFingerprintUnlock(force = true)
+                        },
                         onUnlockClick = {
                             userDismissedPrompt = false
-                            requestFingerprintUnlock(force = true)
+                            if (pinFallback) {
+                                requestDeviceCredentialUnlock()
+                            } else {
+                                requestFingerprintUnlock(force = true)
+                            }
                         },
                         onOpenEnroll = { openBiometricSettings() },
                         onExitClick = { finish() },
@@ -170,9 +188,17 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val graph = (application as CherryApp).graph
+        val app = application as CherryApp
+        val graph = app.graph
         lifecycleScope.launch { graph.repository.purgeExpiredPeriodReminders() }
-        if (!isUnlocked.value && !userDismissedPrompt) {
+        // Immediately refresh connection status & sync when returning to the app
+        app.triggerInstantSync(delayMs = 150L)
+        val remainingLock = graph.prefs.biometricLockoutUntilMs.value - System.currentTimeMillis()
+        if (remainingLock <= 0L && graph.prefs.biometricLockoutUntilMs.value > 0L) {
+            graph.prefs.clearBiometricLockout()
+            lockStatusText.value = null
+        }
+        if (!isUnlocked.value && !userDismissedPrompt && remainingLock <= 0L) {
             window.decorView.post {
                 if (!isUnlocked.value && !isPromptShowing && !userDismissedPrompt) {
                     requestFingerprintUnlock(force = false)
@@ -183,7 +209,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !isUnlocked.value && !isPromptShowing && !userDismissedPrompt) {
+        val app = application as CherryApp
+        val lockedOut = app.graph.prefs.biometricLockoutUntilMs.value > System.currentTimeMillis()
+        if (hasFocus && !isUnlocked.value && !isPromptShowing && !userDismissedPrompt && !lockedOut) {
             requestFingerprintUnlock(force = false)
         }
     }
@@ -221,8 +249,61 @@ class MainActivity : FragmentActivity() {
         runCatching { startActivity(intent) }
     }
 
+    private fun requestDeviceCredentialUnlock() {
+        if (isUnlocked.value || isPromptShowing) return
+        val bm = BiometricManager.from(this)
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+        } else {
+            return
+        }
+        if (bm.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            lockStatusText.value = "Set up screen lock in Settings"
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isPromptShowing = false
+                    userDismissedPrompt = false
+                    permanentLockoutFallback.value = false
+                    (application as CherryApp).graph.prefs.clearBiometricLockout()
+                    lockStatusText.value = null
+                    isUnlocked.value = true
+                    requestNotificationPermissionIfNeeded()
+                    (application as CherryApp).triggerInstantSync(delayMs = 100L)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    isPromptShowing = false
+                    userDismissedPrompt = true
+                    lockStatusText.value = "Unlock required"
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Cherry")
+            .setSubtitle("Use device PIN or pattern to unlock")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        isPromptShowing = true
+        runCatching { prompt.authenticate(info) }.onFailure { isPromptShowing = false }
+    }
+
     private fun requestFingerprintUnlock(force: Boolean) {
         if (isUnlocked.value || isPromptShowing) return
+        val app = application as CherryApp
+        val prefs = app.graph.prefs
+        val now = System.currentTimeMillis()
+        if (prefs.biometricLockoutUntilMs.value > now) {
+            return
+        } else if (prefs.biometricLockoutUntilMs.value > 0L) {
+            prefs.clearBiometricLockout()
+        }
+
         val bm = BiometricManager.from(this)
         val authenticators = when {
             bm.canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS -> BIOMETRIC_STRONG
@@ -249,26 +330,47 @@ class MainActivity : FragmentActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     isPromptShowing = false
                     userDismissedPrompt = false
+                    permanentLockoutFallback.value = false
+                    prefs.clearBiometricLockout()
                     lockStatusText.value = null
                     isUnlocked.value = true
                     requestNotificationPermissionIfNeeded()
+                    app.triggerInstantSync(delayMs = 100L)
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     isPromptShowing = false
-                    if (
-                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                        errorCode == BiometricPrompt.ERROR_USER_CANCELED
-                    ) {
-                        userDismissedPrompt = true
-                        lockStatusText.value = "Fingerprint required"
-                    } else if (errorCode != BiometricPrompt.ERROR_CANCELED) {
-                        lockStatusText.value = errString.toString()
+                    when (errorCode) {
+                        BiometricPrompt.ERROR_LOCKOUT -> {
+                            prefs.setBiometricLockoutUntil(System.currentTimeMillis() + 5 * 60_000L)
+                            userDismissedPrompt = true
+                            lockStatusText.value = null
+                        }
+                        BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> {
+                            permanentLockoutFallback.value = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                            prefs.setBiometricLockoutUntil(System.currentTimeMillis() + 5 * 60_000L)
+                            userDismissedPrompt = true
+                            lockStatusText.value = null
+                        }
+                        BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                        BiometricPrompt.ERROR_USER_CANCELED -> {
+                            userDismissedPrompt = true
+                            lockStatusText.value = "Fingerprint required"
+                        }
+                        BiometricPrompt.ERROR_CANCELED -> Unit
+                        else -> {
+                            lockStatusText.value = errString.toString()
+                        }
                     }
                 }
 
                 override fun onAuthenticationFailed() {
-                    // System prompt stays open and lets user retry.
+                    val lockoutUntil = prefs.recordBiometricFailure(maxAttempts = 5, lockoutMs = 5 * 60_000L)
+                    if (lockoutUntil > 0L) {
+                        isPromptShowing = false
+                        userDismissedPrompt = true
+                        lockStatusText.value = null
+                    }
                 }
             },
         )
@@ -292,6 +394,9 @@ class MainActivity : FragmentActivity() {
 private fun CherryLockScreen(
     statusMessage: String?,
     needsEnroll: Boolean,
+    lockoutUntilMs: Long,
+    usePinFallback: Boolean,
+    onLockoutExpired: () -> Unit,
     onUnlockClick: () -> Unit,
     onOpenEnroll: () -> Unit,
     onExitClick: () -> Unit,
@@ -301,9 +406,26 @@ private fun CherryLockScreen(
     val canvasBg = if (p.isDark) Color(0xFF32322F) else Color(0xFFFFD2D2)
     val wordmarkInk = if (p.isDark) Color(0xFFF4F3EF) else Color(0xFF1E1111)
     val subtleInk = if (p.isDark) Color(0xFFB3B0A8) else Color(0xFF6B3F3F)
-    val fpTint = if (p.isDark) Color(0xFFFF5252) else Color(0xFFB91C1C)
+    val fpTint = if (p.isDark) Color(0xFFFF5252) else Color(0xFFEF4444)
     val actionSurface = if (p.isDark) Color(0xFF222220) else Color(0x1A1E1111)
     val actionBorder = if (p.isDark) Color(0x26FFFFFF) else Color(0x261E1111)
+
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    val remainingSec = ((lockoutUntilMs - nowMs) / 1000L).coerceAtLeast(0L)
+    val isLockedOut = lockoutUntilMs > 0L && remainingSec > 0L
+
+    LaunchedEffect(lockoutUntilMs) {
+        if (lockoutUntilMs <= 0L) return@LaunchedEffect
+        while (true) {
+            val cur = System.currentTimeMillis()
+            nowMs = cur
+            if (cur >= lockoutUntilMs) {
+                onLockoutExpired()
+                break
+            }
+            delay(1000L)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -329,15 +451,15 @@ private fun CherryLockScreen(
             Text(
                 text = "Cherry",
                 fontFamily = Newsreader,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 35.sp,
+                fontWeight = FontWeight.Bold,
                 color = wordmarkInk,
-                letterSpacing = (-0.5).sp,
+                letterSpacing = (-0.6).sp,
             )
         }
 
-        // Bottom retry controls — only shown if prompt was dismissed or fingerprint unavailable
-        if (statusMessage != null || needsEnroll) {
+        // Bottom retry / 5-minute cooldown controls
+        if (isLockedOut || statusMessage != null || needsEnroll || usePinFallback) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -345,7 +467,17 @@ private fun CherryLockScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (statusMessage != null) {
+                if (isLockedOut) {
+                    val mins = remainingSec / 60L
+                    val secs = remainingSec % 60L
+                    Text(
+                        text = "Too many attempts · try again in %d:%02d".format(mins, secs),
+                        fontFamily = HostGrotesk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = subtleInk,
+                    )
+                } else if (statusMessage != null) {
                     Text(
                         text = statusMessage,
                         fontFamily = HostGrotesk,
@@ -353,29 +485,35 @@ private fun CherryLockScreen(
                         color = subtleInk,
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(actionSurface)
-                        .border(1.dp, actionBorder, RoundedCornerShape(50))
-                        .clickable(onClick = if (needsEnroll) onOpenEnroll else onUnlockClick)
-                        .padding(horizontal = 20.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_fingerprint),
-                        contentDescription = null,
-                        tint = fpTint,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = if (needsEnroll) "Open Settings" else "Tap to unlock",
-                        fontFamily = HostGrotesk,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = wordmarkInk,
-                    )
+                if (!isLockedOut || usePinFallback) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(actionSurface)
+                            .border(1.dp, actionBorder, RoundedCornerShape(50))
+                            .clickable(onClick = if (needsEnroll) onOpenEnroll else onUnlockClick)
+                            .padding(horizontal = 20.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fingerprint),
+                            contentDescription = null,
+                            tint = fpTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = when {
+                                needsEnroll -> "Open Settings"
+                                usePinFallback -> "Use phone PIN"
+                                else -> "Tap to unlock"
+                            },
+                            fontFamily = HostGrotesk,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = wordmarkInk,
+                        )
+                    }
                 }
                 Text(
                     text = "Close",
@@ -449,7 +587,7 @@ private fun CherryMainShell(
                 graph.sfx.playTemperament(if (ev.isGain) TemperamentSfx.HIGH else TemperamentSfx.LOW)
             }
             activeHud = ev
-            delay(3600)
+            delay(4500L)
             if (activeHud?.id == ev.id) activeHud = null
         }
     }
@@ -776,16 +914,18 @@ private fun CherryMainShell(
     }
 
     if (showTaskModal) {
+        val modalContext = androidx.compose.ui.platform.LocalContext.current
         TaskSheetModal(
             existing = editingTask,
             defaultPeriodId = taskModalPeriodId,
             defaultDay = taskModalDay,
             onDismiss = { showTaskModal = false },
-            onSave = { title, desc, tier, status, pid, days, subtasks ->
+            onSave = { title, desc, tier, status, pid, days, subtasks, alarmTriggerMs ->
                 scope.launch {
                     val existing = editingTask
+                    val targetTaskId: String
                     if (existing == null) {
-                        graph.repository.createTask(
+                        val created = graph.repository.createTask(
                             title = title,
                             tier = tier,
                             status = status,
@@ -794,7 +934,9 @@ private fun CherryMainShell(
                             description = desc,
                             subtasks = subtasks,
                         )
+                        targetTaskId = created.taskId
                     } else {
+                        targetTaskId = existing.taskId
                         graph.repository.updateTask(
                             taskId = existing.taskId,
                             title = title,
@@ -821,6 +963,11 @@ private fun CherryMainShell(
                                 }
                             }
                         }
+                    }
+                    if (alarmTriggerMs != null && status != "Done") {
+                        TaskAlarmStore.setAndSchedule(modalContext, targetTaskId, title, alarmTriggerMs)
+                    } else {
+                        TaskAlarmStore.removeAndCancel(modalContext, targetTaskId)
                     }
                 }
             },
@@ -860,7 +1007,7 @@ private fun TopBarTierAvatar(
             .clip(CircleShape)
             .clickable(onClick = onClick),
     ) {
-        TierAvatar(tier = curTier, size = 36.dp, showRing = false)
+        TierAvatar(tier = curTier, size = 36.dp, showRing = true)
     }
 }
 
@@ -899,6 +1046,7 @@ private fun TodayTabRoute(
     val currentTasks by graph.db.taskDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
     val currentJp by graph.db.jpDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
     val currentViolations by graph.db.violationDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val taskAlarms by TaskAlarmStore.alarms.collectAsState()
     val jpUsedCurrent = remember(currentJp) { currentJp.sumOf { it.jpValue } }
 
     TodayScreen(
@@ -906,6 +1054,7 @@ private fun TodayTabRoute(
         periodTasks = currentTasks,
         jpUsed = jpUsedCurrent,
         violationsCount = currentViolations.size,
+        taskAlarms = taskAlarms,
         onSetTaskStatus = { task, newStatus ->
             scope.launch {
                 when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
@@ -1035,16 +1184,17 @@ private fun ProfileTabRoute(
     graph: CherryGraph,
     currentYear: Int,
 ) {
+    val currentPeriodId = remember { CherryCalendar.getPeriodForDay(CherryCalendar.todayLocal()).second }
     val profile by graph.db.profileDao().observeProfile().collectAsState(initial = null)
     val closedPeriods by graph.db.periodDao().observeClosedPeriods().collectAsState(initial = emptyList())
-    val recentEvents by graph.db.ratingEventDao().observeRecent(60).collectAsState(initial = emptyList())
+    val periodEvents by graph.db.ratingEventDao().observeByPeriod(currentPeriodId, 80).collectAsState(initial = emptyList())
     val yearEvents by graph.db.ratingEventDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
     val yearSnapshots by graph.db.dailySnapshotDao().observeByYear("$currentYear-%").collectAsState(initial = emptyList())
 
     ProfileScreen(
         profile = profile,
         closedPeriods = closedPeriods,
-        recentEvents = recentEvents,
+        recentEvents = periodEvents,
         yearEvents = yearEvents,
         yearSnapshots = yearSnapshots,
     )
@@ -1104,11 +1254,13 @@ private fun SettingsModalRoute(
     val soundEnabled by graph.prefs.soundEnabled.collectAsState()
     val themeMode by graph.prefs.themeMode.collectAsState()
     val rules by graph.db.ruleDao().observeActive().collectAsState(initial = emptyList())
+    var isSyncing by remember { mutableStateOf(false) }
 
     SettingsModal(
         serverUrl = serverUrl,
         syncConnected = syncConnected,
         lastSyncStatus = lastSyncStatus,
+        isSyncing = isSyncing,
         pendingOutboxCount = pendingOutboxCount,
         quarterJpLimit = qJpLimit,
         surplusJpLimit = sJpLimit,
@@ -1116,11 +1268,17 @@ private fun SettingsModalRoute(
         themeMode = themeMode,
         rules = rules,
         onDismiss = onDismiss,
-        onSaveServerUrl = { graph.prefs.setServerUrl(it) },
         onSyncNow = {
-            scope.launch {
-                val ok = graph.repository.syncNow()
-                snackbarHostState.showSnackbar(if (ok) "Synced" else "Offline")
+            if (!isSyncing) {
+                scope.launch {
+                    isSyncing = true
+                    try {
+                        val ok = graph.repository.syncNow()
+                        snackbarHostState.showSnackbar(if (ok) "Synced" else "Offline")
+                    } finally {
+                        isSyncing = false
+                    }
+                }
             }
         },
         onSaveJpLimits = { q, s ->

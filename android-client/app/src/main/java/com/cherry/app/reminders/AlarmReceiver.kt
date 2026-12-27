@@ -18,9 +18,10 @@ import kotlinx.coroutines.launch
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val reminderId = intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_ID) ?: return
+        val itemId = intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_ID) ?: return
         val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Reminder"
         val triggerMs = intent.getLongExtra(ReminderScheduler.EXTRA_TRIGGER_MS, System.currentTimeMillis())
+        val isTask = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_TASK, false)
 
         ReminderScheduler.ensureChannels(context)
 
@@ -28,15 +29,25 @@ class AlarmReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as? CherryApp
-                val entity = app?.graph?.db?.reminderDao()?.getById(reminderId)
-                if (entity != null && entity.isCompleted) {
-                    return@launch
+                val displayTitle: String
+                if (isTask) {
+                    val task = app?.graph?.db?.taskDao()?.getById(itemId)
+                    if (task != null && (task.deletedAt != null || task.status == "Done")) {
+                        TaskAlarmStore.removeAndCancel(context, itemId)
+                        return@launch
+                    }
+                    displayTitle = task?.title ?: title
+                } else {
+                    val entity = app?.graph?.db?.reminderDao()?.getById(itemId)
+                    if (entity != null && entity.isCompleted) {
+                        return@launch
+                    }
+                    displayTitle = entity?.title ?: title
                 }
-                val displayTitle = entity?.title ?: title
                 val timeLabel = ReminderParser.formatTime12h(
                     java.time.Instant.ofEpochMilli(triggerMs).atZone(ReminderParser.ZONE).toLocalTime()
                 )
-                showNotification(context, reminderId, displayTitle, timeLabel)
+                showNotification(context, itemId, displayTitle, timeLabel, isTask)
             } finally {
                 pendingResult.finish()
             }
@@ -45,9 +56,10 @@ class AlarmReceiver : BroadcastReceiver() {
 
     private fun showNotification(
         context: Context,
-        reminderId: String,
+        itemId: String,
         title: String,
         timeLabel: String,
+        isTask: Boolean,
     ) {
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
@@ -57,11 +69,11 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        val code = ReminderScheduler.requestCodeFor(reminderId)
+        val code = ReminderScheduler.requestCodeFor(if (isTask) "task:$itemId" else itemId)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("navigate_to", "reminders")
+            putExtra("navigate_to", if (isTask) "today" else "reminders")
         }
         val openPi = PendingIntent.getActivity(
             context,
@@ -70,15 +82,15 @@ class AlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val donePi = actionPendingIntent(context, code + 1, reminderId, ReminderScheduler.ACTION_DONE)
-        val snooze15Pi = actionPendingIntent(context, code + 2, reminderId, ReminderScheduler.ACTION_SNOOZE_15M)
-        val snooze1hPi = actionPendingIntent(context, code + 3, reminderId, ReminderScheduler.ACTION_SNOOZE_1H)
+        val donePi = actionPendingIntent(context, code + 1, itemId, ReminderScheduler.ACTION_DONE, isTask)
+        val snooze15Pi = actionPendingIntent(context, code + 2, itemId, ReminderScheduler.ACTION_SNOOZE_15M, isTask)
+        val snooze1hPi = actionPendingIntent(context, code + 3, itemId, ReminderScheduler.ACTION_SNOOZE_1H, isTask)
 
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_tile_remind)
             .setColor(0xFFFF5252.toInt())
             .setContentTitle(title)
-            .setContentText("Reminder · $timeLabel")
+            .setContentText(if (isTask) "Task · $timeLabel" else "Reminder · $timeLabel")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
@@ -96,13 +108,15 @@ class AlarmReceiver : BroadcastReceiver() {
     private fun actionPendingIntent(
         context: Context,
         reqCode: Int,
-        reminderId: String,
+        itemId: String,
         action: String,
+        isTask: Boolean,
     ): PendingIntent {
         val intent = Intent(context, ReminderActionReceiver::class.java).apply {
             this.action = action
-            putExtra(ReminderScheduler.EXTRA_REMINDER_ID, reminderId)
+            putExtra(ReminderScheduler.EXTRA_REMINDER_ID, itemId)
             putExtra(ReminderScheduler.EXTRA_ACTION, action)
+            putExtra(ReminderScheduler.EXTRA_IS_TASK, isTask)
         }
         return PendingIntent.getBroadcast(
             context,

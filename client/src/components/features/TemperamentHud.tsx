@@ -13,10 +13,10 @@ const TIER_COLORS: Record<TierName, string> = {
 
 // High-contrast ink colors for readability against light backgrounds
 const TIER_TEXT_LIGHT: Record<TierName, string> = {
-  Professional: '#8A6200',
-  Soldier: '#B24C05',
-  Reckless: '#7E22CE',
-  Rogue: '#4A495C',
+  Professional: '#D9A726',
+  Soldier: '#F07F14',
+  Reckless: '#9333EA',
+  Rogue: '#63627A',
 };
 
 function formatDelta(delta: number): string {

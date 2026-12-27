@@ -30,6 +30,11 @@ import com.cherry.app.domain.Tier
 import com.cherry.app.reminders.ReminderParser
 import com.cherry.app.reminders.ReminderScheduler
 import com.cherry.app.sync.SyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
@@ -55,6 +60,7 @@ class CherryRepository(
     val ratingEngine: LocalRatingEngine,
 ) {
     private val syncMutex = Mutex()
+    private val quickSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var widgetRefreshHook: (suspend () -> Unit)? = null
 
     fun setWidgetRefreshHook(hook: suspend () -> Unit) {
@@ -84,6 +90,10 @@ class CherryRepository(
             )
         )
         SyncWorker.enqueueImmediate(context)
+        // Fire immediate in-process push/pull so connected devices reflect changes instantaneously
+        quickSyncScope.launch {
+            syncNow()
+        }
     }
 
     suspend fun ensurePeriod(periodId: String): PeriodEntity {
@@ -322,6 +332,7 @@ class CherryRepository(
             if (newStatus == "Done") {
                 val gainEvent = ratingEngine.applyTaskCompleted(updated, todayStr)
                 emittedFeedback = gainEvent != null && kotlin.math.abs(gainEvent.delta) > 0.001
+                com.cherry.app.reminders.TaskAlarmStore.removeAndCancel(context, taskId)
             }
 
             enqueueOp(
@@ -433,6 +444,7 @@ class CherryRepository(
         val existing = db.taskDao().getById(taskId)
         val nowIso = JsonCodecs.nowUtcIso()
         db.taskDao().softDelete(taskId, nowIso, nowIso)
+        com.cherry.app.reminders.TaskAlarmStore.removeAndCancel(context, taskId)
         if (existing?.tier?.equals("Routine", ignoreCase = true) == true) {
             ratingEngine.syncDailyRoutineBonus(CherryCalendar.formatDate(CherryCalendar.todayLocal()))
         }
@@ -771,14 +783,14 @@ class CherryRepository(
 
     suspend fun syncNow(): Boolean = syncMutex.withLock {
         val baseUrl = prefs.serverUrl.value
-        val healthy = syncClient.checkHealth(baseUrl)
-        if (!healthy) {
-            prefs.setSyncState(connected = false, status = "Offline — laptop unreachable")
-            return false
-        }
-
         val pending = db.outboxDao().getPending()
-        return when (val out = syncClient.pushAndPull(baseUrl, prefs.clientId, pending, includeSnapshot = true)) {
+        var out = syncClient.pushAndPull(baseUrl, prefs.clientId, pending, includeSnapshot = true)
+        if (out is SyncOutcome.Offline) {
+            // Brief retry for fresh Tailscale tunnel handshake before marking disconnected
+            delay(700L)
+            out = syncClient.pushAndPull(baseUrl, prefs.clientId, pending, includeSnapshot = true)
+        }
+        return when (out) {
             is SyncOutcome.Offline -> {
                 prefs.setSyncState(connected = false, status = out.reason)
                 false
@@ -828,7 +840,7 @@ class CherryRepository(
                     jpLimit = obj.dbl("jp_limit") ?: existing?.jpLimit ?: 50.0,
                     initialKeys = obj.intVal("initial_keys") ?: existing?.initialKeys ?: 3,
                     remainingKeys = obj.intVal("remaining_keys") ?: existing?.remainingKeys ?: 3,
-                    totalViolations = obj.intVal("total_violations") ?: existing?.totalViolations ?: 0,
+                    totalViolations = obj.intVal("violations_count") ?: obj.intVal("total_violations") ?: existing?.totalViolations ?: 0,
                     notes = obj.str("notes") ?: "",
                     summaryNotes = obj.str("summary_notes") ?: "",
                     noticeItemsJson = JsonCodecs.encodeNoteItems(JsonCodecs.parseNoteItemsElement(obj["notice_items"])),
@@ -908,8 +920,20 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
+            // Preserve any pending local JP creates not yet synced
+            val pendingJpIds = db.outboxDao().getPending()
+                .filter { it.entity == "jp_entry" && it.action == "create" }
+                .map { it.recordId }
+                .toSet()
+            val pendingJp = if (pendingJpIds.isEmpty()) {
+                emptyList()
+            } else {
+                db.jpDao().getByPeriod(
+                    CherryCalendar.getPeriodForDay(CherryCalendar.todayLocal()).second
+                ).filter { it.entryId in pendingJpIds && list.none { s -> s.entryId == it.entryId } }
+            }
             db.jpDao().clearAll()
-            db.jpDao().upsertAll(list)
+            db.jpDao().upsertAll(list + pendingJp)
         }
 
         // 5. Violations
@@ -934,8 +958,20 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
+            // Preserve any pending local violation creates not yet synced
+            val pendingViolIds = db.outboxDao().getPending()
+                .filter { it.entity == "violation" && it.action == "create" }
+                .map { it.recordId }
+                .toSet()
+            val pendingViol = if (pendingViolIds.isEmpty()) {
+                emptyList()
+            } else {
+                db.violationDao().getByPeriod(
+                    CherryCalendar.getPeriodForDay(CherryCalendar.todayLocal()).second
+                ).filter { it.violationId in pendingViolIds && list.none { s -> s.violationId == it.violationId } }
+            }
             db.violationDao().clearAll()
-            db.violationDao().upsertAll(list)
+            db.violationDao().upsertAll(list + pendingViol)
         }
 
         // 6. Rules
@@ -952,8 +988,12 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
+            val pendingRules = db.outboxDao().getPending()
+                .filter { it.entity == "rule" && it.action == "create" }
+                .mapNotNull { db.ruleDao().getById(it.recordId) }
+                .filter { local -> list.none { it.ruleId == local.ruleId } }
             db.ruleDao().clearAll()
-            db.ruleDao().upsertAll(list)
+            db.ruleDao().upsertAll(list + pendingRules)
         }
 
         // 7. Profile

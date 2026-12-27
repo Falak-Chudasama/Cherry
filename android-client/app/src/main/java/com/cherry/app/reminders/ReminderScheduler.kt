@@ -17,6 +17,7 @@ object ReminderScheduler {
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_TRIGGER_MS = "extra_trigger_ms"
     const val EXTRA_ACTION = "extra_action"
+    const val EXTRA_IS_TASK = "extra_is_task"
 
     const val ACTION_DONE = "com.cherry.app.REMINDER_DONE"
     const val ACTION_SNOOZE_15M = "com.cherry.app.REMINDER_SNOOZE_15M"
@@ -74,10 +75,33 @@ object ReminderScheduler {
 
     fun cancel(context: Context, reminderId: String) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = alarmPendingIntent(context, reminderId, "", 0L)
+        val pi = alarmPendingIntent(context, reminderId, "", 0L, isTask = false)
         am.cancel(pi)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(requestCodeFor(reminderId))
+    }
+
+    fun scheduleTask(context: Context, taskId: String, title: String, triggerAtMs: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = alarmPendingIntent(context, taskId, title, triggerAtMs, isTask = true)
+        val triggerAt = maxOf(triggerAtMs, System.currentTimeMillis() + 1_000L)
+        try {
+            if (canScheduleExactAlarms(context)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
+    }
+
+    fun cancelTask(context: Context, taskId: String) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pi = alarmPendingIntent(context, taskId, "", 0L, isTask = true)
+        am.cancel(pi)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(requestCodeFor("task:$taskId"))
     }
 
     fun requestCodeFor(id: String): Int = id.hashCode() and 0x7FFFFFFF
@@ -87,15 +111,18 @@ object ReminderScheduler {
         reminderId: String,
         title: String,
         triggerAtMs: Long,
+        isTask: Boolean = false,
     ): PendingIntent {
+        val key = if (isTask) "task:$reminderId" else reminderId
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             putExtra(EXTRA_REMINDER_ID, reminderId)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_TRIGGER_MS, triggerAtMs)
+            putExtra(EXTRA_IS_TASK, isTask)
         }
         return PendingIntent.getBroadcast(
             context,
-            requestCodeFor(reminderId),
+            requestCodeFor(key),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

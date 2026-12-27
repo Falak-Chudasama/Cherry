@@ -641,8 +641,10 @@ export const DayPage: React.FC = () => {
     const isUrgent = info.tone === 'overdue' || info.tone === 'urgent';
     return (
       <span
-        className={`tabular-nums text-[12px] font-medium whitespace-nowrap ${
-          isUrgent ? 'text-accent-text dark:text-accent' : 'text-ink-muted'
+        className={`inline-flex items-center rounded-full px-2 py-0.5 tabular-nums text-[11px] font-medium whitespace-nowrap ${
+          isUrgent
+            ? 'bg-accent-soft text-accent-text dark:text-accent'
+            : 'bg-surface-icon-btn text-ink-secondary'
         }`}
       >
         {info.label}
@@ -880,7 +882,7 @@ export const DayPage: React.FC = () => {
   const jpRatio = junkPointLimit > 0 ? Math.min(100, Math.max(0, (junkPoints / junkPointLimit) * 100)) : 0;
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
+    <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
       {/* 1. Clean Date Header (No day-ending timer) */}
       <div className="flex items-end justify-between gap-4">
         <div className="space-y-1">
@@ -969,7 +971,7 @@ export const DayPage: React.FC = () => {
                 className="h-full rounded-full transition-all duration-300"
                 style={{
                   width: `${jpRatio}%`,
-                  backgroundColor: jpOver ? 'var(--tier-must)' : 'var(--telemetry-jp)',
+                  backgroundColor: jpOver ? 'var(--tier-must)' : 'var(--telemetry-jp-bar)',
                 }}
               />
             </div>
@@ -1083,19 +1085,19 @@ export const DayPage: React.FC = () => {
               {
                 value: 'Routine',
                 label: 'Routine',
-                activeColor: isDark ? '#A855F7' : '#7E22CE',
+                activeColor: isDark ? '#A855F7' : '#9333EA',
                 activeTextColor: isDark ? '#121211' : '#FFFFFF',
               },
               {
                 value: 'Must Do',
                 label: 'Must',
-                activeColor: isDark ? '#FF5252' : '#CB2328',
-                activeTextColor: isDark ? '#121211' : '#FFFFFF',
+                activeColor: isDark ? '#FF2E2E' : '#DC2626',
+                activeTextColor: '#FFFFFF',
               },
               {
                 value: 'Should Do',
                 label: 'Should',
-                activeColor: isDark ? '#FB923C' : '#C2410C',
+                activeColor: isDark ? '#FB923C' : '#F97316',
                 activeTextColor: isDark ? '#121211' : '#FFFFFF',
               },
             ]}

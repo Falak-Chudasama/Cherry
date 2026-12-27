@@ -1,5 +1,7 @@
 package com.cherry.app.ui.screens
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -29,7 +31,15 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +73,14 @@ import com.cherry.app.data.local.SubtaskItem
 import com.cherry.app.data.local.TaskEntity
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.LocalRatingEngine
+import com.cherry.app.reminders.ReminderParser
 import com.cherry.app.reminders.ReminderScheduler
+import com.cherry.app.reminders.TaskAlarmStore
+import com.cherry.app.ui.components.ReminderHighlightField
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import com.cherry.app.ui.components.CherryDropdown
 import com.cherry.app.ui.components.CherryInputField
 import com.cherry.app.ui.components.CherrySliderColors
@@ -129,10 +146,11 @@ fun TaskSheetModal(
     defaultPeriodId: String,
     defaultDay: Int?,
     onDismiss: () -> Unit,
-    onSave: (title: String, description: String, tier: String, status: String, periodId: String, days: List<Int>, subtasks: List<SubtaskItem>) -> Unit,
+    onSave: (title: String, description: String, tier: String, status: String, periodId: String, days: List<Int>, subtasks: List<SubtaskItem>, alarmTriggerMs: Long?) -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
     val p = LocalCherryPalette.current
+    val context = LocalContext.current
     val resolvedPid = existing?.periodId ?: defaultPeriodId
     val meta = remember(resolvedPid) { CherryCalendar.parsePeriodMeta(resolvedPid) }
     val today = remember { CherryCalendar.todayLocal() }
@@ -156,6 +174,38 @@ fun TaskSheetModal(
     var description by remember { mutableStateOf(existing?.description.orEmpty()) }
     var tier by remember { mutableStateOf(existing?.tier ?: "Must Do") }
     var status by remember { mutableStateOf(initialStatus) }
+    val existingAlarm = remember(existing) { existing?.let { TaskAlarmStore.get(context, it.taskId) } }
+    var dismissedMatch by remember { mutableStateOf(false) }
+    var manualOverrideMs by remember { mutableStateOf<Long?>(existingAlarm?.triggerAtMs) }
+    val parsed = remember(title) { ReminderParser.parse(title) }
+    val manualLabel = remember(manualOverrideMs) { manualOverrideMs?.let { ReminderParser.formatDisplayLabel(it) } }
+    val openManualPicker: () -> Unit = {
+        val initial = ZonedDateTime.ofInstant(
+            Instant.ofEpochMilli(manualOverrideMs ?: parsed.triggerAtMs ?: System.currentTimeMillis()),
+            ReminderParser.ZONE,
+        )
+        DatePickerDialog(
+            context,
+            { _, year, month, day ->
+                TimePickerDialog(
+                    context,
+                    { _, hour, minute ->
+                        manualOverrideMs = ZonedDateTime.of(
+                            LocalDate.of(year, month + 1, day),
+                            LocalTime.of(hour, minute),
+                            ReminderParser.ZONE,
+                        ).toInstant().toEpochMilli()
+                    },
+                    initial.hour,
+                    initial.minute,
+                    false,
+                ).show()
+            },
+            initial.year,
+            initial.monthValue - 1,
+            initial.dayOfMonth,
+        ).show()
+    }
     val selectedDays = remember { mutableStateListOf<Int>().apply { addAll(defaultDays) } }
     val subtasks = remember {
         mutableStateListOf<SubtaskItem>().apply {
@@ -179,10 +229,25 @@ fun TaskSheetModal(
         }
 
         Spacer(Modifier.height(14.dp))
-        CherryInputField(
+        ReminderHighlightField(
             value = title,
-            onValueChange = { title = it },
-            placeholder = "Task title",
+            onValueChange = {
+                title = it
+                dismissedMatch = false
+                if (manualOverrideMs != null && existingAlarm == null) {
+                    manualOverrideMs = null
+                }
+            },
+            parsed = parsed,
+            dismissedMatch = dismissedMatch,
+            onDismissMatch = {
+                dismissedMatch = true
+                manualOverrideMs = null
+            },
+            onChipClick = openManualPicker,
+            onSubmit = { /* keep modal open so user can finish editing fields */ },
+            placeholder = "Task title (e.g. Call Sam 5pm)",
+            overrideChipLabel = manualLabel,
         )
         Spacer(Modifier.height(10.dp))
         CherryInputField(
@@ -383,14 +448,21 @@ fun TaskSheetModal(
                         .clip(RoundedCornerShape(50))
                         .background(if (title.isNotBlank()) p.accent else p.iconButtonBg)
                         .clickable(enabled = title.isNotBlank()) {
+                            val effectiveAlarm = manualOverrideMs ?: if (dismissedMatch) null else parsed.triggerAtMs
+                            val cleanTitle = if (effectiveAlarm != null && manualOverrideMs == null && !dismissedMatch && parsed.cleanTitle.isNotBlank()) {
+                                parsed.cleanTitle
+                            } else {
+                                title.trim()
+                            }
                             onSave(
-                                title.trim(),
+                                cleanTitle,
                                 description.trim(),
                                 tier,
                                 status,
                                 resolvedPid,
                                 selectedDays.toList(),
                                 subtasks.toList(),
+                                effectiveAlarm,
                             )
                             onDismiss()
                         }
@@ -641,6 +713,7 @@ fun SettingsModal(
     serverUrl: String,
     syncConnected: Boolean,
     lastSyncStatus: String,
+    isSyncing: Boolean = false,
     pendingOutboxCount: Int,
     quarterJpLimit: Double,
     surplusJpLimit: Double,
@@ -648,7 +721,6 @@ fun SettingsModal(
     themeMode: String,
     rules: List<RuleEntity>,
     onDismiss: () -> Unit,
-    onSaveServerUrl: (String) -> Unit,
     onSyncNow: () -> Unit,
     onSaveJpLimits: (Double, Double) -> Unit,
     onToggleSound: (Boolean) -> Unit,
@@ -660,11 +732,28 @@ fun SettingsModal(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
+    val resolvedUrl = remember(serverUrl) {
+        serverUrl.trim().ifBlank { "https://leopard.tail067772.ts.net:8441" }
+    }
     var copiedUrl by remember { mutableStateOf(false) }
     var qLimitStr by remember(quarterJpLimit) { mutableStateOf(LocalRatingEngine.stripTrailingZeros(quarterJpLimit)) }
     var sLimitStr by remember(surplusJpLimit) { mutableStateOf(LocalRatingEngine.stripTrailingZeros(surplusJpLimit)) }
     var ruleInput by remember { mutableStateOf("") }
+
+    val syncRotation = if (isSyncing) {
+        val transition = rememberInfiniteTransition(label = "syncSpin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "syncAngle",
+        ).value
+    } else {
+        0f
+    }
 
     LaunchedEffect(copiedUrl) {
         if (copiedUrl) {
@@ -692,11 +781,28 @@ fun SettingsModal(
         Spacer(Modifier.height(14.dp))
         Text("Sync server", style = MaterialTheme.typography.labelMedium, color = p.textMuted)
         Spacer(Modifier.height(6.dp))
-        CherryInputField(value = urlInput, onValueChange = { urlInput = it }, placeholder = "https://leopard.tail067772.ts.net:8441")
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.inputBg)
+                .border(1.dp, p.border, RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = resolvedUrl,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = p.textPrimary,
+                maxLines = 2,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -704,8 +810,7 @@ fun SettingsModal(
                     .clip(RoundedCornerShape(50))
                     .background(if (copiedUrl) p.positiveSoft else p.iconButtonBg)
                     .clickable {
-                        val cleanUrl = urlInput.trim().ifBlank { "https://leopard.tail067772.ts.net:8441" }
-                        clipboard.setText(AnnotatedString(cleanUrl))
+                        clipboard.setText(AnnotatedString(resolvedUrl))
                         copiedUrl = true
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -719,7 +824,7 @@ fun SettingsModal(
                     modifier = Modifier.size(13.dp),
                 )
                 Text(
-                    text = if (copiedUrl) "Copied URL" else "Copy URL",
+                    text = if (copiedUrl) "Copied" else "Copy URL",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = if (copiedUrl) p.positive else p.textPrimary,
                 )
@@ -729,16 +834,50 @@ fun SettingsModal(
                     .clip(RoundedCornerShape(50))
                     .background(p.iconButtonBg)
                     .clickable {
-                        onSaveServerUrl(urlInput)
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(resolvedUrl))
+                            )
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInBrowser,
+                    contentDescription = "Open in browser",
+                    tint = p.textSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "Open",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = p.textPrimary,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(p.iconButtonBg)
+                    .clickable(enabled = !isSyncing) {
                         onSyncNow()
                     }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(Icons.Rounded.Sync, null, tint = p.textPrimary, modifier = Modifier.size(14.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Sync,
+                    contentDescription = "Sync now",
+                    tint = p.textPrimary,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .rotate(syncRotation),
+                )
                 Text(
-                    "Sync",
+                    text = if (isSyncing) "Syncing" else "Sync",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = p.textPrimary,
                 )

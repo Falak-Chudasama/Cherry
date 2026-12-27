@@ -57,25 +57,26 @@
     --text-muted: #6D6A63;
 
     --accent: #FF5252;
-    --accent-text: #CB2328;
-    --accent-soft: rgba(255, 82, 82, 0.10);
-    --accent-hover: #B81F23;
+    --accent-text: #F03E3E;
+    --accent-soft: rgba(255, 82, 82, 0.12);
+    --accent-hover: #E03131;
     --on-accent: #FFFFFF;
     --accent-leaf: #89D66D;
 
-    /* Semantic & Explicit Overrides (Purple Routine / Red Must / Orange Should) */
-    --tier-must: #CB2328;
-    --tier-must-active: #CB2328;
-    --tier-routine: #7E22CE;
-    --tier-should: #C2410C;
-    --tier-should-active: #C2410C;
+    /* Semantic & Explicit Overrides (Vivid Purple Routine / Deep True Red Must / Vivid Orange Should) */
+    --tier-must: #DC2626;
+    --tier-must-active: #DC2626;
+    --tier-routine: #9333EA;
+    --tier-should: #F97316;
+    --tier-should-active: #F97316;
 
-    --telemetry-keys: #047857;
-    --telemetry-keys-well: rgba(4, 120, 87, 0.10);
-    --telemetry-jp: #B45309;
-    --telemetry-jp-well: rgba(180, 83, 9, 0.10);
-    --telemetry-viol: #BE123C;
-    --telemetry-viol-well: rgba(190, 18, 60, 0.10);
+    --telemetry-keys: #059669;
+    --telemetry-keys-well: rgba(16, 185, 129, 0.12);
+    --telemetry-jp: #CA8A04;
+    --telemetry-jp-bar: #EAB308;
+    --telemetry-jp-well: rgba(234, 179, 8, 0.16);
+    --telemetry-viol: #E11D48;
+    --telemetry-viol-well: rgba(244, 63, 94, 0.12);
 
     --status-ip-bg: rgba(234, 179, 8, 0.18);
     --status-ip-text: #854D0E;
@@ -119,18 +120,19 @@
     --accent-hover: #FF7070;
     --on-accent: #121211;
 
-    --tier-must: #FF5252;
-    --tier-must-active: #FF6B6B;
+    --tier-must: #FF2E2E;
+    --tier-must-active: #FF4D4D;
     --tier-routine: #C084FC;
     --tier-should: #FB923C;
     --tier-should-active: #FB923C;
 
     --telemetry-keys: #34D399;
-    --telemetry-keys-well: rgba(52, 211, 153, 0.14);
-    --telemetry-jp: #FBBF24;
-    --telemetry-jp-well: rgba(251, 191, 36, 0.14);
+    --telemetry-keys-well: rgba(52, 211, 153, 0.15);
+    --telemetry-jp: #FACC15;
+    --telemetry-jp-bar: #FACC15;
+    --telemetry-jp-well: rgba(250, 204, 21, 0.16);
     --telemetry-viol: #FB7185;
-    --telemetry-viol-well: rgba(251, 113, 133, 0.14);
+    --telemetry-viol-well: rgba(251, 113, 133, 0.16);
 
     --status-ip-bg: rgba(250, 204, 21, 0.15);
     --status-ip-text: #FACC15;

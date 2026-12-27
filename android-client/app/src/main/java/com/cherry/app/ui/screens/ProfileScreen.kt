@@ -36,11 +36,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +55,7 @@ import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.LocalRatingEngine
 import com.cherry.app.domain.RatingConstants
 import com.cherry.app.domain.Tier
+import com.cherry.app.ui.components.SegmentedPills
 import com.cherry.app.ui.components.tierGifRes
 import com.cherry.app.ui.theme.CherryPalette
 import com.cherry.app.ui.theme.LocalCherryPalette
@@ -86,11 +85,14 @@ fun ProfileScreen(
     val p = LocalCherryPalette.current
     val context = LocalContext.current
     val curTier = Tier.fromLabel(profile?.currentTier)
-    val tierColor = if (p.isDark) curTier.darkColor else curTier.lightTextColor
+    val realTierColor = curTier.darkColor
+    val tierTextColor = if (p.isDark) curTier.darkColor else curTier.lightTextColor
     val currentPct = profile?.currentPercent ?: 60.0
     val peakPct = profile?.peakPercent ?: 60.0
     val peakTier = Tier.fromLabel(profile?.peakTier)
     val currentYear = remember { CherryCalendar.todayLocal().year.coerceAtLeast(2026) }
+    val currentPeriodId = remember { CherryCalendar.getPeriodForDay(CherryCalendar.todayLocal()).second }
+    val currentPeriodMeta = remember(currentPeriodId) { CherryCalendar.parsePeriodMeta(currentPeriodId) }
     val cardShape = RoundedCornerShape(20.dp)
 
     val dailyNetMap = remember(yearEvents) {
@@ -104,12 +106,47 @@ fun ProfileScreen(
     }
     val settledDates = remember(yearSnapshots) { yearSnapshots.map { it.dateStr }.toSet() }
     var selectedHeatmapDate by remember { mutableStateOf<String?>(null) }
+    var graphMode by remember { mutableStateOf("Quarters") }
 
-    val chartPoints = remember(closedPeriods, currentPct) {
-        val pts = closedPeriods
-            .filter { it.startDate.take(4).toIntOrNull()?.let { y -> y in 2026..currentYear } == true }
-            .mapNotNull { it.endPercent }
-        if (pts.isEmpty()) listOf(60.0, currentPct) else pts + currentPct
+    data class ChartPoint(val label: String, val pct: Double, val tier: Tier)
+
+    val monthShort = remember {
+        listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    }
+    val chartSeries = remember(closedPeriods, currentPct, curTier, graphMode, currentYear) {
+        val base = if (graphMode == "Quarters") {
+            closedPeriods
+                .filter { it.startDate.take(4).toIntOrNull()?.let { y -> y in 2026..currentYear } == true && it.endPercent != null }
+                .map { pRow ->
+                    val meta = CherryCalendar.parsePeriodMeta(pRow.periodId)
+                    val shortLbl = if (meta.type == "SURPLUS") "Surp" else meta.type
+                    val pct = pRow.endPercent ?: 60.0
+                    ChartPoint(shortLbl, pct, Tier.forPercent(pct))
+                }
+        } else {
+            closedPeriods
+                .filter { it.startDate.take(4).toIntOrNull()?.let { y -> y in 2026..currentYear } == true && it.endPercent != null }
+                .groupBy { it.periodId.take(7) }
+                .toSortedMap()
+                .map { (seasonId, rows) ->
+                    val mIdx = (seasonId.takeLast(2).toIntOrNull() ?: 1).coerceIn(1, 12) - 1
+                    val pct = rows.last().endPercent ?: 60.0
+                    ChartPoint(monthShort[mIdx], pct, Tier.forPercent(pct))
+                }
+        }
+        val currentPt = ChartPoint("Now", currentPct, curTier)
+        if (base.isEmpty()) {
+            listOf(ChartPoint("Start", 60.0, Tier.SOLDIER), currentPt)
+        } else {
+            base + currentPt
+        }
+    }
+
+    fun chartColorForTier(t: Tier): Color = when {
+        p.isDark -> t.darkColor
+        t == Tier.PROFESSIONAL -> Tier.PROFESSIONAL.lightTextColor
+        t == Tier.SOLDIER -> Color(0xFFFF9B35)
+        else -> t.darkColor
     }
 
     LazyColumn(
@@ -132,7 +169,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(92.dp)
                         .background(p.inputBg, CircleShape)
-                        .border(2.dp, tierColor.copy(alpha = 0.72f), CircleShape)
+                        .border(1.5.dp, realTierColor, CircleShape)
                         .clip(CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -154,7 +191,7 @@ fun ProfileScreen(
                     fontSize = 27.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.5).sp,
-                    color = tierColor,
+                    color = tierTextColor,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -179,7 +216,7 @@ fun ProfileScreen(
                             .fillMaxWidth((currentPct / 100.0).toFloat().coerceIn(0f, 1f))
                             .height(6.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(tierColor),
+                            .background(realTierColor),
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -193,7 +230,7 @@ fun ProfileScreen(
             }
         }
 
-        // Progression Line Chart Card
+        // Progression Line Chart Card (Quarters / Seasons toggle + real tier-colored line)
         item {
             Column(
                 modifier = Modifier
@@ -202,56 +239,117 @@ fun ProfileScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "Progression · $currentYear",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = p.textPrimary,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Progression · $currentYear",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = p.textPrimary,
+                    )
+                    Text(
+                        text = "${LocalRatingEngine.stripTrailingZeros(currentPct)}% · ${curTier.label}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = tierTextColor,
+                    )
+                }
+
+                SegmentedPills(
+                    options = listOf("Quarters", "Seasons"),
+                    selected = graphMode,
+                    onSelect = { graphMode = it },
                 )
-                Canvas(
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(120.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.inputBg)
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
                 ) {
-                    val w = size.width
-                    val h = size.height
-                    val pad = 12.dp.toPx()
-                    val minV = 0.0
-                    val maxV = 100.0
-                    val count = chartPoints.size.coerceAtLeast(2)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(132.dp),
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val padX = 10.dp.toPx()
+                            val padY = 12.dp.toPx()
+                            val count = chartSeries.size.coerceAtLeast(2)
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
 
-                    listOf(30.0, 60.0, 80.0).forEach { band ->
-                        val y = (h - pad) - ((band - minV) / (maxV - minV)).toFloat() * (h - pad * 2)
-                        drawLine(
-                            color = p.border,
-                            start = Offset(0f, y),
-                            end = Offset(w, y),
-                            strokeWidth = 1.dp.toPx(),
-                        )
-                    }
+                            listOf(
+                                80.0 to chartColorForTier(Tier.PROFESSIONAL),
+                                60.0 to chartColorForTier(Tier.SOLDIER),
+                                30.0 to chartColorForTier(Tier.RECKLESS),
+                            ).forEach { (band, col) ->
+                                val y = (h - padY) - (band / 100.0).toFloat() * (h - padY * 2)
+                                drawLine(
+                                    color = col.copy(alpha = 0.42f),
+                                    start = Offset(padX, y),
+                                    end = Offset(w - padX, y),
+                                    strokeWidth = 1.dp.toPx(),
+                                    pathEffect = dash,
+                                )
+                            }
 
-                    val path = Path()
-                    val coords = chartPoints.mapIndexed { idx, v ->
-                        val x = pad + (idx.toFloat() / (count - 1)) * (w - pad * 2)
-                        val y = (h - pad) - ((v - minV) / (maxV - minV)).toFloat().coerceIn(0f, 1f) * (h - pad * 2)
-                        Offset(x, y)
-                    }
-                    coords.forEachIndexed { idx, pt ->
-                        if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
-                    }
-                    drawPath(
-                        path = path,
-                        color = p.textSecondary,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                    coords.forEachIndexed { idx, pt ->
-                        drawCircle(
-                            color = if (idx == coords.lastIndex) tierColor else p.textPrimary,
-                            radius = if (idx == coords.lastIndex) 4.dp.toPx() else 2.5.dp.toPx(),
-                            center = pt,
-                        )
+                            val coords = chartSeries.mapIndexed { idx, pt ->
+                                val x = padX + (idx.toFloat() / (count - 1)) * (w - padX * 2)
+                                val y = (h - padY) - (pt.pct / 100.0).toFloat().coerceIn(0f, 1f) * (h - padY * 2)
+                                Offset(x, y) to chartColorForTier(pt.tier)
+                            }
+                            for (i in 0 until coords.lastIndex) {
+                                val (p1, _) = coords[i]
+                                val (p2, col2) = coords[i + 1]
+                                drawLine(
+                                    color = col2,
+                                    start = p1,
+                                    end = p2,
+                                    strokeWidth = 2.8.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                            coords.forEachIndexed { idx, (pt, col) ->
+                                drawCircle(
+                                    color = p.inputBg,
+                                    radius = (if (idx == coords.lastIndex) 6.5.dp else 5.dp).toPx(),
+                                    center = pt,
+                                )
+                                drawCircle(
+                                    color = col,
+                                    radius = (if (idx == coords.lastIndex) 4.8.dp else 3.6.dp).toPx(),
+                                    center = pt,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            if (chartSeries.size <= 7) {
+                                chartSeries.forEach { pt ->
+                                    Text(
+                                        text = pt.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = p.textMuted,
+                                    )
+                                }
+                            } else {
+                                Text(chartSeries.first().label, style = MaterialTheme.typography.labelMedium, color = p.textMuted)
+                                Text(chartSeries.last().label, style = MaterialTheme.typography.labelMedium, color = p.textMuted)
+                            }
+                        }
                     }
                 }
             }
@@ -406,23 +504,45 @@ fun ProfileScreen(
             }
         }
 
-        // Single Unified Activity Ledger Card with inset dividers
-        if (recentEvents.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Activity",
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = p.textSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(Modifier.height(8.dp))
+        // Single Unified Activity Ledger Card — current period only, tagged by Quarter day
+        item {
+            val periodEvents = remember(recentEvents, currentPeriodId) {
+                recentEvents.filter { it.periodId == currentPeriodId }
+            }
+            Text(
+                text = "Activity · ${currentPeriodMeta.label}",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = p.textSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            if (periodEvents.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .profileCard(p, cardShape)
+                        .padding(vertical = 22.dp, horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No activity yet this period.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.textMuted,
+                    )
+                }
+            } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .profileCard(p, cardShape),
                 ) {
-                    val list = recentEvents.take(25)
-                    list.forEachIndexed { idx, ev ->
+                    periodEvents.forEachIndexed { idx, ev ->
+                        val dayTag = remember(ev.dateStr) {
+                            runCatching {
+                                val d = CherryCalendar.parseDate(ev.dateStr)
+                                "Day ${CherryCalendar.getDayNumberInPeriod(d)}"
+                            }.getOrElse { ev.dateStr }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -435,10 +555,10 @@ fun ProfileScreen(
                                     text = ev.description,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                     color = p.textPrimary,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                 )
                                 Text(
-                                    text = ev.dateStr,
+                                    text = dayTag,
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = p.textMuted,
                                 )
@@ -454,7 +574,7 @@ fun ProfileScreen(
                                 color = if (ev.delta >= 0) p.positive else p.accent,
                             )
                         }
-                        if (idx < list.lastIndex) {
+                        if (idx < periodEvents.lastIndex) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 thickness = 1.dp,

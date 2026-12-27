@@ -2,6 +2,7 @@ package com.cherry.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -123,9 +124,9 @@ fun TierDot(
         else -> "Should Do"
     }
     val color = when (tier.lowercase()) {
-        "routine" -> Color(0xFFA855F7)
-        "must do", "must" -> Color(0xFFFF5252)
-        else -> Color(0xFFFB923C)
+        "routine" -> Color(0xFF9333EA)
+        "must do", "must" -> Color(0xFFDC2626)
+        else -> Color(0xFFF97316)
     }
     Box(
         modifier = modifier
@@ -652,20 +653,20 @@ object CherrySliderColors {
     fun tierFilter(isDark: Boolean): Map<String, Color> = if (isDark) {
         mapOf(
             "All" to Color(0xFFF4F3EF),
-            "Routine" to Color(0xFFA855F7),   // Purple
-            "Must" to Color(0xFFFF5252),      // Red
-            "Must Do" to Color(0xFFFF5252),
-            "Should" to Color(0xFFFB923C),    // Orange
+            "Routine" to Color(0xFFA855F7),   // Vivid Purple
+            "Must" to Color(0xFFFF2E2E),      // True Pure Red (distinct from coral accent)
+            "Must Do" to Color(0xFFFF2E2E),
+            "Should" to Color(0xFFFB923C),    // Vivid Orange
             "Should Do" to Color(0xFFFB923C),
         )
     } else {
         mapOf(
             "All" to Color(0xFF222222),
-            "Routine" to Color(0xFF7E22CE),   // Purple
-            "Must" to Color(0xFFCB2328),      // Red
-            "Must Do" to Color(0xFFCB2328),
-            "Should" to Color(0xFFC2410C),    // Orange
-            "Should Do" to Color(0xFFC2410C),
+            "Routine" to Color(0xFF9333EA),   // Vivid Purple
+            "Must" to Color(0xFFDC2626),      // True Deep Red (distinct from coral accent)
+            "Must Do" to Color(0xFFDC2626),
+            "Should" to Color(0xFFF97316),    // Proper Vivid Orange
+            "Should Do" to Color(0xFFF97316),
         )
     }
 
@@ -691,17 +692,16 @@ object CherrySliderColors {
 fun TierAvatar(
     tier: Tier,
     size: Dp,
-    showRing: Boolean = false,
+    showRing: Boolean = true,
 ) {
-    val p = LocalCherryPalette.current
-    val ringColor = if (p.isDark) tier.darkColor else tier.lightTextColor
+    val ringColor = tier.darkColor // Real locked tier color in both modes
     val innerSize = if (showRing) size * 0.72f else size * 0.84f
     Box(
         modifier = Modifier
             .size(size)
             .then(
                 if (showRing) {
-                    Modifier.border(2.dp, ringColor.copy(alpha = 0.75f), CircleShape)
+                    Modifier.border(1.5.dp, ringColor, CircleShape)
                 } else {
                     Modifier
                 }
@@ -731,18 +731,27 @@ fun TemperamentHudOverlay(
 ) {
     val p = LocalCherryPalette.current
     val context = LocalContext.current
+    val slideOffsetPx = with(LocalDensity.current) { 14.dp.roundToPx() }
+    val enterEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val exitEasing = remember { CubicBezierEasing(0.4f, 0f, 1f, 1f) }
+    // Keep last non-null event alive during exit animation so fade-out + slide-down plays smoothly
+    var lastEvent by remember { mutableStateOf(event) }
+    if (event != null) lastEvent = event
 
     AnimatedVisibility(
         visible = event != null,
         modifier = modifier,
-        enter = fadeIn(tween(420)) + slideInVertically(tween(420)) { 12 },
-        exit = fadeOut(tween(450)) + slideOutVertically(tween(450)) { 12 },
+        enter = fadeIn(tween(450, easing = enterEasing)) +
+            slideInVertically(tween(450, easing = enterEasing)) { slideOffsetPx },
+        exit = fadeOut(tween(480, easing = exitEasing)) +
+            slideOutVertically(tween(480, easing = exitEasing)) { slideOffsetPx },
     ) {
-        if (event != null) {
-            val tierColor = if (p.isDark) event.displayTier.darkColor else event.displayTier.lightTextColor
+        val shown = event ?: lastEvent
+        if (shown != null) {
+            val tierColor = if (p.isDark) shown.displayTier.darkColor else shown.displayTier.lightTextColor
             val haloColor = if (p.isDark) Color(0xE6121211) else Color(0xF2FFFFFF)
-            val sign = if (event.isGain) "+" else "-"
-            val formattedDelta = "$sign${"%.2f".format(abs(event.delta)).trimEnd('0').trimEnd('.')}"
+            val sign = if (shown.isGain) "+" else "-"
+            val formattedDelta = "$sign${"%.2f".format(abs(shown.delta)).trimEnd('0').trimEnd('.')}"
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -764,9 +773,9 @@ fun TemperamentHudOverlay(
                 )
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(tierGifRes(event.displayTier))
+                        .data(tierGifRes(shown.displayTier))
                         .build(),
-                    contentDescription = event.displayTier.label,
+                    contentDescription = shown.displayTier.label,
                     modifier = Modifier.size(32.dp),
                     contentScale = ContentScale.Fit,
                 )

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.cherry.app.CherryApp
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.reminders.ReminderParser
+import com.cherry.app.reminders.TaskAlarmStore
 import com.cherry.app.ui.components.CherryDropdown
 import com.cherry.app.ui.components.CherryInputField
 import com.cherry.app.ui.components.ReminderHighlightField
@@ -205,18 +206,38 @@ private fun OverlayContent(
             else -> {
                 if (input.isNotBlank()) {
                     scope.launch {
-                        val days = when (dayMode) {
-                            "All" -> (1..meta.totalDays).toList()
-                            "Tomorrow" -> listOf((todayDay + 1).coerceAtMost(meta.totalDays))
+                        val effectiveAlarm = manualOverrideMs ?: if (dismissedMatch) null else parsed.triggerAtMs
+                        val taskTitle = if (effectiveAlarm != null && manualOverrideMs == null && !dismissedMatch && parsed.cleanTitle.isNotBlank()) {
+                            parsed.cleanTitle
+                        } else {
+                            input.trim()
+                        }
+                        val alarmDayInPeriod = effectiveAlarm?.let { ms ->
+                            val d = Instant.ofEpochMilli(ms).atZone(ReminderParser.ZONE).toLocalDate()
+                            val (_, alarmPid) = CherryCalendar.getPeriodForDay(d)
+                            if (alarmPid == currentPid) CherryCalendar.getDayNumberInPeriod(d) else null
+                        }
+                        val days = when {
+                            dayMode == "All" -> (1..meta.totalDays).toList()
+                            dayMode == "Tomorrow" -> listOf((todayDay + 1).coerceAtMost(meta.totalDays))
+                            alarmDayInPeriod != null -> listOf(alarmDayInPeriod)
                             else -> listOf(todayDay)
                         }
-                        graph.repository.createTask(
-                            title = input.trim(),
+                        val created = graph.repository.createTask(
+                            title = taskTitle,
                             tier = selectedTier,
                             periodId = currentPid,
                             scheduledDays = days,
                         )
-                        onDone("Task added")
+                        if (effectiveAlarm != null) {
+                            TaskAlarmStore.setAndSchedule(context, created.taskId, created.title, effectiveAlarm)
+                        }
+                        val msg = if (effectiveAlarm != null) {
+                            "Task · ${ReminderParser.formatDisplayLabel(effectiveAlarm)}"
+                        } else {
+                            "Task added"
+                        }
+                        onDone(msg)
                     }
                 }
             }
@@ -327,11 +348,24 @@ private fun OverlayContent(
                     }
 
                     else -> {
-                        CherryInputField(
+                        ReminderHighlightField(
                             value = input,
-                            onValueChange = { input = it },
-                            placeholder = "Task name",
-                            modifier = Modifier.focusRequester(focusRequester),
+                            onValueChange = {
+                                input = it
+                                dismissedMatch = false
+                                manualOverrideMs = null
+                            },
+                            parsed = parsed,
+                            dismissedMatch = dismissedMatch,
+                            onDismissMatch = {
+                                dismissedMatch = true
+                                manualOverrideMs = null
+                            },
+                            onChipClick = openManualPicker,
+                            onSubmit = submit,
+                            placeholder = "Task name (e.g. Gym 7pm)",
+                            focusRequester = focusRequester,
+                            overrideChipLabel = manualLabel,
                         )
                     }
                 }

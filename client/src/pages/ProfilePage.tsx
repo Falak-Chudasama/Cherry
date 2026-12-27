@@ -9,6 +9,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { parsePeriodMeta } from '../lib/calendar';
 import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useTheme } from '../components/ui/ThemeProvider';
@@ -83,9 +84,19 @@ function getNetGainColor(netDelta: number, isDark: boolean): string {
   return `rgb(${r}, ${g}, ${b})`;
 }
 
+function getDayInPeriodLabel(dateStr: string): string {
+  const parts = (dateStr || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateStr;
+  const day = parts[2];
+  const dayNum =
+    day <= 7 ? day : day <= 14 ? day - 7 : day <= 21 ? day - 14 : day <= 28 ? day - 21 : day - 28;
+  return `Day ${dayNum}`;
+}
+
 export const ProfilePage: React.FC = () => {
-  const { profileState, workspaceRevision, todayStr } = useEcosystem();
+  const { profileState, workspaceRevision, todayStr, activeQuarterId } = useEcosystem();
   const { isDark } = useTheme();
+  const currentPeriodMeta = useMemo(() => parsePeriodMeta(activeQuarterId), [activeQuarterId]);
 
   const currentYear = useMemo(() => {
     const y = parseInt((todayStr || '').slice(0, 4), 10);
@@ -138,7 +149,7 @@ export const ProfilePage: React.FC = () => {
         const [histRes, heatRes, evRes] = await Promise.allSettled([
           api.getRatingHistory(),
           api.getHeatmap(heatmapYear),
-          api.getRatingEvents(25),
+          api.getRatingEvents(80, activeQuarterId),
         ]);
         if (cancelled) return;
         if (histRes.status === 'fulfilled') {
@@ -166,7 +177,7 @@ export const ProfilePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [heatmapYear, workspaceRevision]);
+  }, [heatmapYear, workspaceRevision, activeQuarterId]);
 
   const profile = profileState;
   const activeTier: TierName = profile?.current_tier || 'Soldier';
@@ -177,33 +188,39 @@ export const ProfilePage: React.FC = () => {
   const peakTier: TierName = profile?.peak_tier || activeTier;
   const peakPercent = profile?.peak_percent ?? currentPercent;
 
-  // Build graph points without redundant duplicate "Live / Live" labels
+  // Build graph points — always start from baseline 60% when no closed periods exist yet so a line renders immediately
   const activeSeries: HistoryPoint[] = useMemo(() => {
     const base = graphMode === 'quarters' ? quarterSeries : seasonSeries;
+    const currentPt: HistoryPoint = {
+      id: 'current',
+      label: 'Current',
+      end_rating: currentRating,
+      end_percent: currentPercent,
+      end_tier: activeTier,
+      scale_max: scaleMax,
+    };
     if (base.length === 0) {
       return [
         {
-          id: 'current',
-          label: 'Current',
-          end_rating: currentRating,
-          end_percent: currentPercent,
-          end_tier: activeTier,
+          id: 'start',
+          label: 'Start',
+          end_rating: 60,
+          end_percent: 60,
+          end_tier: 'Soldier',
           scale_max: scaleMax,
         },
+        currentPt,
       ];
     }
-    return [
-      ...base,
-      {
-        id: 'current',
-        label: 'Current',
-        end_rating: currentRating,
-        end_percent: currentPercent,
-        end_tier: activeTier,
-        scale_max: scaleMax,
-      },
-    ];
+    return [...base, currentPt];
   }, [graphMode, quarterSeries, seasonSeries, currentRating, currentPercent, activeTier, scaleMax]);
+
+  const tierLineColor = (t: TierName) => {
+    if (isDark) return TIER_COLORS[t];
+    if (t === 'Professional') return '#D9A726';
+    if (t === 'Soldier') return '#FF9B35';
+    return TIER_COLORS[t];
+  };
 
   // SVG chart dimensions
   const chartW = 720;
@@ -216,10 +233,6 @@ export const ProfilePage: React.FC = () => {
   const pctToY = (pct: number) => padY + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
   const idxToX = (i: number, total: number) =>
     total <= 1 ? padX + plotW / 2 : padX + (i / (total - 1)) * plotW;
-
-  const polylinePoints = activeSeries
-    .map((pt, idx) => `${idxToX(idx, activeSeries.length)},${pctToY(pt.end_percent)}`)
-    .join(' ');
 
   // Build year heatmap grid grouped by month
   const heatmapByDate = useMemo(() => {
@@ -303,7 +316,7 @@ export const ProfilePage: React.FC = () => {
         <div
           className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-surface-subtle flex items-center justify-center shrink-0 overflow-hidden"
           style={{
-            boxShadow: `inset 0 0 0 3px ${tierColor}`,
+            boxShadow: `inset 0 0 0 1.5px ${tierColor}`,
           }}
         >
           <img
@@ -414,9 +427,9 @@ export const ProfilePage: React.FC = () => {
           >
             {/* Dashed Tier Threshold Lines */}
             {[
-              { pct: 80, label: 'Professional 80%', color: isDark ? TIER_COLORS.Professional : '#8A6200' },
-              { pct: 60, label: 'Soldier 60%', color: isDark ? TIER_COLORS.Soldier : '#B24C05' },
-              { pct: 30, label: 'Reckless 30%', color: isDark ? TIER_COLORS.Reckless : '#7E22CE' },
+              { pct: 80, label: 'Professional 80%', color: isDark ? TIER_COLORS.Professional : '#D9A726' },
+              { pct: 60, label: 'Soldier 60%', color: isDark ? TIER_COLORS.Soldier : '#F07F14' },
+              { pct: 30, label: 'Reckless 30%', color: isDark ? TIER_COLORS.Reckless : '#9333EA' },
             ].map((line) => {
               const y = pctToY(line.pct);
               return (
@@ -445,24 +458,35 @@ export const ProfilePage: React.FC = () => {
               );
             })}
 
-            {/* Rating Line */}
-            {activeSeries.length > 1 && (
-              <polyline
-                fill="none"
-                stroke="#FFAF5D"
-                strokeWidth={2.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={polylinePoints}
-              />
-            )}
+            {/* Colored Tier-Segmented Rating Line */}
+            {activeSeries.length > 1 &&
+              activeSeries.slice(1).map((pt, idx) => {
+                const prev = activeSeries[idx];
+                const x1 = idxToX(idx, activeSeries.length);
+                const y1 = pctToY(prev.end_percent);
+                const x2 = idxToX(idx + 1, activeSeries.length);
+                const y2 = pctToY(pt.end_percent);
+                const strokeColor = tierLineColor(pt.end_tier);
+                return (
+                  <line
+                    key={`seg-${prev.id}-${pt.id}-${idx}`}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={strokeColor}
+                    strokeWidth={3}
+                    strokeLinecap="round"
+                  />
+                );
+              })}
 
             {/* Data Points */}
             {activeSeries.map((pt, idx) => {
               const cx = idxToX(idx, activeSeries.length);
               const cy = pctToY(pt.end_percent);
               const isHovered = hoveredIdx === idx;
-              const dotColor = TIER_COLORS[pt.end_tier];
+              const dotColor = tierLineColor(pt.end_tier);
               return (
                 <g
                   key={`${pt.id}-${idx}`}
@@ -474,7 +498,7 @@ export const ProfilePage: React.FC = () => {
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={isHovered ? 6 : 4.5}
+                    r={isHovered ? 6.5 : 5}
                     fill={dotColor}
                     stroke={dotStrokeColor}
                     strokeWidth={2}
@@ -485,9 +509,19 @@ export const ProfilePage: React.FC = () => {
           </svg>
 
           {activeSeries.length > 1 && (
-            <div className="flex items-center justify-between text-[11px] tabular-nums text-stone-500 dark:text-stone-400 px-1 mt-1">
-              <span>{activeSeries[0]?.label}</span>
-              <span>{activeSeries[activeSeries.length - 1]?.label}</span>
+            <div className="flex items-center justify-between text-[11px] tabular-nums text-ink-muted px-1 mt-1 gap-2">
+              {activeSeries.length <= 8 ? (
+                activeSeries.map((pt, idx) => (
+                  <span key={`lbl-${pt.id}-${idx}`} className="truncate">
+                    {pt.label}
+                  </span>
+                ))
+              ) : (
+                <>
+                  <span>{activeSeries[0]?.label}</span>
+                  <span>{activeSeries[activeSeries.length - 1]?.label}</span>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -614,52 +648,60 @@ export const ProfilePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Recent Rating Events Ledger */}
+      {/* Current Period Activity Ledger (tagged by Quarter day) */}
       <section className="box-panel rounded-[20px] overflow-hidden">
         <div className="px-4 py-3 border-b border-divider flex items-center gap-2">
           <Flame className="h-4 w-4 text-ink-secondary" />
           <h2 className="text-[14.5px] font-semibold text-ink-primary">
-            Activity ledger
+            Activity · {currentPeriodMeta.label}
           </h2>
         </div>
 
-        {loading && events.length === 0 ? (
-          <div className="p-6 flex justify-center">
-            <Loader2 className="h-5 w-5 animate-spin text-ink-muted" />
-          </div>
-        ) : events.length === 0 ? (
-          <div className="p-6 text-[13px] text-ink-muted text-center">
-            No events yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-divider max-h-80 overflow-y-auto">
-            {events.map((ev) => (
-              <div
-                key={ev.event_id}
-                className="px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
-              >
-                <div className="min-w-0">
-                  <div className="font-medium text-ink-primary truncate">
-                    {ev.description}
-                  </div>
-                  <div className="text-[11.5px] tabular-nums text-ink-muted">
-                    {ev.date_str} · {ev.period_id} · {ev.rating_before} → {ev.rating_after} (
-                    {ev.tier_after})
-                  </div>
-                </div>
-                <span
-                  className="tabular-nums font-semibold shrink-0 px-2 py-0.5 rounded-[6px] text-[12px]"
-                  style={{
-                    backgroundColor: ev.delta >= 0 ? 'var(--positive-soft)' : 'var(--accent-soft)',
-                    color: ev.delta >= 0 ? 'var(--positive)' : 'var(--tier-must-active)',
-                  }}
-                >
-                  {ev.delta >= 0 ? `+${ev.delta}%` : `${ev.delta}%`}
-                </span>
+        {(() => {
+          const periodEvents = events.filter((ev) => ev.period_id === activeQuarterId);
+          if (loading && periodEvents.length === 0) {
+            return (
+              <div className="p-6 flex justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-ink-muted" />
               </div>
-            ))}
-          </div>
-        )}
+            );
+          }
+          if (periodEvents.length === 0) {
+            return (
+              <div className="p-6 text-[13px] text-ink-muted text-center">
+                No activity yet this period.
+              </div>
+            );
+          }
+          return (
+            <div className="divide-y divide-divider max-h-80 overflow-y-auto">
+              {periodEvents.map((ev) => (
+                <div
+                  key={ev.event_id}
+                  className="px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink-primary truncate">
+                      {ev.description}
+                    </div>
+                    <div className="text-[11.5px] tabular-nums text-ink-muted">
+                      {getDayInPeriodLabel(ev.date_str)}
+                    </div>
+                  </div>
+                  <span
+                    className="tabular-nums font-semibold shrink-0 px-2 py-0.5 rounded-[6px] text-[12px]"
+                    style={{
+                      backgroundColor: ev.delta >= 0 ? 'var(--positive-soft)' : 'var(--accent-soft)',
+                      color: ev.delta >= 0 ? 'var(--positive)' : 'var(--tier-must-active)',
+                    }}
+                  >
+                    {ev.delta >= 0 ? `+${ev.delta}%` : `${ev.delta}%`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </section>
     </main>
   );

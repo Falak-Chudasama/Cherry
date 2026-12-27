@@ -423,8 +423,12 @@ export function useSlidingIndicator(
   );
 
   const getItemTextStyle = useCallback(
-    (key: string, activeHex: string, inactiveHex: string): CSSProperties | undefined => {
-      if (!dragState) return undefined;
+    (key: string, activeHex: string, inactiveHex: string): CSSProperties => {
+      if (!dragState) {
+        return {
+          color: key === activeKeyRef.current ? activeHex : inactiveHex,
+        };
+      }
       const weight = dragState.weights[key] ?? 0;
       return {
         color: lerpColor(inactiveHex, activeHex, weight),

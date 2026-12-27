@@ -156,7 +156,7 @@ export function Header() {
             title={`Profile · ${currentTier}`}
             className="focus-ring ml-0.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-surface-icon-btn transition-transform hover:scale-105 shrink-0 overflow-hidden"
             style={{
-              boxShadow: `inset 0 0 0 2px ${tierColor}`,
+              boxShadow: `inset 0 0 0 1.5px ${tierColor}`,
             }}
           >
             <img

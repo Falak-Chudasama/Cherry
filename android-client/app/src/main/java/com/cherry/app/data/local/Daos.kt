@@ -176,6 +176,9 @@ interface RatingEventDao {
     @Query("SELECT * FROM rating_events ORDER BY createdAt DESC LIMIT :limit")
     fun observeRecent(limit: Int = 80): Flow<List<RatingEventEntity>>
 
+    @Query("SELECT * FROM rating_events WHERE periodId = :periodId ORDER BY createdAt DESC LIMIT :limit")
+    fun observeByPeriod(periodId: String, limit: Int = 80): Flow<List<RatingEventEntity>>
+
     @Query("SELECT * FROM rating_events WHERE dateStr LIKE :yearPrefix ORDER BY dateStr ASC, createdAt ASC")
     fun observeByYear(yearPrefix: String): Flow<List<RatingEventEntity>>
 

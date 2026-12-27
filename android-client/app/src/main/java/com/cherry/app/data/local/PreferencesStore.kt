@@ -48,6 +48,53 @@ class PreferencesStore(context: Context) {
     private val _syncConnected = MutableStateFlow(false)
     val syncConnected: StateFlow<Boolean> = _syncConnected.asStateFlow()
 
+    private val _biometricLockoutUntilMs = MutableStateFlow(
+        prefs.getLong(KEY_BIOMETRIC_LOCKOUT_UNTIL_MS, 0L)
+    )
+    val biometricLockoutUntilMs: StateFlow<Long> = _biometricLockoutUntilMs.asStateFlow()
+
+    private val _biometricFailedAttempts = MutableStateFlow(
+        prefs.getInt(KEY_BIOMETRIC_FAILED_ATTEMPTS, 0)
+    )
+    val biometricFailedAttempts: StateFlow<Int> = _biometricFailedAttempts.asStateFlow()
+
+    fun recordBiometricFailure(maxAttempts: Int = 5, lockoutMs: Long = 5 * 60_000L): Long {
+        val next = _biometricFailedAttempts.value + 1
+        return if (next >= maxAttempts) {
+            val until = System.currentTimeMillis() + lockoutMs
+            prefs.edit()
+                .putInt(KEY_BIOMETRIC_FAILED_ATTEMPTS, 0)
+                .putLong(KEY_BIOMETRIC_LOCKOUT_UNTIL_MS, until)
+                .apply()
+            _biometricFailedAttempts.value = 0
+            _biometricLockoutUntilMs.value = until
+            until
+        } else {
+            prefs.edit().putInt(KEY_BIOMETRIC_FAILED_ATTEMPTS, next).apply()
+            _biometricFailedAttempts.value = next
+            0L
+        }
+    }
+
+    fun setBiometricLockoutUntil(untilMs: Long) {
+        prefs.edit()
+            .putInt(KEY_BIOMETRIC_FAILED_ATTEMPTS, 0)
+            .putLong(KEY_BIOMETRIC_LOCKOUT_UNTIL_MS, untilMs)
+            .apply()
+        _biometricFailedAttempts.value = 0
+        _biometricLockoutUntilMs.value = untilMs
+    }
+
+    fun clearBiometricLockout() {
+        if (_biometricFailedAttempts.value == 0 && _biometricLockoutUntilMs.value == 0L) return
+        prefs.edit()
+            .putInt(KEY_BIOMETRIC_FAILED_ATTEMPTS, 0)
+            .putLong(KEY_BIOMETRIC_LOCKOUT_UNTIL_MS, 0L)
+            .apply()
+        _biometricFailedAttempts.value = 0
+        _biometricLockoutUntilMs.value = 0L
+    }
+
     fun setServerUrl(url: String) {
         val clean = url.trim().trimEnd('/')
         prefs.edit().putString(KEY_SERVER_URL, clean).apply()
@@ -102,5 +149,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_LAST_SYNC_STATUS = "last_sync_status"
         private const val KEY_QUARTER_JP_LIMIT = "quarter_jp_limit"
         private const val KEY_SURPLUS_JP_LIMIT = "surplus_jp_limit"
+        private const val KEY_BIOMETRIC_LOCKOUT_UNTIL_MS = "biometric_lockout_until_ms"
+        private const val KEY_BIOMETRIC_FAILED_ATTEMPTS = "biometric_failed_attempts"
     }
 }
