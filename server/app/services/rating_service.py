@@ -1250,40 +1250,190 @@ class RatingService:
         return res.modified_count
 
     async def get_rating_history(self) -> Dict[str, Any]:
-        """Return Quarter-level and Season-level % rating progression series."""
-        quarters_cursor = self.db.quarters.find(
-            {"end_percent": {"$ne": None}, "deleted_at": None}
-        ).sort("start_date", 1)
+        """
+        Return Quarter/Surplus-level and Season-level progression series with
+        both daily-average (`avg_*`) and closing/live (`end_*`) metrics.
+        """
+        today_d = cal.today_local()
+        today_str = cal.format_date(today_d)
+        _, current_pid = cal.get_period_for_day(today_d)
+        current_sid = cal.get_season_for_day(today_d)
+        profile = await self.get_or_init_profile()
+
+        # Group all daily snapshots by period_id and season_id
+        snaps_by_period: Dict[str, List[Dict[str, Any]]] = {}
+        snaps_by_season: Dict[str, List[Dict[str, Any]]] = {}
+        years_set = {2026, today_d.year}
+        snap_cursor = self.db.daily_rating_snapshots.find({}).sort("date_str", 1)
+        async for sn in snap_cursor:
+            ds = sn.get("date_str") or ""
+            if len(ds) >= 4 and ds[:4].isdigit():
+                years_set.add(int(ds[:4]))
+            pid = sn.get("period_id")
+            sid = sn.get("season_id")
+            if pid:
+                snaps_by_period.setdefault(pid, []).append(sn)
+            if sid:
+                snaps_by_season.setdefault(sid, []).append(sn)
+
+        def summarize_points(
+            snaps: List[Dict[str, Any]],
+            fallback_rating: float,
+            fallback_end_rating: Optional[float],
+            fallback_end_pct: Optional[float],
+            fallback_end_tier: Optional[str],
+            scale_max: float,
+            is_live: bool,
+        ) -> Dict[str, Any]:
+            samples = [float(s["end_rating"]) for s in snaps if s.get("end_rating") is not None]
+            if is_live:
+                # Include live current_rating for today when today isn't settled yet
+                if not any(s.get("date_str") == today_str for s in snaps):
+                    samples.append(float(profile.current_rating))
+            if samples:
+                avg_r = round(sum(samples) / len(samples), 2)
+            else:
+                avg_r = round(float(fallback_end_rating if fallback_end_rating is not None else fallback_rating), 2)
+            avg_pct = compute_percent(avg_r, scale_max)
+            avg_tier = get_tier_for_rating(avg_r, scale_max)
+            end_r = round(float(fallback_end_rating if fallback_end_rating is not None else (profile.current_rating if is_live else avg_r)), 2)
+            end_pct = fallback_end_pct if fallback_end_pct is not None else compute_percent(end_r, scale_max)
+            end_tier = fallback_end_tier or get_tier_for_rating(end_r, scale_max)
+            return {
+                "avg_rating": avg_r,
+                "avg_percent": avg_pct,
+                "avg_tier": avg_tier,
+                "end_rating": end_r,
+                "end_percent": end_pct,
+                "end_tier": end_tier,
+                "days_count": len(samples),
+            }
+
+        # Collect Quarters + Surplus periods (closed or with snapshots or active current period)
+        period_docs: Dict[str, Dict[str, Any]] = {}
+        async for q in self.db.quarters.find({"deleted_at": None}):
+            pid = q["quarter_id"]
+            if q.get("end_percent") is not None or pid in snaps_by_period or pid == current_pid:
+                period_docs[pid] = {
+                    "id": pid,
+                    "period_type": q.get("period_type") or cal.parse_period_id(pid)[2],
+                    "start_date": q["start_date"],
+                    "end_date": q["end_date"],
+                    "start_rating": q.get("start_rating"),
+                    "end_rating": q.get("end_rating"),
+                    "end_percent": q.get("end_percent"),
+                    "end_tier": q.get("end_tier"),
+                    "scale_max": float(q.get("scale_max", profile.scale_max or 100.0)),
+                }
+        async for sp in self.db.surplus_periods.find({"deleted_at": None}):
+            pid = sp["surplus_id"]
+            if sp.get("end_percent") is not None or pid in snaps_by_period or pid == current_pid:
+                period_docs[pid] = {
+                    "id": pid,
+                    "period_type": "SURPLUS",
+                    "start_date": sp["start_date"],
+                    "end_date": sp["end_date"],
+                    "start_rating": sp.get("start_rating"),
+                    "end_rating": sp.get("end_rating"),
+                    "end_percent": sp.get("end_percent"),
+                    "end_tier": sp.get("end_tier"),
+                    "scale_max": float(sp.get("scale_max", profile.scale_max or 100.0)),
+                }
+        # Ensure current period always appears in history even if not yet materialized in DB
+        if current_pid not in period_docs:
+            p_start, p_end = cal.get_period_date_range(current_pid)
+            _, _, p_type = cal.parse_period_id(current_pid)
+            period_docs[current_pid] = {
+                "id": current_pid,
+                "period_type": p_type,
+                "start_date": cal.format_date(p_start),
+                "end_date": cal.format_date(p_end),
+                "start_rating": profile.current_rating,
+                "end_rating": None,
+                "end_percent": None,
+                "end_tier": None,
+                "scale_max": float(profile.scale_max or 100.0),
+            }
+
+        month_short = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         quarter_points = []
-        async for q in quarters_cursor:
+        for pid, doc in sorted(period_docs.items(), key=lambda kv: kv[1]["start_date"]):
+            p_year, p_month, p_type = cal.parse_period_id(pid)
+            years_set.add(p_year)
+            is_live = doc["end_percent"] is None or pid == current_pid
+            m_lbl = month_short[max(0, min(11, p_month - 1))]
+            short_t = "Surp" if p_type == "SURPLUS" else p_type
+            metrics = summarize_points(
+                snaps_by_period.get(pid, []),
+                fallback_rating=float(doc["start_rating"] if doc["start_rating"] is not None else profile.current_rating),
+                fallback_end_rating=doc["end_rating"] if not is_live else profile.current_rating,
+                fallback_end_pct=doc["end_percent"] if not is_live else profile.current_percent,
+                fallback_end_tier=doc["end_tier"] if not is_live else profile.current_tier,
+                scale_max=doc["scale_max"],
+                is_live=is_live,
+            )
             quarter_points.append({
-                "id": q["quarter_id"],
-                "label": q["quarter_id"],
-                "start_date": q["start_date"],
-                "end_date": q["end_date"],
-                "end_rating": q["end_rating"],
-                "end_percent": q["end_percent"],
-                "end_tier": q["end_tier"],
-                "scale_max": q.get("scale_max", 100.0),
+                "id": pid,
+                "label": f"{m_lbl} {short_t}",
+                "year": p_year,
+                "month": p_month,
+                "period_type": p_type,
+                "start_date": doc["start_date"],
+                "end_date": doc["end_date"],
+                "scale_max": doc["scale_max"],
+                "is_live": is_live,
+                **metrics,
             })
 
-        seasons_cursor = self.db.seasons.find(
-            {"end_percent": {"$ne": None}}
-        ).sort([("year", 1), ("month", 1)])
+        # Collect Seasons (closed, with snapshots, or current active season)
+        season_docs: Dict[str, Dict[str, Any]] = {}
+        async for s in self.db.seasons.find({}):
+            sid = s["season_id"]
+            if s.get("end_percent") is not None or sid in snaps_by_season or sid == current_sid:
+                season_docs[sid] = s
+        if current_sid not in season_docs:
+            season_docs[current_sid] = {
+                "season_id": current_sid,
+                "year": today_d.year,
+                "month": today_d.month,
+                "name": today_d.strftime("%B %Y"),
+                "scale_max": float(profile.scale_max or 100.0),
+                "start_rating": profile.current_rating,
+                "end_rating": None,
+                "end_percent": None,
+                "end_tier": None,
+            }
+
         season_points = []
-        async for s in seasons_cursor:
+        for sid, s in sorted(season_docs.items(), key=lambda kv: (kv[1].get("year", 0), kv[1].get("month", 0), kv[0])):
+            sy = int(s.get("year") or int(sid[:4]))
+            sm = int(s.get("month") or int(sid[5:7]))
+            years_set.add(sy)
+            s_max = float(s.get("scale_max", profile.scale_max or 100.0))
+            is_live = s.get("end_percent") is None or sid == current_sid
+            metrics = summarize_points(
+                snaps_by_season.get(sid, []),
+                fallback_rating=float(s.get("start_rating") if s.get("start_rating") is not None else profile.current_rating),
+                fallback_end_rating=s.get("end_rating") if not is_live else profile.current_rating,
+                fallback_end_pct=s.get("end_percent") if not is_live else profile.current_percent,
+                fallback_end_tier=s.get("end_tier") if not is_live else profile.current_tier,
+                scale_max=s_max,
+                is_live=is_live,
+            )
             season_points.append({
-                "id": s["season_id"],
-                "label": s.get("name", s["season_id"]),
-                "end_rating": s["end_rating"],
-                "end_percent": s["end_percent"],
-                "end_tier": s["end_tier"],
-                "scale_max": s.get("scale_max", 100.0),
+                "id": sid,
+                "label": s.get("name") or f"{month_short[max(0, min(11, sm - 1))]} {sy}",
+                "year": sy,
+                "month": sm,
+                "scale_max": s_max,
+                "is_live": is_live,
+                **metrics,
             })
 
         return {
             "quarters": quarter_points,
             "seasons": season_points,
+            "years": sorted(years_set),
         }
 
     async def get_heatmap_data(self, year: Optional[int] = None) -> List[Dict[str, Any]]:

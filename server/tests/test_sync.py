@@ -689,3 +689,166 @@ async def test_sync_create_routine_done_preserves_daily_statuses_and_bonus(monke
     assert saved["daily_statuses"] == {"2026-12-30": "Done"}
     assert (await rating_service.get_or_init_profile()).current_rating == 60.25
 
+
+async def test_sync_snapshot_preserves_past_period_jp_and_violations_across_rollover(monkeypatch):
+    # Log JP & violations during 2026-12-Q4 (Dec 27)
+    _patch_today(monkeypatch, 2026, 12, 27)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-27")
+    await calendar_service.ensure_period_exists("2026-12-Q4")
+
+    res_log = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-test",
+            ops=[
+                SyncOperation(
+                    opId="jp-q4-1",
+                    entity="jp_entry",
+                    recordId="jp-q4-entry-1",
+                    action="create",
+                    fields={
+                        "date_str": "2026-12-27",
+                        "period_id": "2026-12-Q4",
+                        "food_item": "Dark Chocolate",
+                        "base_score": 5,
+                        "modifiers": 1,
+                        "servings": 1,
+                    },
+                    editedAt="2026-12-27T13:10:00Z",
+                ),
+                SyncOperation(
+                    opId="viol-q4-1",
+                    entity="violation",
+                    recordId="viol-q4-rec-1",
+                    action="create",
+                    fields={
+                        "date_str": "2026-12-27",
+                        "period_id": "2026-12-Q4",
+                        "rule_id": "r1",
+                        "rule_name": "No Drift",
+                        "evidence": "test",
+                        "source": "manual",
+                    },
+                    editedAt="2026-12-27T13:11:00Z",
+                ),
+            ],
+            includeSnapshot=False,
+        )
+    )
+    assert all(r.status == "applied" for r in res_log.results)
+
+    # Advance into 2026-12-SURPLUS (Dec 30) and sync again
+    _patch_today(monkeypatch, 2026, 12, 30)
+    res_rollover = await sync_service.process_sync(
+        SyncRequest(clientId="android-test", ops=[], includeSnapshot=True)
+    )
+    snap = res_rollover.snapshot
+    assert "2026-12-Q4" in snap["synced_period_ids"]
+    assert "2026-12-SURPLUS" in snap["synced_period_ids"]
+    assert "2027-01-Q1" in snap["synced_period_ids"]
+    assert any(j["entry_id"] == "jp-q4-entry-1" and j["jp_value"] == 6.0 for j in snap["jp_entries"])
+    assert any(v["violation_id"] == "viol-q4-rec-1" for v in snap["violations"])
+    q4_sum = next(p for p in snap["periods"] if p["period_id"] == "2026-12-Q4")
+    assert q4_sum["jp_total"] == 6.0
+    assert q4_sum["jp_limit"] == 50.0
+    assert q4_sum["remaining_keys"] == 2
+    assert q4_sum["violations_count"] == 1
+
+
+async def test_sync_jp_overage_violation_and_delete_cleanup(monkeypatch):
+    _patch_today(monkeypatch, 2026, 12, 30)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-30")
+    await calendar_service.ensure_period_exists("2026-12-SURPLUS")
+
+    # 1st entry: (9 + 3) * 2 = 24 JP > 20 SP limit -> spends the 1 SP key (0 penalty)
+    # 2nd entry: (5 + 0) * 1 = 5 JP (still > 20) -> 0 keys left -> -6.0 Soldier penalty (54.0)
+    res1 = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-test",
+            ops=[
+                SyncOperation(
+                    opId="sp-jp-1",
+                    entity="jp_entry",
+                    recordId="sp-jp-e1",
+                    action="create",
+                    fields={
+                        "date_str": "2026-12-30",
+                        "period_id": "2026-12-SURPLUS",
+                        "food_item": "Burger",
+                        "base_score": 9,
+                        "modifiers": 3,
+                        "servings": 2,
+                    },
+                    editedAt="2026-12-30T08:00:00Z",
+                ),
+                SyncOperation(
+                    opId="sp-jp-2",
+                    entity="jp_entry",
+                    recordId="sp-jp-e2",
+                    action="create",
+                    fields={
+                        "date_str": "2026-12-30",
+                        "period_id": "2026-12-SURPLUS",
+                        "food_item": "Soda",
+                        "base_score": 5,
+                        "modifiers": 0,
+                        "servings": 1,
+                    },
+                    editedAt="2026-12-30T08:05:00Z",
+                ),
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert all(r.status == "applied" for r in res1.results)
+    assert res1.snapshot["profile"]["current_rating"] == 54.0
+    sp1 = next(p for p in res1.snapshot["periods"] if p["period_id"] == "2026-12-SURPLUS")
+    assert sp1["jp_total"] == 29.0
+    assert sp1["remaining_keys"] == 0
+    assert sp1["violations_count"] == 2
+
+    # Delete 2nd entry -> linked overage violation removed, rating restored to 60.0
+    res2 = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-test",
+            ops=[
+                SyncOperation(
+                    opId="sp-jp-del-2",
+                    entity="jp_entry",
+                    recordId="sp-jp-e2",
+                    action="delete",
+                    editedAt="2026-12-30T08:10:00Z",
+                )
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert res2.results[0].status == "applied"
+    assert res2.snapshot["profile"]["current_rating"] == 60.0
+    sp2 = next(p for p in res2.snapshot["periods"] if p["period_id"] == "2026-12-SURPLUS")
+    assert sp2["jp_total"] == 24.0
+    assert sp2["remaining_keys"] == 0
+    assert sp2["violations_count"] == 1
+
+    # Delete 1st entry -> linked overage violation removed, 1 SP key restored
+    res3 = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-test",
+            ops=[
+                SyncOperation(
+                    opId="sp-jp-del-1",
+                    entity="jp_entry",
+                    recordId="sp-jp-e1",
+                    action="delete",
+                    editedAt="2026-12-30T08:15:00Z",
+                )
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert res3.results[0].status == "applied"
+    sp3 = next(p for p in res3.snapshot["periods"] if p["period_id"] == "2026-12-SURPLUS")
+    assert sp3["jp_total"] == 0.0
+    assert sp3["remaining_keys"] == 1
+    assert sp3["violations_count"] == 0
+
+

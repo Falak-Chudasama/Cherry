@@ -59,6 +59,9 @@ interface JpDao {
     @Query("SELECT * FROM jp_entries WHERE entryId IN (:ids)")
     suspend fun getByIds(ids: List<String>): List<JpEntryEntity>
 
+    @Query("DELETE FROM jp_entries WHERE periodId IN (:periodIds)")
+    suspend fun deleteByPeriodIds(periodIds: List<String>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: JpEntryEntity)
 
@@ -85,6 +88,12 @@ interface ViolationDao {
 
     @Query("SELECT * FROM violations WHERE violationId IN (:ids)")
     suspend fun getByIds(ids: List<String>): List<ViolationEntity>
+
+    @Query("DELETE FROM violations WHERE periodId IN (:periodIds)")
+    suspend fun deleteByPeriodIds(periodIds: List<String>)
+
+    @Query("SELECT COALESCE(SUM(qkSpent), 0) FROM violations WHERE deletedAt IS NULL AND periodId = :periodId")
+    suspend fun sumQkSpentByPeriod(periodId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(violation: ViolationEntity)
@@ -224,6 +233,9 @@ interface DailySnapshotDao {
     @Query("SELECT * FROM daily_snapshots WHERE dateStr = :dateStr LIMIT 1")
     suspend fun getByDate(dateStr: String): DailySnapshotEntity?
 
+    @Query("SELECT * FROM daily_snapshots ORDER BY dateStr ASC")
+    fun observeAll(): Flow<List<DailySnapshotEntity>>
+
     @Query("SELECT * FROM daily_snapshots WHERE dateStr LIKE :yearPrefix ORDER BY dateStr ASC")
     fun observeByYear(yearPrefix: String): Flow<List<DailySnapshotEntity>>
 
@@ -292,4 +304,10 @@ interface ReminderDao {
 
     @Query("DELETE FROM reminders WHERE triggerAtMs < :cutoffMs")
     suspend fun deleteBefore(cutoffMs: Long)
+
+    @Query("SELECT * FROM reminders WHERE triggerAtMs < :cutoffMs OR isCompleted = 1")
+    suspend fun getBeforeOrCompleted(cutoffMs: Long): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders WHERE triggerAtMs < :cutoffMs OR isCompleted = 1")
+    suspend fun deleteBeforeOrCompleted(cutoffMs: Long)
 }

@@ -13,6 +13,8 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (
             action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_TIME_CHANGED &&
+            action != Intent.ACTION_TIMEZONE_CHANGED &&
             action != "android.intent.action.QUICKBOOT_POWERON" &&
             action != "com.samsung.intent.action.BOOT_COMPLETED"
         ) {
@@ -30,6 +32,7 @@ class BootReceiver : BroadcastReceiver() {
                 TaskAlarmStore.getFuturePending(context, now).forEach { a ->
                     ReminderScheduler.scheduleTask(context, a.taskId, a.title, a.triggerAtMs)
                 }
+                DailyDigestScheduler.scheduleNext(context)
             } finally {
                 pendingResult.finish()
             }

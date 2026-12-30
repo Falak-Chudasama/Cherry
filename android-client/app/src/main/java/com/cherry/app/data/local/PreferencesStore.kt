@@ -60,6 +60,13 @@ class PreferencesStore(context: Context) {
         prefs.edit().putString(KEY_LAST_APP_OPEN_SENT_DATE, dateStr).apply()
     }
 
+    val lastReminderPurgePeriodId: String?
+        get() = prefs.getString(KEY_LAST_REMINDER_PURGE_PERIOD_ID, null)
+
+    fun setLastReminderPurgePeriodId(periodId: String) {
+        prefs.edit().putString(KEY_LAST_REMINDER_PURGE_PERIOD_ID, periodId).apply()
+    }
+
     fun setClientPresenceSummary(summary: String?) {
         prefs.edit().putString(KEY_CLIENT_PRESENCE_SUMMARY, summary).apply()
         _clientPresenceSummary.value = summary
@@ -169,6 +176,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_BIOMETRIC_LOCKOUT_UNTIL_MS = "biometric_lockout_until_ms"
         private const val KEY_BIOMETRIC_FAILED_ATTEMPTS = "biometric_failed_attempts"
         private const val KEY_LAST_APP_OPEN_SENT_DATE = "last_app_open_sent_date"
+        private const val KEY_LAST_REMINDER_PURGE_PERIOD_ID = "last_reminder_purge_period_id"
         private const val KEY_CLIENT_PRESENCE_SUMMARY = "client_presence_summary"
     }
 }

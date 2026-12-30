@@ -40,7 +40,11 @@ class SoundEffects(
         if (!prefs.soundEnabled.value) return
         if (sfx == UiSfx.TASK_DONE && activePlayer != null) return
         val id = loaded[sfx] ?: return
-        val vol = if (sfx == UiSfx.TASK_DONE) 0.72f else 0.75f
+        val vol = when (sfx) {
+            UiSfx.TASK_DONE -> 0.72f
+            UiSfx.NOTIFICATION -> 0.70f
+            UiSfx.FAILED -> 0.64f
+        }
         runCatching { pool.play(id, vol, vol, 1, 0, 1.0f) }
     }
 

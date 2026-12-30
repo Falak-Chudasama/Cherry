@@ -533,6 +533,20 @@ class CherryRepository(
         )
         db.jpDao().upsert(entry)
 
+        // Apply local overage violation BEFORE enqueueing sync so an in-flight sync
+        // never clears Room before the local violation row is inserted (eliminates duplicates/0-flicker).
+        if (exceeds) {
+            recordViolationLocalEffectOnly(
+                ruleId = "junk_point_limit",
+                ruleName = "Stay Within JP Limit",
+                evidence = "${entry.foodItem} (+$jpValue JP) → ${RatingConstants.round2(priorSum + jpValue)} / ${period.jpLimit} JP",
+                source = "jp_overage",
+                jpEntryId = entryId,
+                dateStr = dateStr,
+                periodId = periodId,
+            )
+        }
+
         enqueueOp(
             entity = "jp_entry",
             recordId = entryId,
@@ -549,18 +563,6 @@ class CherryRepository(
             },
             editedAtIso = nowIso,
         )
-
-        if (exceeds) {
-            recordViolationLocalEffectOnly(
-                ruleId = "junk_point_limit",
-                ruleName = "Stay Within JP Limit",
-                evidence = "${entry.foodItem} (+$jpValue JP) → ${RatingConstants.round2(priorSum + jpValue)} / ${period.jpLimit} JP",
-                source = "jp_overage",
-                jpEntryId = entryId,
-                dateStr = dateStr,
-                periodId = periodId,
-            )
-        }
         refreshWidgets()
         return entry
     }
@@ -791,18 +793,46 @@ class CherryRepository(
     }
 
     /**
-     * Reminders are temporary and scoped to the current Quarter/Surplus Period.
-     * Any reminder scheduled before the current period's start (00:00 local time)
-     * is canceled and deleted automatically when the period changes.
+     * Future-period reminders (even beyond the current era) persist across period rollovers.
+     * Flushes ONLY:
+     *  - reminders whose datetime belongs to a passed period (`triggerAtMs < currentPeriodStartMs`), OR
+     *  - completed reminders (`isCompleted == true`) when the period rolls over.
      */
     suspend fun purgeExpiredPeriodReminders(today: LocalDate = CherryCalendar.todayLocal()) {
         val (_, currentPid) = CherryCalendar.getPeriodForDay(today)
         val meta = CherryCalendar.parsePeriodMeta(currentPid)
         val cutoffMs = meta.startDate.atStartOfDay(CherryCalendar.ZONE).toInstant().toEpochMilli()
-        val stale = db.reminderDao().getBefore(cutoffMs)
+        val lastPurgedPid = prefs.lastReminderPurgePeriodId
+        val isPeriodRollover = lastPurgedPid != null && lastPurgedPid != currentPid
+
+        val stale = if (isPeriodRollover) {
+            db.reminderDao().getBeforeOrCompleted(cutoffMs)
+        } else {
+            db.reminderDao().getBefore(cutoffMs)
+        }.filter { shouldFlushReminder(it, cutoffMs, isPeriodRollover) }
+
         stale.forEach { ReminderScheduler.cancel(context, it.reminderId) }
         if (stale.isNotEmpty()) {
-            db.reminderDao().deleteBefore(cutoffMs)
+            if (isPeriodRollover) {
+                db.reminderDao().deleteBeforeOrCompleted(cutoffMs)
+            } else {
+                db.reminderDao().deleteBefore(cutoffMs)
+            }
+        }
+        if (lastPurgedPid != currentPid) {
+            prefs.setLastReminderPurgePeriodId(currentPid)
+        }
+    }
+
+    companion object {
+        fun shouldFlushReminder(
+            reminder: ReminderEntity,
+            currentPeriodStartMs: Long,
+            isPeriodRollover: Boolean,
+        ): Boolean {
+            if (reminder.triggerAtMs < currentPeriodStartMs) return true
+            if (isPeriodRollover && reminder.isCompleted) return true
+            return false
         }
     }
 
@@ -903,10 +933,20 @@ class CherryRepository(
         }
 
         // 2. Periods
+        val syncedPeriodIds = mutableSetOf<String>()
+        (snapshot["synced_period_ids"] as? JsonArray)?.forEach { el ->
+            runCatching { el.toString().trim('"') }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                syncedPeriodIds.add(it)
+            }
+        }
         (snapshot["periods"] as? JsonArray)?.forEach { el ->
             val obj = el as? JsonObject ?: return@forEach
             val pid = obj.str("period_id") ?: obj.str("quarter_id") ?: obj.str("surplus_id") ?: return@forEach
+            syncedPeriodIds.add(pid)
             val meta = CherryCalendar.parsePeriodMeta(pid)
+            val isSurplus = meta.type == "SURPLUS"
+            val defaultLimit = if (isSurplus) prefs.surplusJpLimit.value else prefs.quarterJpLimit.value
+            val defaultKeys = if (isSurplus) RatingConstants.SURPLUS_INITIAL_KEYS else RatingConstants.QUARTER_INITIAL_KEYS
             val existing = db.periodDao().getById(pid)
             db.periodDao().upsert(
                 PeriodEntity(
@@ -914,9 +954,9 @@ class CherryRepository(
                     periodType = meta.type,
                     startDate = obj.str("start_date") ?: CherryCalendar.formatDate(meta.startDate),
                     endDate = obj.str("end_date") ?: CherryCalendar.formatDate(meta.endDate),
-                    jpLimit = obj.dbl("jp_limit") ?: existing?.jpLimit ?: 50.0,
-                    initialKeys = obj.intVal("initial_keys") ?: existing?.initialKeys ?: 3,
-                    remainingKeys = obj.intVal("remaining_keys") ?: existing?.remainingKeys ?: 3,
+                    jpLimit = obj.dbl("jp_limit") ?: existing?.jpLimit ?: defaultLimit,
+                    initialKeys = obj.intVal("initial_keys") ?: existing?.initialKeys ?: defaultKeys,
+                    remainingKeys = obj.intVal("remaining_keys") ?: existing?.remainingKeys ?: defaultKeys,
                     totalViolations = obj.intVal("violations_count") ?: obj.intVal("total_violations") ?: existing?.totalViolations ?: 0,
                     notes = obj.str("notes") ?: "",
                     summaryNotes = obj.str("summary_notes") ?: "",
@@ -976,20 +1016,27 @@ class CherryRepository(
             db.taskDao().upsertAll(taskEntities + pendingCreates)
         }
 
-        // 4. JP entries
+        // 4. JP entries (reconcile ONLY synced periods so past history is never wiped!)
+        val pendingOpsSnapshot = db.outboxDao().getPending()
         (snapshot["jp_entries"] as? JsonArray)?.let { arr ->
+            val pendingJpDeletes = pendingOpsSnapshot
+                .filter { it.entity == "jp_entry" && it.action == "delete" }
+                .map { it.recordId }
+                .toSet()
             val list = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val id = obj.str("entry_id") ?: return@mapNotNull null
+                if (id in pendingJpDeletes) return@mapNotNull null
+                val pid = obj.str("period_id") ?: obj.str("quarter_id") ?: return@mapNotNull null
                 JpEntryEntity(
                     entryId = id,
-                    periodId = obj.str("period_id") ?: return@mapNotNull null,
+                    periodId = pid,
                     dateStr = obj.str("date_str").orEmpty(),
                     foodItem = obj.str("food_item").orEmpty(),
                     baseScore = obj.dbl("base_score"),
                     modifiers = obj.dbl("modifiers"),
                     servings = obj.dbl("servings"),
-                    jpValue = obj.dbl("jp_value") ?: 0.0,
+                    jpValue = obj.dbl("jp_value") ?: obj.dbl("calculated_points") ?: 0.0,
                     notes = obj.str("notes").orEmpty(),
                     exceededLimit = obj.boolVal("exceeded_limit") ?: false,
                     deletedAt = obj.str("deleted_at"),
@@ -997,8 +1044,8 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
-            // Preserve any pending local JP creates across ALL periods (not just today's)
-            val pendingJpIds = db.outboxDao().getPending()
+            // Preserve any pending local JP creates across ALL periods
+            val pendingJpIds = pendingOpsSnapshot
                 .filter { it.entity == "jp_entry" && it.action == "create" }
                 .map { it.recordId }
                 .distinct()
@@ -1008,18 +1055,28 @@ class CherryRepository(
                 db.jpDao().getByIds(pendingJpIds)
                     .filter { local -> list.none { s -> s.entryId == local.entryId } }
             }
-            db.jpDao().clearAll()
+            if (syncedPeriodIds.isNotEmpty()) {
+                db.jpDao().deleteByPeriodIds(syncedPeriodIds.toList())
+            } else {
+                db.jpDao().clearAll()
+            }
             db.jpDao().upsertAll(list + pendingJp)
         }
 
-        // 5. Violations
+        // 5. Violations (reconcile ONLY synced periods & keep pending local violation counts intact!)
         (snapshot["violations"] as? JsonArray)?.let { arr ->
+            val pendingViolDeletes = pendingOpsSnapshot
+                .filter { it.entity == "violation" && it.action == "delete" }
+                .map { it.recordId }
+                .toSet()
             val list = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val id = obj.str("violation_id") ?: return@mapNotNull null
+                if (id in pendingViolDeletes) return@mapNotNull null
+                val pid = obj.str("period_id") ?: obj.str("quarter_id") ?: return@mapNotNull null
                 ViolationEntity(
                     violationId = id,
-                    periodId = obj.str("period_id") ?: return@mapNotNull null,
+                    periodId = pid,
                     dateStr = obj.str("date_str").orEmpty(),
                     ruleId = obj.str("rule_id").orEmpty(),
                     ruleName = obj.str("rule_name").orEmpty(),
@@ -1034,19 +1091,58 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
-            // Preserve any pending local violation creates across ALL periods (not just today's)
-            val pendingViolIds = db.outboxDao().getPending()
+            // Preserve any pending local violation creates (and local jp_overage violations tied to pending JP creates)
+            val pendingJpCreateIds = pendingOpsSnapshot
+                .filter { it.entity == "jp_entry" && it.action == "create" }
+                .map { it.recordId }
+                .toSet()
+            val pendingViolIds = pendingOpsSnapshot
                 .filter { it.entity == "violation" && it.action == "create" }
                 .map { it.recordId }
                 .distinct()
-            val pendingViol = if (pendingViolIds.isEmpty()) {
+            val pendingFromOutbox = if (pendingViolIds.isEmpty()) {
                 emptyList()
             } else {
                 db.violationDao().getByIds(pendingViolIds)
                     .filter { local -> list.none { s -> s.violationId == local.violationId } }
             }
-            db.violationDao().clearAll()
+            val pendingOverageViols = if (pendingJpCreateIds.isEmpty()) {
+                emptyList()
+            } else {
+                syncedPeriodIds.flatMap { pid -> db.violationDao().getByPeriod(pid) }
+                    .filter { v ->
+                        v.source == "jp_overage" &&
+                            v.jpEntryId != null &&
+                            v.jpEntryId in pendingJpCreateIds &&
+                            list.none { s -> s.jpEntryId == v.jpEntryId } &&
+                            pendingFromOutbox.none { p -> p.violationId == v.violationId }
+                    }
+            }
+            val pendingViol = pendingFromOutbox + pendingOverageViols
+            if (syncedPeriodIds.isNotEmpty()) {
+                db.violationDao().deleteByPeriodIds(syncedPeriodIds.toList())
+            } else {
+                db.violationDao().clearAll()
+            }
             db.violationDao().upsertAll(list + pendingViol)
+
+            // Reconcile local PeriodEntity remainingKeys & totalViolations with all non-deleted violations
+            val periodsToReconcile = (syncedPeriodIds + pendingViol.map { it.periodId }).distinct()
+            val nowIso = JsonCodecs.nowUtcIso()
+            periodsToReconcile.forEach { pid ->
+                val pRow = db.periodDao().getById(pid) ?: return@forEach
+                val totalV = db.violationDao().countByPeriod(pid)
+                val qkSpent = db.violationDao().sumQkSpentByPeriod(pid)
+                val nextRemaining = (pRow.initialKeys - qkSpent).coerceAtLeast(0)
+                if (pRow.totalViolations != totalV || pRow.remainingKeys != nextRemaining) {
+                    db.periodDao().updateKeysAndViolations(
+                        periodId = pid,
+                        remainingKeys = nextRemaining,
+                        totalViolations = totalV,
+                        updatedAt = nowIso,
+                    )
+                }
+            }
         }
 
         // 6. Rules

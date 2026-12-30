@@ -1,14 +1,22 @@
 package com.cherry.app
 
+import com.cherry.app.data.CherryRepository
+import com.cherry.app.data.local.ReminderEntity
+import com.cherry.app.data.local.TaskEntity
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.RatingConstants
 import com.cherry.app.domain.Tier
+import com.cherry.app.reminders.DailyDigestScheduler
 import com.cherry.app.sync.SyncWorker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZonedDateTime
 
 class RatingAndTailscaleTest {
 
@@ -85,5 +93,101 @@ class RatingAndTailscaleTest {
         rating = RatingConstants.clamp(rating - RatingConstants.round2((RatingConstants.QUARTERLY_DECAY[dTier] ?: 0.0) * scaleMax))
         assertEquals(53.75, rating, 0.001)
         assertEquals(Tier.RECKLESS, Tier.forRating(rating, scaleMax))
+    }
+
+    @Test
+    fun dailyDigestSchedulesAtNinePmAndSkipsWhenEmpty() {
+        val beforeNine = LocalDateTime.of(2026, 12, 30, 14, 30).atZone(CherryCalendar.ZONE)
+        val trigBefore = Instant.ofEpochMilli(DailyDigestScheduler.computeNextTriggerMs(beforeNine))
+            .atZone(CherryCalendar.ZONE)
+        assertEquals(LocalDate.of(2026, 12, 30), trigBefore.toLocalDate())
+        assertEquals(21, trigBefore.hour)
+        assertEquals(0, trigBefore.minute)
+
+        val atNine = LocalDateTime.of(2026, 12, 30, 21, 0).atZone(CherryCalendar.ZONE)
+        val trigAt = Instant.ofEpochMilli(DailyDigestScheduler.computeNextTriggerMs(atNine))
+            .atZone(CherryCalendar.ZONE)
+        assertEquals(LocalDate.of(2026, 12, 31), trigAt.toLocalDate())
+        assertEquals(21, trigAt.hour)
+
+        val afterNine = LocalDateTime.of(2026, 12, 30, 22, 15).atZone(CherryCalendar.ZONE)
+        val trigAfter = Instant.ofEpochMilli(DailyDigestScheduler.computeNextTriggerMs(afterNine))
+            .atZone(CherryCalendar.ZONE)
+        assertEquals(LocalDate.of(2026, 12, 31), trigAfter.toLocalDate())
+
+        assertNull(DailyDigestScheduler.buildDigestCopy(emptyList()))
+
+        val oneTask = listOf(
+            TaskEntity(taskId = "1", periodId = "2026-12-SURPLUS", periodType = "SURPLUS", title = "Walk", tier = "Routine")
+        )
+        assertEquals("1 task left today" to "1 Routine", DailyDigestScheduler.buildDigestCopy(oneTask))
+
+        val mixed = listOf(
+            TaskEntity(taskId = "1", periodId = "2026-12-SURPLUS", periodType = "SURPLUS", title = "A", tier = "Must Do"),
+            TaskEntity(taskId = "2", periodId = "2026-12-SURPLUS", periodType = "SURPLUS", title = "B", tier = "Should Do"),
+            TaskEntity(taskId = "3", periodId = "2026-12-SURPLUS", periodType = "SURPLUS", title = "C", tier = "Routine"),
+        )
+        assertEquals(
+            "3 tasks left today" to "1 Must Do · 1 Should Do · 1 Routine",
+            DailyDigestScheduler.buildDigestCopy(mixed),
+        )
+    }
+
+    @Test
+    fun reminderRolloverPreservesFutureAndFlushesCompletedOrPast() {
+        val periodStartMs = LocalDate.of(2026, 12, 29)
+            .atStartOfDay(CherryCalendar.ZONE)
+            .toInstant()
+            .toEpochMilli()
+
+        val pastOpen = ReminderEntity(
+            reminderId = "r1",
+            title = "Past open",
+            rawInput = "Past open",
+            triggerAtMs = periodStartMs - 60_000L,
+            isCompleted = false,
+        )
+        val currentOpen = ReminderEntity(
+            reminderId = "r2",
+            title = "Current open",
+            rawInput = "Current open",
+            triggerAtMs = periodStartMs + 3_600_000L,
+            isCompleted = false,
+        )
+        val farFutureOpen = ReminderEntity(
+            reminderId = "r3",
+            title = "Future era open",
+            rawInput = "Future era open",
+            triggerAtMs = LocalDate.of(2028, 6, 15).atStartOfDay(CherryCalendar.ZONE).toInstant().toEpochMilli(),
+            isCompleted = false,
+        )
+        val currentDone = ReminderEntity(
+            reminderId = "r4",
+            title = "Current done",
+            rawInput = "Current done",
+            triggerAtMs = periodStartMs + 7_200_000L,
+            isCompleted = true,
+        )
+        val farFutureDone = ReminderEntity(
+            reminderId = "r5",
+            title = "Future done",
+            rawInput = "Future done",
+            triggerAtMs = LocalDate.of(2028, 6, 15).atStartOfDay(CherryCalendar.ZONE).toInstant().toEpochMilli(),
+            isCompleted = true,
+        )
+
+        // Same period: flush only past-period reminders; keep current completed visible
+        assertTrue(CherryRepository.shouldFlushReminder(pastOpen, periodStartMs, isPeriodRollover = false))
+        assertFalse(CherryRepository.shouldFlushReminder(currentOpen, periodStartMs, isPeriodRollover = false))
+        assertFalse(CherryRepository.shouldFlushReminder(farFutureOpen, periodStartMs, isPeriodRollover = false))
+        assertFalse(CherryRepository.shouldFlushReminder(currentDone, periodStartMs, isPeriodRollover = false))
+        assertFalse(CherryRepository.shouldFlushReminder(farFutureDone, periodStartMs, isPeriodRollover = false))
+
+        // Period rollover: flush past-period AND completed reminders, preserve ALL uncompleted future reminders
+        assertTrue(CherryRepository.shouldFlushReminder(pastOpen, periodStartMs, isPeriodRollover = true))
+        assertFalse(CherryRepository.shouldFlushReminder(currentOpen, periodStartMs, isPeriodRollover = true))
+        assertFalse(CherryRepository.shouldFlushReminder(farFutureOpen, periodStartMs, isPeriodRollover = true))
+        assertTrue(CherryRepository.shouldFlushReminder(currentDone, periodStartMs, isPeriodRollover = true))
+        assertTrue(CherryRepository.shouldFlushReminder(farFutureDone, periodStartMs, isPeriodRollover = true))
     }
 }

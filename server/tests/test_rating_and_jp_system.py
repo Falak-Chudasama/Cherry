@@ -553,3 +553,60 @@ async def test_delete_violation_restores_qk_and_rating_on_today(monkeypatch):
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
 
+@pytest.mark.asyncio
+async def test_rating_history_includes_avg_surplus_live_and_years(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 30))
+    await calendar_service.ensure_season_exists(2026, 12)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-26")
+
+    # Seed snapshots across Q4 (2026-12-26..28) and Surplus (2026-12-29)
+    for d_str, pid, end_r in [
+        ("2026-12-26", "2026-12-Q4", 62.0),
+        ("2026-12-27", "2026-12-Q4", 68.0),
+        ("2026-12-28", "2026-12-Q4", 74.0),
+        ("2026-12-29", "2026-12-SURPLUS", 76.0),
+    ]:
+        await rating_service.db.daily_rating_snapshots.insert_one({
+            "date_str": d_str,
+            "period_id": pid,
+            "season_id": "2026-12",
+            "start_rating": end_r,
+            "end_rating": end_r,
+            "end_percent": end_r,
+            "end_tier": "Soldier",
+            "scale_max": 100.0,
+            "app_opened": True,
+            "is_bad_day": False,
+            "events_count": 1,
+        })
+    await rating_service.db.quarters.update_one(
+        {"quarter_id": "2026-12-Q4"},
+        {"$set": {"end_rating": 74.0, "end_percent": 74.0, "end_tier": "Soldier"}},
+    )
+    await rating_service.db.profile_state.update_one(
+        {"profile_id": "default"},
+        {"$set": {"current_rating": 80.0, "current_percent": 80.0, "current_tier": "Professional"}},
+    )
+
+    hist = await rating_service.get_rating_history()
+    assert 2026 in hist["years"]
+    q_map = {p["id"]: p for p in hist["quarters"]}
+    assert "2026-12-Q4" in q_map
+    assert "2026-12-SURPLUS" in q_map
+    assert q_map["2026-12-Q4"]["avg_rating"] == 68.0
+    assert q_map["2026-12-Q4"]["end_rating"] == 74.0
+    assert q_map["2026-12-Q4"]["is_live"] is False
+    # Live Surplus includes Dec 29 (76.0) + live today (80.0) -> avg 78.0
+    assert q_map["2026-12-SURPLUS"]["is_live"] is True
+    assert q_map["2026-12-SURPLUS"]["avg_rating"] == 78.0
+    assert q_map["2026-12-SURPLUS"]["end_rating"] == 80.0
+
+    # Season 2026-12 includes 62, 68, 74, 76, live 80 -> avg 72.0
+    s_map = {p["id"]: p for p in hist["seasons"]}
+    assert "2026-12" in s_map
+    assert s_map["2026-12"]["avg_rating"] == 72.0
+    assert s_map["2026-12"]["avg_tier"] == "Soldier"
+    assert s_map["2026-12"]["days_count"] == 5
+
+
+

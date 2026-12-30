@@ -6,12 +6,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
+import com.cherry.app.R
 import com.cherry.app.data.local.ReminderEntity
 
 object ReminderScheduler {
-    const val CHANNEL_REMINDERS = "cherry_reminders"
+    const val CHANNEL_REMINDERS = "cherry_reminders_v2"
     const val CHANNEL_SYNC = "cherry_sync"
+    const val CHANNEL_DAILY_DIGEST = "cherry_daily_digest_v2"
 
     const val EXTRA_REMINDER_ID = "extra_reminder_id"
     const val EXTRA_TITLE = "extra_title"
@@ -26,6 +30,16 @@ object ReminderScheduler {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // Remove legacy v1 channels so users don't see duplicates after the bell chime upgrade
+        runCatching { nm.deleteNotificationChannel("cherry_reminders") }
+        runCatching { nm.deleteNotificationChannel("cherry_daily_digest") }
+
+        val bellUri = Uri.parse("android.resource://${context.packageName}/${R.raw.sfx_notification}")
+        val bellAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         val reminderChannel = NotificationChannel(
             CHANNEL_REMINDERS,
             "Reminders",
@@ -34,6 +48,7 @@ object ReminderScheduler {
             description = "Phone-only scheduled reminders"
             enableVibration(true)
             setShowBadge(true)
+            setSound(bellUri, bellAttrs)
         }
         val syncChannel = NotificationChannel(
             CHANNEL_SYNC,
@@ -43,8 +58,19 @@ object ReminderScheduler {
             description = "Background sync with Cherry laptop"
             setShowBadge(false)
         }
+        val digestChannel = NotificationChannel(
+            CHANNEL_DAILY_DIGEST,
+            "Evening task check-in",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "9:00 PM summary of remaining tasks for today"
+            enableVibration(true)
+            setShowBadge(true)
+            setSound(bellUri, bellAttrs)
+        }
         nm.createNotificationChannel(reminderChannel)
         nm.createNotificationChannel(syncChannel)
+        nm.createNotificationChannel(digestChannel)
     }
 
     fun canScheduleExactAlarms(context: Context): Boolean {

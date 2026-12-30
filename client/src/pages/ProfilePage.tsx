@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   TrendingUp,
@@ -24,15 +24,43 @@ const TIER_COLORS: Record<TierName, string> = {
   Rogue: '#79788D',
 };
 
-const MIN_HEATMAP_YEAR = 2026;
+const TIER_PAGE_TINT: Record<
+  'light' | 'dark',
+  Record<TierName, { surface: string; well: string; rim: string }>
+> = {
+  light: {
+    Rogue: { surface: '#FFFFFF', well: '#EFEFF2', rim: 'rgba(121, 120, 141, 0.14)' },
+    Reckless: { surface: '#FFFFFF', well: '#F3EDF8', rim: 'rgba(166, 98, 212, 0.14)' },
+    Soldier: { surface: '#FFFFFF', well: '#F7F1EB', rim: 'rgba(255, 175, 93, 0.16)' },
+    Professional: { surface: '#FFFFFF', well: '#F9F5EA', rim: 'rgba(217, 167, 38, 0.15)' },
+  },
+  dark: {
+    Rogue: { surface: '#252527', well: '#1D1D1E', rim: 'rgba(121, 120, 141, 0.18)' },
+    Reckless: { surface: '#28212B', well: '#1E1A20', rim: 'rgba(166, 98, 212, 0.18)' },
+    Soldier: { surface: '#2C261F', well: '#201C18', rim: 'rgba(255, 175, 93, 0.16)' },
+    Professional: { surface: '#2B2924', well: '#1F1E1A', rim: 'rgba(255, 231, 174, 0.16)' },
+  },
+};
+
+const MIN_YEAR = 2026;
 
 interface HistoryPoint {
   id: string;
   label: string;
+  year?: number;
+  month?: number;
+  period_type?: string;
+  start_date?: string;
+  end_date?: string;
+  avg_rating?: number;
+  avg_percent?: number;
+  avg_tier?: TierName;
   end_rating: number;
   end_percent: number;
   end_tier: TierName;
   scale_max: number;
+  days_count?: number;
+  is_live?: boolean;
 }
 
 interface HeatmapEntry {
@@ -57,10 +85,6 @@ function formatSigned(val: number): string {
   return '0';
 }
 
-/**
- * Diverging color scale centered at 0 net gain:
- * negative -> red shades, 0 -> neutral gray, positive -> green shades.
- */
 function getNetGainColor(netDelta: number, isDark: boolean): string {
   const d = Number(netDelta) || 0;
   const maxAbs = 5.0;
@@ -102,22 +126,28 @@ export const ProfilePage: React.FC = () => {
     const y = parseInt((todayStr || '').slice(0, 4), 10);
     return Number.isNaN(y) ? new Date().getFullYear() : y;
   }, [todayStr]);
-  const maxHeatmapYear = Math.max(MIN_HEATMAP_YEAR, currentYear);
+  const maxYear = Math.max(MIN_YEAR, currentYear);
 
-  const cachedHist = readCache<{ quarters: HistoryPoint[]; seasons: HistoryPoint[] }>(cacheKeys.ratingHistory);
-  const initialHeatYear = Math.min(maxHeatmapYear, Math.max(MIN_HEATMAP_YEAR, currentYear));
-  const cachedHeat = readCache<HeatmapEntry[]>(cacheKeys.heatmap(initialHeatYear));
+  const cachedHist = readCache<{ quarters: HistoryPoint[]; seasons: HistoryPoint[]; years?: number[] }>(
+    cacheKeys.ratingHistory
+  );
+  const initialYear = Math.min(maxYear, Math.max(MIN_YEAR, currentYear));
+  const cachedHeat = readCache<HeatmapEntry[]>(cacheKeys.heatmap(initialYear));
   const cachedEvents = readCache<RatingEvent[]>(cacheKeys.ratingEvents);
 
   const [graphMode, setGraphMode] = useState<'quarters' | 'seasons'>('quarters');
-  const [heatmapYear, setHeatmapYear] = useState<number>(initialHeatYear);
+  const [graphYear, setGraphYear] = useState<number>(initialYear);
+  const [graphAllTime, setGraphAllTime] = useState<boolean>(false);
+  const [historyYears, setHistoryYears] = useState<number[]>(cachedHist?.years || [MIN_YEAR, maxYear]);
+  const [heatmapYear, setHeatmapYear] = useState<number>(initialYear);
   const [quarterSeries, setQuarterSeries] = useState<HistoryPoint[]>(cachedHist?.quarters || []);
   const [seasonSeries, setSeasonSeries] = useState<HistoryPoint[]>(cachedHist?.seasons || []);
   const [heatmapData, setHeatmapData] = useState<HeatmapEntry[]>(cachedHeat || []);
   const [events, setEvents] = useState<RatingEvent[]>(cachedEvents || []);
   const [loading, setLoading] = useState(!cachedHist && !cachedHeat && !cachedEvents);
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [hoveredDay, setHoveredDay] = useState<HeatmapEntry | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const {
     containerRef: graphTabContainerRef,
@@ -131,7 +161,7 @@ export const ProfilePage: React.FC = () => {
     },
     onSelect: (k) => {
       playScroll();
-      setHoveredIdx(null);
+      setSelectedIdx(null);
       setGraphMode(k as 'quarters' | 'seasons');
     },
   });
@@ -155,9 +185,13 @@ export const ProfilePage: React.FC = () => {
         if (histRes.status === 'fulfilled') {
           const q = histRes.value.quarters || [];
           const s = histRes.value.seasons || [];
+          const ys = Array.from(new Set([MIN_YEAR, maxYear, ...(histRes.value.years || [])])).sort(
+            (a, b) => a - b
+          );
           setQuarterSeries(q);
           setSeasonSeries(s);
-          writeCache(cacheKeys.ratingHistory, { quarters: q, seasons: s });
+          setHistoryYears(ys);
+          writeCache(cacheKeys.ratingHistory, { quarters: q, seasons: s, years: ys });
         }
         if (heatRes.status === 'fulfilled') {
           const h = heatRes.value || [];
@@ -177,43 +211,82 @@ export const ProfilePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [heatmapYear, workspaceRevision, activeQuarterId]);
+  }, [heatmapYear, workspaceRevision, activeQuarterId, maxYear]);
 
   const profile = profileState;
   const activeTier: TierName = profile?.current_tier || 'Soldier';
   const tierColor = TIER_COLORS[activeTier];
+  const tint = TIER_PAGE_TINT[isDark ? 'dark' : 'light'][activeTier];
   const currentPercent = profile?.current_percent ?? 60;
   const currentRating = profile?.current_rating ?? 60;
   const scaleMax = profile?.scale_max ?? 100;
   const peakTier: TierName = profile?.peak_tier || activeTier;
   const peakPercent = profile?.peak_percent ?? currentPercent;
 
-  // Build graph points — always start from baseline 60% when no closed periods exist yet so a line renders immediately
-  const activeSeries: HistoryPoint[] = useMemo(() => {
-    const base = graphMode === 'quarters' ? quarterSeries : seasonSeries;
-    const currentPt: HistoryPoint = {
-      id: 'current',
-      label: 'Current',
-      end_rating: currentRating,
-      end_percent: currentPercent,
-      end_tier: activeTier,
-      scale_max: scaleMax,
-    };
-    if (base.length === 0) {
-      return [
-        {
-          id: 'start',
-          label: 'Start',
-          end_rating: 60,
-          end_percent: 60,
-          end_tier: 'Soldier',
-          scale_max: scaleMax,
-        },
-        currentPt,
-      ];
-    }
-    return [...base, currentPt];
-  }, [graphMode, quarterSeries, seasonSeries, currentRating, currentPercent, activeTier, scaleMax]);
+  const panelStyle: React.CSSProperties = {
+    backgroundColor: tint.surface,
+    borderColor: tint.rim,
+  };
+  const wellStyle: React.CSSProperties = {
+    backgroundColor: tint.well,
+  };
+
+  // Resolve available years for Progression chart
+  const availableYears = useMemo(() => {
+    const s = new Set<number>([MIN_YEAR, maxYear, ...historyYears]);
+    [...quarterSeries, ...seasonSeries].forEach((pt) => {
+      const y = pt.year ?? parseInt((pt.id || '').slice(0, 4), 10);
+      if (!Number.isNaN(y) && y >= MIN_YEAR) s.add(y);
+    });
+    return Array.from(s).sort((a, b) => a - b);
+  }, [historyYears, quarterSeries, seasonSeries, maxYear]);
+  const minGraphYear = availableYears[0] ?? MIN_YEAR;
+  const maxGraphYear = availableYears[availableYears.length - 1] ?? maxYear;
+
+  const activeSeries = useMemo(() => {
+    const raw = graphMode === 'quarters' ? quarterSeries : seasonSeries;
+    const normalized = raw.map((pt) => {
+      const y = pt.year ?? parseInt((pt.id || '').slice(0, 4), 10);
+      const avgPct = pt.avg_percent ?? pt.end_percent;
+      const avgTier: TierName = pt.avg_tier ?? pt.end_tier;
+      return {
+        ...pt,
+        year: Number.isNaN(y) ? currentYear : y,
+        avg_percent: avgPct,
+        avg_tier: avgTier,
+      };
+    });
+    const filtered = graphAllTime ? normalized : normalized.filter((pt) => pt.year === graphYear);
+    if (filtered.length > 0) return filtered;
+    if (!graphAllTime && graphYear !== currentYear) return [];
+    return [
+      {
+        id: activeQuarterId,
+        label: currentPeriodMeta.label,
+        year: currentYear,
+        avg_percent: currentPercent,
+        avg_tier: activeTier,
+        end_rating: currentRating,
+        end_percent: currentPercent,
+        end_tier: activeTier,
+        scale_max: scaleMax,
+        is_live: true,
+      },
+    ];
+  }, [
+    graphMode,
+    graphAllTime,
+    graphYear,
+    quarterSeries,
+    seasonSeries,
+    currentYear,
+    activeQuarterId,
+    currentPeriodMeta.label,
+    currentPercent,
+    activeTier,
+    currentRating,
+    scaleMax,
+  ]);
 
   const tierLineColor = (t: TierName) => {
     if (isDark) return TIER_COLORS[t];
@@ -222,17 +295,69 @@ export const ProfilePage: React.FC = () => {
     return TIER_COLORS[t];
   };
 
-  // SVG chart dimensions
+  // Minimal SVG chart layout + adaptive Y range (min span 20pts)
   const chartW = 720;
   const chartH = 210;
   const padX = 28;
-  const padY = 22;
+  const padY = 28;
   const plotW = chartW - padX * 2;
   const plotH = chartH - padY * 2;
 
-  const pctToY = (pct: number) => padY + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
+  const { yMin, yMax } = useMemo(() => {
+    if (activeSeries.length === 0) return { yMin: 50, yMax: 80 };
+    const vals = activeSeries.map((pt) => pt.avg_percent ?? pt.end_percent);
+    const rawMin = Math.min(...vals);
+    const rawMax = Math.max(...vals);
+    let lo = Math.max(0, rawMin - 6);
+    let hi = Math.min(100, rawMax + 6);
+    if (hi - lo < 20) {
+      const mid = (rawMin + rawMax) * 0.5;
+      lo = Math.max(0, mid - 10);
+      hi = Math.min(100, lo + 20);
+      if (hi - lo < 20) lo = Math.max(0, hi - 20);
+    }
+    return { yMin: lo, yMax: hi };
+  }, [activeSeries]);
+
+  const ySpan = Math.max(1, yMax - yMin);
+  const pctToY = (pct: number) => padY + plotH - (Math.max(0, Math.min(1, (pct - yMin) / ySpan))) * plotH;
   const idxToX = (i: number, total: number) =>
     total <= 1 ? padX + plotW / 2 : padX + (i / (total - 1)) * plotW;
+
+  const activeSelectedIdx =
+    selectedIdx !== null && selectedIdx >= 0 && selectedIdx < activeSeries.length ? selectedIdx : null;
+  const activeSelectedPt = activeSelectedIdx !== null ? activeSeries[activeSelectedIdx] : null;
+
+  const selectNearestFromPointer = (clientX: number) => {
+    if (!svgRef.current || activeSeries.length === 0) return;
+    if (activeSeries.length === 1) {
+      setSelectedIdx(0);
+      return;
+    }
+    const rect = svgRef.current.getBoundingClientRect();
+    const xSvg = ((clientX - rect.left) / Math.max(1, rect.width)) * chartW;
+    const frac = Math.max(0, Math.min(1, (xSvg - padX) / Math.max(1, plotW)));
+    const idx = Math.round(frac * (activeSeries.length - 1));
+    setSelectedIdx(Math.max(0, Math.min(activeSeries.length - 1, idx)));
+  };
+
+  // Tooltip anchoring percentages for clean responsive floating box with arrow pointer
+  const tooltipStyle = useMemo(() => {
+    if (activeSelectedIdx === null || !activeSelectedPt) return null;
+    const cx = idxToX(activeSelectedIdx, activeSeries.length);
+    const cy = pctToY(activeSelectedPt.avg_percent ?? activeSelectedPt.end_percent);
+    const leftPct = (cx / chartW) * 100;
+    const topPct = (cy / chartH) * 100;
+    const clampedLeftPct = Math.max(16, Math.min(84, leftPct));
+    const showBelow = cy < chartH * 0.48;
+    const arrowOffsetPct = Math.max(12, Math.min(88, 50 + (leftPct - clampedLeftPct) * 2.1));
+    return {
+      leftPct: clampedLeftPct,
+      topPct,
+      showBelow,
+      arrowOffsetPct,
+    };
+  }, [activeSelectedIdx, activeSelectedPt, activeSeries.length, yMin, ySpan]);
 
   // Build year heatmap grid grouped by month
   const heatmapByDate = useMemo(() => {
@@ -245,7 +370,7 @@ export const ProfilePage: React.FC = () => {
 
   const monthGrids = useMemo(() => {
     const pad2 = (n: number) => String(n).padStart(2, '0');
-    const startIdx = heatmapYear === MIN_HEATMAP_YEAR ? 11 : 0; // Start from Dec 2026
+    const startIdx = heatmapYear === MIN_YEAR ? 11 : 0;
     return MONTH_LABELS.map((monthName, monthIdx) => ({ monthName, monthIdx }))
       .slice(startIdx)
       .map(({ monthName, monthIdx }) => {
@@ -294,11 +419,12 @@ export const ProfilePage: React.FC = () => {
     };
   }, [heatmapData]);
 
-  const canGoPrevYear = heatmapYear > MIN_HEATMAP_YEAR;
-  const canGoNextYear = heatmapYear < maxHeatmapYear;
+  const canGoPrevHeatYear = heatmapYear > MIN_YEAR;
+  const canGoNextHeatYear = heatmapYear < maxYear;
+  const canGoPrevGraphYear = !graphAllTime && graphYear > minGraphYear;
+  const canGoNextGraphYear = !graphAllTime && graphYear < maxGraphYear;
 
   const emptySquareColor = isDark ? '#32322E' : '#E2E2DE';
-  const dotStrokeColor = isDark ? '#232320' : '#F4F4F2';
 
   return (
     <main className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-6 sm:py-8 space-y-5">
@@ -311,12 +437,13 @@ export const ProfilePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Hero Profile Card — Soft-shadow 20px, Tier GIF, Newsreader heading (no neon ring) */}
-      <section className="box-panel rounded-[20px] p-5 sm:p-6 flex items-center gap-5 sm:gap-6">
+      {/* Hero Profile Card — real tier GIF inside thin 1px circle (no animations) */}
+      <section className="box-panel rounded-[20px] p-5 sm:p-6 flex items-center gap-5 sm:gap-6" style={panelStyle}>
         <div
-          className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-surface-subtle flex items-center justify-center shrink-0 overflow-hidden"
+          className="h-20 w-20 sm:h-24 sm:w-24 rounded-full flex items-center justify-center shrink-0 overflow-hidden"
           style={{
-            boxShadow: `inset 0 0 0 1.5px ${tierColor}`,
+            backgroundColor: tint.well,
+            boxShadow: `inset 0 0 0 1px ${tierColor}`,
           }}
         >
           <img
@@ -331,7 +458,10 @@ export const ProfilePage: React.FC = () => {
             <h2 className="font-display text-[22px] sm:text-[26px] font-semibold leading-none tracking-[-0.02em] text-ink-primary">
               {activeTier}
             </h2>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-surface-subtle text-ink-secondary">
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-ink-secondary"
+              style={wellStyle}
+            >
               <Award className="h-3 w-3 text-ink-muted" />
               <span className="tabular-nums">
                 Peak: {peakTier} ({peakPercent}%)
@@ -345,7 +475,7 @@ export const ProfilePage: React.FC = () => {
             </span>
           </div>
 
-          <div className="w-48 sm:w-64 h-2 rounded-full bg-divider overflow-hidden">
+          <div className="w-48 sm:w-64 h-2 rounded-full overflow-hidden" style={wellStyle}>
             <div
               className="h-full rounded-full transition-all duration-300"
               style={{
@@ -357,178 +487,288 @@ export const ProfilePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Progress Graph */}
-      <section className="box-panel rounded-[20px] p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-ink-secondary" />
-            <h2 className="text-[14.5px] font-semibold text-ink-primary">
-              Rating progress
-            </h2>
+      {/* Progression Chart (Quarters | Seasons, < Year > + All time, minimal line + crosshair tooltip with tier PNG) */}
+      <section className="box-panel rounded-[20px] p-5 space-y-4" style={panelStyle}>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-ink-secondary" />
+              <h2 className="text-[14.5px] font-semibold text-ink-primary">
+                {graphAllTime ? 'Progression · All time' : `Progression · ${graphYear}`}
+              </h2>
+            </div>
+
+            <div
+              ref={graphTabContainerRef}
+              className="box-well relative inline-flex items-center gap-0.5 p-1 rounded-full self-start sm:self-auto"
+              style={wellStyle}
+            >
+              <div
+                className="absolute top-0 left-0 rounded-full bg-[#222222] dark:bg-[#F4F3EF] pointer-events-none"
+                style={graphTabPillStyle}
+                aria-hidden="true"
+              />
+              {(['quarters', 'seasons'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  ref={setGraphTabItemRef(mode)}
+                  style={getGraphTabTextStyle(
+                    mode,
+                    isDark ? '#121211' : '#FFFFFF',
+                    isDark ? '#B3B0A8' : '#55534D'
+                  )}
+                  onClick={() => {
+                    playScroll();
+                    setSelectedIdx(null);
+                    setGraphMode(mode);
+                  }}
+                  className="relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors duration-300"
+                >
+                  {mode === 'quarters' ? 'Quarters' : 'Seasons'}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div
-            ref={graphTabContainerRef}
-            className="box-well relative inline-flex items-center gap-0.5 p-1 rounded-full self-start sm:self-auto"
-          >
-            <div
-              className="absolute top-0 left-0 rounded-full bg-[#222222] dark:bg-[#F4F3EF] pointer-events-none"
-              style={graphTabPillStyle}
-              aria-hidden="true"
-            />
-            {(['quarters', 'seasons'] as const).map((mode) => (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
               <button
-                key={mode}
                 type="button"
-                ref={setGraphTabItemRef(mode)}
-                style={getGraphTabTextStyle(
-                  mode,
-                  isDark ? '#121211' : '#FFFFFF',
-                  isDark ? '#B3B0A8' : '#55534D'
-                )}
+                disabled={!canGoPrevGraphYear && !graphAllTime}
                 onClick={() => {
-                  playScroll();
-                  setHoveredIdx(null);
-                  setGraphMode(mode);
+                  setGraphAllTime(false);
+                  setGraphYear((y) => (canGoPrevGraphYear ? Math.max(minGraphYear, y - 1) : minGraphYear));
+                  setSelectedIdx(null);
                 }}
-                className="relative z-10 h-8 px-3.5 rounded-full text-[13px] font-medium transition-colors duration-300"
+                className="btn-secondary h-8 w-8 px-0"
+                aria-label="Previous progression year"
               >
-                {mode === 'quarters' ? 'Quarters' : 'Seasons'}
+                <ChevronLeft className="h-4 w-4" />
               </button>
-            ))}
+              <span className="tabular-nums text-[13px] font-semibold px-2 text-ink-primary">
+                {graphAllTime ? 'All' : graphYear}
+              </span>
+              <button
+                type="button"
+                disabled={!canGoNextGraphYear}
+                onClick={() => {
+                  if (canGoNextGraphYear) {
+                    setGraphYear((y) => Math.min(maxGraphYear, y + 1));
+                    setSelectedIdx(null);
+                  }
+                }}
+                className="btn-secondary h-8 w-8 px-0"
+                aria-label="Next progression year"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                playScroll();
+                setGraphAllTime((prev) => !prev);
+                setSelectedIdx(null);
+              }}
+              className="h-8 px-3 rounded-full text-[12px] font-medium transition-colors border"
+              style={
+                graphAllTime
+                  ? {
+                      backgroundColor: isDark ? `${tierColor}33` : `${tierColor}2E`,
+                      borderColor: tierColor,
+                      color: isDark ? '#F4F3EF' : '#171715',
+                    }
+                  : {
+                      backgroundColor: tint.well,
+                      borderColor: 'transparent',
+                      color: isDark ? '#8C8980' : '#6D6A63',
+                    }
+              }
+            >
+              All time
+            </button>
           </div>
         </div>
 
-        <div className="box-well relative rounded-[14px] p-3.5 overflow-x-auto">
-          {/* Fixed-height hover readout so hovering never shifts chart layout */}
-          <div className="h-5 mb-1 flex items-center justify-between text-xs tabular-nums px-1">
-            {hoveredIdx !== null && activeSeries[hoveredIdx] ? (
-              <>
-                <span className="font-medium text-ink-primary">
-                  {activeSeries[hoveredIdx].label}
-                </span>
-                <span className="text-ink-secondary">
-                  <strong className="font-semibold text-ink-primary">
-                    {activeSeries[hoveredIdx].end_percent}%
-                  </strong>{' '}
-                  · {activeSeries[hoveredIdx].end_tier}
-                </span>
-              </>
-            ) : (
-              <span />
-            )}
-          </div>
-
-          <svg
-            viewBox={`0 0 ${chartW} ${chartH}`}
-            className="w-full h-48 sm:h-56 overflow-visible"
-            role="img"
-            aria-label="Rating percentage progression graph"
-          >
-            {/* Dashed Tier Threshold Lines */}
-            {[
-              { pct: 80, label: 'Professional 80%', color: isDark ? TIER_COLORS.Professional : '#D9A726' },
-              { pct: 60, label: 'Soldier 60%', color: isDark ? TIER_COLORS.Soldier : '#F07F14' },
-              { pct: 30, label: 'Reckless 30%', color: isDark ? TIER_COLORS.Reckless : '#9333EA' },
-            ].map((line) => {
-              const y = pctToY(line.pct);
-              return (
-                <g key={line.label}>
-                  <line
-                    x1={padX}
-                    y1={y}
-                    x2={chartW - padX}
-                    y2={y}
-                    stroke={line.color}
-                    strokeOpacity={isDark ? 0.35 : 0.4}
-                    strokeDasharray="4 4"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={padX}
-                    y={y - 5}
-                    fill={line.color}
-                    fillOpacity={0.9}
-                    fontSize="10"
-                    fontFamily='"Host Grotesk", sans-serif'
-                  >
-                    {line.label}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Colored Tier-Segmented Rating Line */}
-            {activeSeries.length > 1 &&
-              activeSeries.slice(1).map((pt, idx) => {
-                const prev = activeSeries[idx];
-                const x1 = idxToX(idx, activeSeries.length);
-                const y1 = pctToY(prev.end_percent);
-                const x2 = idxToX(idx + 1, activeSeries.length);
-                const y2 = pctToY(pt.end_percent);
-                const strokeColor = tierLineColor(pt.end_tier);
-                return (
-                  <line
-                    key={`seg-${prev.id}-${pt.id}-${idx}`}
-                    x1={x1}
-                    y1={y1}
-                    x2={x2}
-                    y2={y2}
-                    stroke={strokeColor}
-                    strokeWidth={3}
-                    strokeLinecap="round"
-                  />
-                );
-              })}
-
-            {/* Data Points */}
-            {activeSeries.map((pt, idx) => {
-              const cx = idxToX(idx, activeSeries.length);
-              const cy = pctToY(pt.end_percent);
-              const isHovered = hoveredIdx === idx;
-              const dotColor = tierLineColor(pt.end_tier);
-              return (
-                <g
-                  key={`${pt.id}-${idx}`}
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoveredIdx(idx)}
-                  onMouseLeave={() => setHoveredIdx(null)}
-                >
-                  <circle cx={cx} cy={cy} r={14} fill="transparent" />
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={isHovered ? 6.5 : 5}
-                    fill={dotColor}
-                    stroke={dotStrokeColor}
-                    strokeWidth={2}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-
-          {activeSeries.length > 1 && (
-            <div className="flex items-center justify-between text-[11px] tabular-nums text-ink-muted px-1 mt-1 gap-2">
-              {activeSeries.length <= 8 ? (
-                activeSeries.map((pt, idx) => (
-                  <span key={`lbl-${pt.id}-${idx}`} className="truncate">
-                    {pt.label}
-                  </span>
-                ))
-              ) : (
-                <>
-                  <span>{activeSeries[0]?.label}</span>
-                  <span>{activeSeries[activeSeries.length - 1]?.label}</span>
-                </>
-              )}
+        <div className="box-well relative rounded-[14px] p-3.5" style={wellStyle}>
+          {activeSeries.length === 0 ? (
+            <div className="h-44 flex items-center justify-center text-[13px] text-ink-muted">
+              No {graphMode} recorded for {graphYear}.
             </div>
+          ) : (
+            <>
+              <div className="relative w-full">
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${chartW} ${chartH}`}
+                  className="w-full h-48 sm:h-56 overflow-visible touch-none cursor-pointer"
+                  role="img"
+                  aria-label="Rating progression line graph"
+                  onClick={(e) => selectNearestFromPointer(e.clientX)}
+                  onMouseMove={(e) => {
+                    if (e.buttons === 1 || selectedIdx === null) {
+                      selectNearestFromPointer(e.clientX);
+                    }
+                  }}
+                  onMouseLeave={() => setSelectedIdx(null)}
+                >
+                  {/* Minimal continuous polyline */}
+                  {activeSeries.length > 1 &&
+                    activeSeries.slice(1).map((pt, idx) => {
+                      const prev = activeSeries[idx];
+                      const x1 = idxToX(idx, activeSeries.length);
+                      const y1 = pctToY(prev.avg_percent ?? prev.end_percent);
+                      const x2 = idxToX(idx + 1, activeSeries.length);
+                      const y2 = pctToY(pt.avg_percent ?? pt.end_percent);
+                      const strokeColor = tierLineColor(pt.avg_tier ?? pt.end_tier);
+                      return (
+                        <line
+                          key={`seg-${prev.id}-${pt.id}-${idx}`}
+                          x1={x1}
+                          y1={y1}
+                          x2={x2}
+                          y2={y2}
+                          stroke={strokeColor}
+                          strokeWidth={2.75}
+                          strokeLinecap="round"
+                        />
+                      );
+                    })}
+
+                  {/* Subtle resting point dots so every point is visible */}
+                  {activeSeries.map((pt, idx) => {
+                    if (activeSelectedIdx === idx) return null;
+                    const cx = idxToX(idx, activeSeries.length);
+                    const cy = pctToY(pt.avg_percent ?? pt.end_percent);
+                    const col = tierLineColor(pt.avg_tier ?? pt.end_tier);
+                    return (
+                      <g key={`dot-${pt.id}-${idx}`}>
+                        <circle cx={cx} cy={cy} r={4.5} fill={tint.well} />
+                        <circle cx={cx} cy={cy} r={activeSeries.length === 1 ? 5 : 3} fill={col} />
+                      </g>
+                    );
+                  })}
+
+                  {/* Vertical hairline crosshair + glowing halo + crisp white dot */}
+                  {activeSelectedIdx !== null && activeSelectedPt && (() => {
+                    const cx = idxToX(activeSelectedIdx, activeSeries.length);
+                    const cy = pctToY(activeSelectedPt.avg_percent ?? activeSelectedPt.end_percent);
+                    const col = tierLineColor(activeSelectedPt.avg_tier ?? activeSelectedPt.end_tier);
+                    return (
+                      <g>
+                        <line
+                          x1={cx}
+                          y1={8}
+                          x2={cx}
+                          y2={chartH - 8}
+                          stroke={col}
+                          strokeOpacity={0.5}
+                          strokeWidth={1.2}
+                        />
+                        <circle cx={cx} cy={cy} r={14} fill={col} fillOpacity={0.26} />
+                        <circle cx={cx} cy={cy} r={6} fill="#FFFFFF" stroke={col} strokeWidth={2.2} />
+                      </g>
+                    );
+                  })()}
+                </svg>
+
+                {/* Floating tooltip with tier PNG + pointer triangle */}
+                {activeSelectedPt && tooltipStyle && (() => {
+                  const tipTier = activeSelectedPt.avg_tier ?? activeSelectedPt.end_tier;
+                  const tipColor = TIER_COLORS[tipTier];
+                  const avgVal = activeSelectedPt.avg_percent ?? activeSelectedPt.end_percent;
+                  return (
+                    <div
+                      className="pointer-events-none absolute z-20"
+                      style={{
+                        left: `${tooltipStyle.leftPct}%`,
+                        top: `${tooltipStyle.topPct}%`,
+                        transform: tooltipStyle.showBelow
+                          ? 'translate(-50%, 16px)'
+                          : 'translate(-50%, calc(-100% - 16px))',
+                      }}
+                    >
+                      <div
+                        className="relative flex items-center gap-2.5 rounded-[10px] px-3 py-2 shadow-lg min-w-[152px]"
+                        style={{
+                          backgroundColor: isDark ? '#282725' : '#1F1E1C',
+                          border: `1px solid ${tipColor}88`,
+                        }}
+                      >
+                        <span
+                          className="absolute h-2.5 w-2.5 rotate-45"
+                          style={{
+                            left: `${tooltipStyle.arrowOffsetPct}%`,
+                            marginLeft: '-5px',
+                            backgroundColor: isDark ? '#282725' : '#1F1E1C',
+                            ...(tooltipStyle.showBelow
+                              ? {
+                                  top: '-5.5px',
+                                  borderTop: `1px solid ${tipColor}88`,
+                                  borderLeft: `1px solid ${tipColor}88`,
+                                }
+                              : {
+                                  bottom: '-5.5px',
+                                  borderBottom: `1px solid ${tipColor}88`,
+                                  borderRight: `1px solid ${tipColor}88`,
+                                }),
+                          }}
+                        />
+                        <img
+                          src={`/profile-icons/${tipTier.toLowerCase()}.png`}
+                          alt={tipTier}
+                          className="h-7 w-7 rounded-full object-contain shrink-0"
+                        />
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-[11px] font-medium text-[#D6D3CD] whitespace-nowrap">
+                            {activeSelectedPt.label}
+                            {activeSelectedPt.is_live ? ' · Live' : ''}
+                          </div>
+                          <div className="text-[13px] font-semibold tabular-nums text-white whitespace-nowrap">
+                            Avg {avgVal}%
+                          </div>
+                          <div
+                            className="text-[10.5px] tabular-nums whitespace-nowrap"
+                            style={{ color: tipColor }}
+                          >
+                            {tipTier} · End {activeSelectedPt.end_percent}%
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Clean minimal X-axis labels */}
+              <div className="flex items-center justify-between text-[11px] tabular-nums text-ink-muted px-1 mt-1 gap-2">
+                {activeSeries.length === 1 ? (
+                  <>
+                    <span />
+                    <span>{activeSeries[0].label}</span>
+                    <span />
+                  </>
+                ) : graphAllTime ? (
+                  <>
+                    <span>{activeSeries[0].year}</span>
+                    <span>{activeSeries[activeSeries.length - 1].year}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{activeSeries[0].label}</span>
+                    <span>{activeSeries[activeSeries.length - 1].label}</span>
+                  </>
+                )}
+              </div>
+            </>
           )}
         </div>
       </section>
 
       {/* Red -> Green Consistency Heatmap */}
-      <section className="box-panel rounded-[20px] p-5 space-y-4">
+      <section className="box-panel rounded-[20px] p-5 space-y-4" style={panelStyle}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -545,8 +785,8 @@ export const ProfilePage: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={!canGoPrevYear}
-              onClick={() => canGoPrevYear && setHeatmapYear((y) => Math.max(MIN_HEATMAP_YEAR, y - 1))}
+              disabled={!canGoPrevHeatYear}
+              onClick={() => canGoPrevHeatYear && setHeatmapYear((y) => Math.max(MIN_YEAR, y - 1))}
               className="btn-secondary h-8 w-8 px-0"
               aria-label="Previous year"
             >
@@ -557,8 +797,8 @@ export const ProfilePage: React.FC = () => {
             </span>
             <button
               type="button"
-              disabled={!canGoNextYear}
-              onClick={() => canGoNextYear && setHeatmapYear((y) => Math.min(maxHeatmapYear, y + 1))}
+              disabled={!canGoNextHeatYear}
+              onClick={() => canGoNextHeatYear && setHeatmapYear((y) => Math.min(maxYear, y + 1))}
               className="btn-secondary h-8 w-8 px-0"
               aria-label="Next year"
             >
@@ -567,7 +807,7 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="box-well rounded-[14px] p-4 space-y-3 overflow-x-auto">
+        <div className="box-well rounded-[14px] p-4 space-y-3 overflow-x-auto" style={wellStyle}>
           <div className="h-4 text-xs tabular-nums text-stone-600 dark:text-stone-300 flex items-center justify-between">
             {hoveredDay ? (
               <>
@@ -649,7 +889,7 @@ export const ProfilePage: React.FC = () => {
       </section>
 
       {/* Current Period Activity Ledger (tagged by Quarter day) */}
-      <section className="box-panel rounded-[20px] overflow-hidden">
+      <section className="box-panel rounded-[20px] overflow-hidden" style={panelStyle}>
         <div className="px-4 py-3 border-b border-divider flex items-center gap-2">
           <Flame className="h-4 w-4 text-ink-secondary" />
           <h2 className="text-[14.5px] font-semibold text-ink-primary">

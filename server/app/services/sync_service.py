@@ -942,7 +942,22 @@ class SyncService:
 
         await calendar_service.ensure_period_exists(current_pid)
         await calendar_service.ensure_period_exists(next_pid)
+        prev_pid = cal.get_previous_period_id(current_pid)
         window_pids = [current_pid, next_pid]
+
+        heatmap_start = max("2026-12-01", f"{today_d.year:04d}-01-01")
+        # Include all periods from heatmap_start through next_pid (plus prev_pid) so rolling
+        # from e.g. Q4 -> Surplus never wipes the previous quarter's JP log, violations, or keys.
+        all_existing_pids = await calendar_service.get_existing_periods()
+        synced_pids_set: Set[str] = {prev_pid, current_pid, next_pid}
+        for pid in all_existing_pids:
+            try:
+                p_start, p_end = cal.get_period_date_range(pid)
+                if cal.format_date(p_end) >= heatmap_start and pid <= next_pid:
+                    synced_pids_set.add(pid)
+            except Exception:
+                continue
+        synced_pids = sorted(synced_pids_set)
 
         cur_dates = [cal.format_date(d) for d in cal.get_period_dates(current_pid)]
         next_dates = [cal.format_date(d) for d in cal.get_period_dates(next_pid)]
@@ -970,13 +985,20 @@ class SyncService:
         routine_occs = [_serialize(doc) async for doc in occ_cursor]
 
         jp_cursor = self.db.junk_point_ledger.find({
-            "$or": [{"period_id": {"$in": window_pids}}, {"quarter_id": {"$in": window_pids}}],
+            "$or": [{"period_id": {"$in": synced_pids}}, {"quarter_id": {"$in": synced_pids}}],
             "deleted_at": None,
         }).sort("timestamp", 1)
-        jp_entries = [_serialize(doc) async for doc in jp_cursor]
+        jp_entries = []
+        async for doc in jp_cursor:
+            # Normalize legacy field names if any older record lacks period_id/jp_value
+            if not doc.get("period_id") and doc.get("quarter_id"):
+                doc["period_id"] = doc["quarter_id"]
+            if doc.get("jp_value") is None and doc.get("calculated_points") is not None:
+                doc["jp_value"] = doc["calculated_points"]
+            jp_entries.append(_serialize(doc))
 
         viol_cursor = self.db.violations.find({
-            "$or": [{"period_id": {"$in": window_pids}}, {"quarter_id": {"$in": window_pids}}],
+            "$or": [{"period_id": {"$in": synced_pids}}, {"quarter_id": {"$in": synced_pids}}],
             "deleted_at": None,
         }).sort("timestamp", -1)
         violations = [_serialize(doc) async for doc in viol_cursor]
@@ -990,8 +1012,8 @@ class SyncService:
         morning = _serialize(await rating_service.get_morning_settlement())
 
         periods = [
-            _serialize(await calendar_service.get_period_summary(current_pid)),
-            _serialize(await calendar_service.get_period_summary(next_pid)),
+            _serialize(await calendar_service.get_period_summary(pid))
+            for pid in synced_pids
         ]
 
         opens_cursor = self.db.app_opens.find({"date_str": {"$in": window_dates}})
@@ -999,14 +1021,13 @@ class SyncService:
 
         client_presence = _serialize(await rating_service.get_client_presence())
 
-        heatmap_start = max("2026-12-01", f"{today_d.year:04d}-01-01")
         ev_cursor = self.db.rating_events.find(
             {"date_str": {"$gte": heatmap_start}}
         ).sort([("date_str", 1), ("created_at", 1)])
         rating_events = [_serialize(doc) async for doc in ev_cursor]
 
         snap_cursor = self.db.daily_rating_snapshots.find(
-            {"date_str": {"$gte": heatmap_start}}
+            {"date_str": {"$gte": "2026-12-01"}}
         ).sort("date_str", 1)
         daily_snapshots = [_serialize(doc) async for doc in snap_cursor]
 
@@ -1014,6 +1035,7 @@ class SyncService:
             "today": cal.format_date(today_d),
             "current_period_id": current_pid,
             "next_period_id": next_pid,
+            "synced_period_ids": synced_pids,
             "periods": periods,
             "tasks": tasks,
             "routine_definitions": routine_defs,

@@ -1098,7 +1098,7 @@ export const DayPage: React.FC = () => {
                 value: 'Should Do',
                 label: 'Should',
                 activeColor: isDark ? '#FB923C' : '#F97316',
-                activeTextColor: isDark ? '#121211' : '#FFFFFF',
+                activeTextColor: '#FFFFFF',
               },
             ]}
           />

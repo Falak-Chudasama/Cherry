@@ -506,10 +506,15 @@ fun JpViolationModal(
     var showInlineRule by remember { mutableStateOf(false) }
     var newRuleName by remember { mutableStateOf("") }
 
-    val base = baseStr.toDoubleOrNull() ?: 0.0
+    val base = baseStr.toDoubleOrNull()
     val extra = extraStr.toDoubleOrNull() ?: 0.0
-    val servings = servingsStr.toDoubleOrNull() ?: 1.0
-    val totalJp = ((base + extra) * servings).coerceAtLeast(0.0)
+    val servings = servingsStr.toDoubleOrNull()
+    val safeBase = base ?: 0.0
+    val safeServings = servings ?: 0.0
+    val totalJp = ((safeBase + extra) * safeServings).coerceAtLeast(0.0)
+    val baseInvalid = base == null || base !in 0.0..10.0
+    val servingsInvalid = servings == null || servings <= 0.0
+    val canLogJp = food.isNotBlank() && !baseInvalid && !servingsInvalid
 
     CherryModalDialog(onDismiss = onDismiss) {
         Row(
@@ -579,14 +584,25 @@ fun JpViolationModal(
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            if (baseInvalid || servingsInvalid) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = when {
+                        baseInvalid -> "Base score must be between 0 and 10."
+                        else -> "Servings must be greater than 0."
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = p.accent,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "(${LocalRatingEngine.stripTrailingZeros(base)} + ${LocalRatingEngine.stripTrailingZeros(extra)}) × ${LocalRatingEngine.stripTrailingZeros(servings)} = ${LocalRatingEngine.stripTrailingZeros(totalJp)} JP",
+                    text = "(${LocalRatingEngine.stripTrailingZeros(safeBase)} + ${LocalRatingEngine.stripTrailingZeros(extra)}) × ${LocalRatingEngine.stripTrailingZeros(safeServings)} = ${LocalRatingEngine.stripTrailingZeros(totalJp)} JP",
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontWeight = FontWeight.Medium,
                         fontFeatureSettings = "tnum",
@@ -597,9 +613,9 @@ fun JpViolationModal(
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (food.isNotBlank()) p.accent else p.iconButtonBg)
-                        .clickable(enabled = food.isNotBlank() && servings > 0 && base in 0.0..10.0) {
-                            onLogJp(food.trim(), base, extra, servings, jpNotes.trim())
+                        .background(if (canLogJp) p.accent else p.iconButtonBg)
+                        .clickable(enabled = canLogJp) {
+                            onLogJp(food.trim(), safeBase, extra, safeServings, jpNotes.trim())
                             onDismiss()
                         }
                         .padding(horizontal = 20.dp, vertical = 10.dp),
@@ -608,7 +624,7 @@ fun JpViolationModal(
                     Text(
                         "Log",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (food.isNotBlank()) p.onAccent else p.textMuted,
+                        color = if (canLogJp) p.onAccent else p.textMuted,
                     )
                 }
             }

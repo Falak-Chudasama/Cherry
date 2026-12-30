@@ -14,6 +14,21 @@ const TIER_COLORS: Record<TierName, string> = {
   Rogue: '#79788D',
 };
 
+const PROFILE_HEADER_BG: Record<'light' | 'dark', Record<TierName, string>> = {
+  light: {
+    Rogue: 'rgba(244, 244, 246, 0.94)',
+    Reckless: 'rgba(250, 246, 253, 0.94)',
+    Soldier: 'rgba(255, 249, 243, 0.94)',
+    Professional: 'rgba(255, 251, 242, 0.94)',
+  },
+  dark: {
+    Rogue: 'rgba(26, 26, 27, 0.94)',
+    Reckless: 'rgba(27, 23, 29, 0.94)',
+    Soldier: 'rgba(29, 25, 20, 0.94)',
+    Professional: 'rgba(28, 27, 23, 0.94)',
+  },
+};
+
 export function Header() {
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
@@ -23,6 +38,7 @@ export function Header() {
   const activePath = normalizeNavPath(location.pathname);
   const currentTier: TierName = profileState?.current_tier || 'Soldier';
   const tierColor = TIER_COLORS[currentTier];
+  const isProfile = activePath === '/profile';
 
   const {
     containerRef,
@@ -39,7 +55,10 @@ export function Header() {
   });
 
   return (
-    <header className="sticky top-0 z-30 h-14 w-full bg-canvas/95 backdrop-blur-sm border-b border-divider">
+    <header
+      className="sticky top-0 z-30 h-14 w-full bg-canvas/95 backdrop-blur-sm border-b border-divider"
+      style={isProfile ? { backgroundColor: PROFILE_HEADER_BG[isDark ? 'dark' : 'light'][currentTier] } : undefined}
+    >
       <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-2 px-4 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 sm:px-6">
         {/* Left: Brand */}
         <div className="shrink-0 sm:justify-self-start">

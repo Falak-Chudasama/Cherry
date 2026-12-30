@@ -84,13 +84,21 @@
             android:enabled="true"
             android:exported="false" />
 
-        <!-- Boot Receiver (Reschedules pending reminders after restart) -->
+        <!-- Daily 9:00 PM Pending Tasks Notification Receiver -->
+        <receiver
+            android:name=".reminders.DailyDigestReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- Boot Receiver (Reschedules pending reminders & 9 PM digest after restart or time change) -->
         <receiver
             android:name=".reminders.BootReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.samsung.intent.action.BOOT_COMPLETED" />
             </intent-filter>

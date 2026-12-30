@@ -115,6 +115,7 @@ class CherryApp : Application(), ImageLoaderFactory {
         graph = CherryGraph(this)
         ReminderScheduler.ensureChannels(this)
         com.cherry.app.reminders.TaskAlarmStore.init(this)
+        com.cherry.app.reminders.DailyDigestScheduler.scheduleNext(this)
         SyncWorker.schedulePeriodic(this)
         SyncWorker.enqueueWhenTailscaleConnected(this, graph.prefs.serverUrl.value)
         registerNetworkCallbacks()

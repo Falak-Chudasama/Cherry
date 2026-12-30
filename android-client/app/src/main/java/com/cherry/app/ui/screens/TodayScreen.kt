@@ -218,7 +218,7 @@ fun TodayScreen(
     val keysDisplay = remember(period) {
         if (period == null) "—" else "${period.remainingKeys}/${period.initialKeys}"
     }
-    val jpLimit = period?.jpLimit ?: 50.0
+    val jpLimit = period?.jpLimit ?: if (meta.type == "SURPLUS") 20.0 else 50.0
     val jpOver = jpUsed > jpLimit
     val jpRatio = if (jpLimit > 0.0) (jpUsed / jpLimit).toFloat().coerceIn(0f, 1f) else 0f
 

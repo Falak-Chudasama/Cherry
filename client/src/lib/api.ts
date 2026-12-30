@@ -252,7 +252,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ event_ids: eventIds, dates, client_id: clientId, source: "web" }),
     }),
-  getRatingHistory: () => request<{ quarters: any[]; seasons: any[] }>("/api/rating/history"),
+  getRatingHistory: () => request<{ quarters: any[]; seasons: any[]; years?: number[] }>("/api/rating/history"),
   getHeatmap: (year?: number) =>
     request<any[]>(year !== undefined ? `/api/rating/heatmap?year=${year}` : "/api/rating/heatmap"),
   getRatingEvents: (limit: number = 50, periodId?: string) =>

@@ -10,8 +10,74 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.cherry.app.domain.Tier
+
+@Immutable
+data class TierPageTint(
+    val pageBg: Color,
+    val surface: Color,
+    val well: Color,
+    val rim: Color,
+)
+
+fun tierPageTint(tier: Tier, isDark: Boolean): TierPageTint = if (isDark) {
+    when (tier) {
+        Tier.ROGUE -> TierPageTint(
+            pageBg = lerp(DarkCanvas, tier.darkColor, 0.08f),
+            surface = lerp(DarkSurface, tier.darkColor, 0.10f),
+            well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.055f),
+            rim = tier.darkColor.copy(alpha = 0.18f),
+        )
+        Tier.RECKLESS -> TierPageTint(
+            pageBg = lerp(DarkCanvas, tier.darkColor, 0.06f),
+            surface = lerp(DarkSurface, tier.darkColor, 0.085f),
+            well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.045f),
+            rim = tier.darkColor.copy(alpha = 0.18f),
+        )
+        Tier.SOLDIER -> TierPageTint(
+            pageBg = lerp(DarkCanvas, tier.darkColor, 0.045f),
+            surface = lerp(DarkSurface, tier.darkColor, 0.07f),
+            well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.035f),
+            rim = tier.darkColor.copy(alpha = 0.16f),
+        )
+        Tier.PROFESSIONAL -> TierPageTint(
+            pageBg = lerp(DarkCanvas, tier.darkColor, 0.04f),
+            surface = lerp(DarkSurface, tier.darkColor, 0.065f),
+            well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.032f),
+            rim = tier.darkColor.copy(alpha = 0.16f),
+        )
+    }
+} else {
+    when (tier) {
+        Tier.ROGUE -> TierPageTint(
+            pageBg = lerp(Color.White, tier.darkColor, 0.08f),
+            surface = Color.White,
+            well = lerp(LightSurfaceSubtle, tier.darkColor, 0.05f),
+            rim = tier.darkColor.copy(alpha = 0.14f),
+        )
+        Tier.RECKLESS -> TierPageTint(
+            pageBg = lerp(Color.White, tier.darkColor, 0.055f),
+            surface = Color.White,
+            well = lerp(LightSurfaceSubtle, tier.darkColor, 0.04f),
+            rim = tier.darkColor.copy(alpha = 0.14f),
+        )
+        Tier.SOLDIER -> TierPageTint(
+            pageBg = lerp(Color.White, tier.darkColor, 0.07f),
+            surface = Color.White,
+            well = lerp(LightSurfaceSubtle, tier.darkColor, 0.05f),
+            rim = tier.darkColor.copy(alpha = 0.16f),
+        )
+        Tier.PROFESSIONAL -> TierPageTint(
+            pageBg = lerp(Color.White, tier.darkColor, 0.16f),
+            surface = Color.White,
+            well = lerp(LightSurfaceSubtle, tier.darkColor, 0.10f),
+            rim = tier.lightTextColor.copy(alpha = 0.15f),
+        )
+    }
+}
 
 @Immutable
 data class CherryPalette(

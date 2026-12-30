@@ -434,15 +434,54 @@ class AccountabilityService:
             {"$set": clean},
             return_document=True,
         )
+        if res:
+            period_id = res.get("period_id") or res.get("quarter_id")
+            if period_id:
+                await self._recompute_period_jp_flags(period_id)
+                refreshed = await self.db.junk_point_ledger.find_one({"entry_id": entry_id})
+                return JunkPointEntryModel(**refreshed) if refreshed else JunkPointEntryModel(**res)
         return JunkPointEntryModel(**res) if res else None
 
     async def delete_junk_point_entry(self, entry_id: str) -> bool:
+        existing = await self.db.junk_point_ledger.find_one({"entry_id": entry_id, "deleted_at": None})
+        if not existing:
+            return False
         now = datetime.utcnow()
         res = await self.db.junk_point_ledger.update_one(
             {"entry_id": entry_id, "deleted_at": None},
             {"$set": {"deleted_at": now, "updated_at": now, "field_timestamps.deleted_at": now}},
         )
-        return res.modified_count > 0
+        if res.modified_count <= 0:
+            return False
+
+        # Clean up any linked auto-generated jp_overage violation so QK & rating stay consistent
+        linked_cursor = self.db.violations.find({"jp_entry_id": entry_id, "deleted_at": None})
+        linked_ids = [doc["violation_id"] async for doc in linked_cursor]
+        for v_id in linked_ids:
+            await self.delete_violation(v_id)
+
+        # Recompute exceeded_limit flags for surviving entries in this period chronologically
+        period_id = existing.get("period_id") or existing.get("quarter_id")
+        if period_id:
+            await self._recompute_period_jp_flags(period_id)
+        return True
+
+    async def _recompute_period_jp_flags(self, period_id: str) -> None:
+        _, limit, _ = await self._get_period_doc_and_limits(period_id)
+        cursor = self.db.junk_point_ledger.find({
+            "$or": [{"period_id": period_id}, {"quarter_id": period_id}],
+            "deleted_at": None,
+        }).sort([("timestamp", 1), ("entry_id", 1)])
+        running = 0.0
+        async for doc in cursor:
+            val = float(doc.get("jp_value", 0.0))
+            exceeded = (running + val) > limit
+            running = round(running + val, 2)
+            if bool(doc.get("exceeded_limit", False)) != exceeded:
+                await self.db.junk_point_ledger.update_one(
+                    {"entry_id": doc["entry_id"]},
+                    {"$set": {"exceeded_limit": exceeded}},
+                )
 
     # --- User-Managed Food JP Mappings (preserved for backward API compat) ---
 

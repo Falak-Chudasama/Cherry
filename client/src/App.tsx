@@ -1,19 +1,35 @@
 import { Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ToastProvider } from './components/ui/ToastProvider';
-import { ThemeProvider } from './components/ui/ThemeProvider';
-import { EcosystemProvider } from './context/EcosystemContext';
+import { ThemeProvider, useTheme } from './components/ui/ThemeProvider';
+import { EcosystemProvider, useEcosystem } from './context/EcosystemContext';
 import { Header } from './components/layout/Header';
 import { DirectionalPageTransition } from './components/layout/DirectionalPageTransition';
 import { TaskDrawer } from './components/features/TaskDrawer';
 import { QuickCaptureModal } from './components/features/QuickCaptureModal';
 import { SettingsModal } from './components/features/SettingsModal';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
+import type { TierName } from './types';
 
 import { DayPage } from './pages/DayPage';
 import { QuarterPage } from './pages/QuarterPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { TemperamentHud } from './components/features/TemperamentHud';
+
+const PROFILE_PAGE_BG: Record<'light' | 'dark', Record<TierName, string>> = {
+  light: {
+    Rogue: '#F4F4F6',
+    Reckless: '#FAF6FD',
+    Soldier: '#FFF9F3',
+    Professional: '#FFFBF2',
+  },
+  dark: {
+    Rogue: '#1A1A1B',
+    Reckless: '#1B171D',
+    Soldier: '#1D1914',
+    Professional: '#1C1B17',
+  },
+};
 
 function LoadingFallback() {
   return (
@@ -26,9 +42,18 @@ function LoadingFallback() {
 function MainAppLayout() {
   // Bind global keyboard navigation (Ctrl+Left/Right only)
   useKeyboardNav();
+  const location = useLocation();
+  const { isDark } = useTheme();
+  const { profileState } = useEcosystem();
+  const isProfile = location.pathname === '/profile';
+  const activeTier: TierName = profileState?.current_tier || 'Soldier';
+  const profileBg = isProfile ? PROFILE_PAGE_BG[isDark ? 'dark' : 'light'][activeTier] : undefined;
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#141413] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-200 overflow-x-hidden flex flex-col">
+    <div
+      className="min-h-screen bg-[#FAFAFA] dark:bg-[#141413] text-stone-900 dark:text-stone-100 font-sans transition-colors duration-200 overflow-x-hidden flex flex-col"
+      style={profileBg ? { backgroundColor: profileBg } : undefined}
+    >
       <Header />
 
       <div className="flex-1">

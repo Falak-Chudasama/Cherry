@@ -503,6 +503,8 @@ fun SegmentedPills(
 
     fun activeFgFor(idx: Int): Color {
         val opt = options[idx.coerceIn(0, options.lastIndex)]
+        // Keep white label text on orange Should / Should Do active pill in both themes
+        if (opt == "Should" || opt == "Should Do") return Color.White
         val bg = activeColors[opt] ?: return defaultActiveFg
         val bgLum = bg.luminance()
         val contrastWhite = 1.05f / (bgLum + 0.05f)
