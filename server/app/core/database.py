@@ -168,6 +168,37 @@ class DatabaseManager:
                         updates["period_type"] = "Q1"
                 
                 await target_db.tasks.update_one({"_id": t_doc["_id"]}, {"$set": updates})
+
+            # Idempotently migrate legacy tier labels -> Hardened / Violent / Psycho
+            tier_map = {
+                "Soldier": "Hardened",
+                "Reckless": "Violent",
+                "Rogue": "Psycho",
+            }
+            for old_t, new_t in tier_map.items():
+                await target_db.profile_state.update_many({"current_tier": old_t}, {"$set": {"current_tier": new_t}})
+                await target_db.profile_state.update_many({"peak_tier": old_t}, {"$set": {"peak_tier": new_t}})
+                await target_db.rating_events.update_many({"tier_before": old_t}, {"$set": {"tier_before": new_t}})
+                await target_db.rating_events.update_many({"tier_after": old_t}, {"$set": {"tier_after": new_t}})
+                await target_db.daily_rating_snapshots.update_many({"end_tier": old_t}, {"$set": {"end_tier": new_t}})
+                await target_db.quarters.update_many({"end_tier": old_t}, {"$set": {"end_tier": new_t}})
+                await target_db.surplus_periods.update_many({"end_tier": old_t}, {"$set": {"end_tier": new_t}})
+                await target_db.seasons.update_many({"end_tier": old_t}, {"$set": {"end_tier": new_t}})
+                await target_db.days.update_many({"end_tier": old_t}, {"$set": {"end_tier": new_t}})
+
+            ev_cursor = target_db.rating_events.find(
+                {"description": {"$regex": r"\b(Soldier|Reckless|Rogue)\b"}}
+            )
+            async for ev_doc in ev_cursor:
+                desc = str(ev_doc.get("description", ""))
+                updated_desc = desc
+                for old_t, new_t in tier_map.items():
+                    updated_desc = updated_desc.replace(old_t, new_t)
+                if updated_desc != desc:
+                    await target_db.rating_events.update_one(
+                        {"_id": ev_doc["_id"]},
+                        {"$set": {"description": updated_desc}},
+                    )
         except Exception as exc:
             logger.warning(f"Data migration warning: {exc}")
 

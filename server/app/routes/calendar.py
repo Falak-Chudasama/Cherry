@@ -99,13 +99,13 @@ async def get_season_summary(season_id: str):
         tasks_done = await db.tasks.count_documents({"$or": [{"period_id": q_id}, {"quarter_id": q_id}], "status": "Done", "deleted_at": None})
         
         jp_cursor = db.junk_point_ledger.aggregate([
-            {"$match": {"period_id": q_id, "deleted_at": None}},
+            {"$match": {"$or": [{"period_id": q_id}, {"quarter_id": q_id}], "deleted_at": None}},
             {"$group": {"_id": None, "total": {"$sum": "$jp_value"}}}
         ])
         jp_res = await jp_cursor.to_list(length=1)
         jp_total = float(jp_res[0]["total"]) if jp_res else 0.0
 
-        violations_count = await db.violations.count_documents({"period_id": q_id, "deleted_at": None})
+        violations_count = await db.violations.count_documents({"$or": [{"period_id": q_id}, {"quarter_id": q_id}], "deleted_at": None})
 
         day_ids = q_doc.get("day_ids", [])
         focus_cursor = db.pomodoro_sessions.aggregate([
@@ -139,13 +139,13 @@ async def get_season_summary(season_id: str):
             tasks_done = await db.tasks.count_documents({"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}], "status": "Done", "deleted_at": None})
             
             jp_cursor = db.junk_point_ledger.aggregate([
-                {"$match": {"period_id": surplus_id, "deleted_at": None}},
+                {"$match": {"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}], "deleted_at": None}},
                 {"$group": {"_id": None, "total": {"$sum": "$jp_value"}}}
             ])
             jp_res = await jp_cursor.to_list(length=1)
             jp_total = float(jp_res[0]["total"]) if jp_res else 0.0
 
-            violations_count = await db.violations.count_documents({"period_id": surplus_id, "deleted_at": None})
+            violations_count = await db.violations.count_documents({"$or": [{"period_id": surplus_id}, {"quarter_id": surplus_id}], "deleted_at": None})
 
             day_ids = s_doc.get("day_ids", [])
             focus_cursor = db.pomodoro_sessions.aggregate([
@@ -168,7 +168,7 @@ async def get_season_summary(season_id: str):
                 "jp_total": jp_total,
                 "violations_count": violations_count,
                 "focus_minutes": focus_mins,
-                "remaining_keys": None,
+                "remaining_keys": s_doc.get("remaining_keys", 1),
             })
 
     return {

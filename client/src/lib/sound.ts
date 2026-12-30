@@ -265,18 +265,18 @@ export const sound = {
   toggle: () => toggleSound(),
 };
 
-export type TemperamentSoundKind = 'high' | 'low' | 'rogue';
+export type TemperamentSoundKind = 'high' | 'low' | 'psycho';
 
 const TEMPERAMENT_SFX: Record<TemperamentSoundKind, string> = {
   high: '/sfx/high-temperament.mp3',
   low: '/sfx/low-temperament.mp3',
-  rogue: '/sfx/rogue-temperament.mp3',
+  psycho: '/sfx/psycho-temperament.mp3',
 };
 
 const temperamentAudioCache: Partial<Record<TemperamentSoundKind, HTMLAudioElement>> = {};
 
 /**
- * Play profile temperament SFX (high, low, or rogue-transition).
+ * Play profile temperament SFX (high, low, or psycho-transition).
  * Plays once per trigger regardless of micro-interaction SFX mute flag,
  * while still honoring explicit user audio mute ('m' key).
  */

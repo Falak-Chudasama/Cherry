@@ -33,7 +33,7 @@ val CherryBlueSoftLight = Color(0x1A2563EB)
 
 // Accessible Tier Text (Light Mode — never use #D9A726 as light text)
 val TierProfessionalLightText = Color(0xFF8A6200) // 5.49:1 on #FFFFFF, 5.11:1 on #F7F7F5
-val TierSoldierLightText = Color(0xFFB24C05)      // 5.34:1 on #FFFFFF, 4.98:1 on #F7F7F5 (replaces #C2570C which is 4.20:1 on #F7F7F5)
+val TierHardenedLightText = Color(0xFFB24C05)     // 5.34:1 on #FFFFFF, 4.98:1 on #F7F7F5
 
 // Telemetry Bar Accent Tokens (vivid, clear, non-dull — JP Log is true yellow!)
 val TelemetryKeysLight = Color(0xFF059669)

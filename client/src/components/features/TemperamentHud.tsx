@@ -6,17 +6,17 @@ import { TierName } from '../../types';
 
 const TIER_COLORS: Record<TierName, string> = {
   Professional: '#FFE7AE',
-  Soldier: '#FFAF5D',
-  Reckless: '#A662D4',
-  Rogue: '#79788D',
+  Hardened: '#FFAF5D',
+  Violent: '#A662D4',
+  Psycho: '#79788D',
 };
 
 // High-contrast ink colors for readability against light backgrounds
 const TIER_TEXT_LIGHT: Record<TierName, string> = {
   Professional: '#D9A726',
-  Soldier: '#F07F14',
-  Reckless: '#9333EA',
-  Rogue: '#63627A',
+  Hardened: '#F07F14',
+  Violent: '#9333EA',
+  Psycho: '#63627A',
 };
 
 function formatDelta(delta: number): string {
@@ -103,12 +103,12 @@ export const TemperamentHud: React.FC = () => {
         </aside>
       )}
 
-      {/* Special Notification Banner — ONLY on Reckless -> Rogue transition */}
-      {hudActiveItem && hudActiveItem.isRogueDrop && (
+      {/* Special Notification Banner — ONLY on Violent -> Psycho transition */}
+      {hudActiveItem && hudActiveItem.isPsychoDrop && (
         <div
           className="box-panel fixed left-1/2 top-16 z-50 pointer-events-none select-none flex items-center gap-2.5 px-4 py-2.5 rounded-[20px] shadow-overlay max-w-[90vw]"
           style={{
-            borderColor: TIER_COLORS.Rogue,
+            borderColor: TIER_COLORS.Psycho,
             opacity: hudActiveItem.isVisible ? 1 : 0,
             transform: `translate3d(-50%, ${hudActiveItem.isVisible ? '0px' : '-10px'}, 0)`,
             transition: hudActiveItem.isVisible
@@ -120,12 +120,12 @@ export const TemperamentHud: React.FC = () => {
           aria-live="assertive"
         >
           <img
-            src={`/gifs/rogue-gif.gif?banner=${hudActiveItem.id}`}
-            alt="Rogue"
+            src={`/gifs/psycho-gif.gif?banner=${hudActiveItem.id}`}
+            alt="Psycho"
             className="h-6 w-6 object-contain shrink-0"
           />
           <span className="text-xs font-medium text-stone-800 dark:text-stone-100 leading-snug">
-            You&apos;ve fallen to <strong className="font-display font-bold">Rogue</strong>. Rebuild your routine to climb back up.
+            You&apos;ve fallen to <strong className="font-display font-bold">Psycho</strong>. Rebuild your routine to climb back up.
           </span>
         </div>
       )}

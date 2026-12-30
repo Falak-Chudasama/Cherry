@@ -100,16 +100,16 @@ import kotlin.math.roundToInt
 
 fun tierPngRes(tier: Tier): Int = when (tier) {
     Tier.PROFESSIONAL -> R.drawable.tier_professional
-    Tier.SOLDIER -> R.drawable.tier_soldier
-    Tier.RECKLESS -> R.drawable.tier_reckless
-    Tier.ROGUE -> R.drawable.tier_rogue
+    Tier.HARDENED -> R.drawable.tier_hardened
+    Tier.VIOLENT -> R.drawable.tier_violent
+    Tier.PSYCHO -> R.drawable.tier_psycho
 }
 
 fun tierGifRes(tier: Tier): Int = when (tier) {
     Tier.PROFESSIONAL -> R.raw.gif_professional
-    Tier.SOLDIER -> R.raw.gif_soldier
-    Tier.RECKLESS -> R.raw.gif_reckless
-    Tier.ROGUE -> R.raw.gif_rogue
+    Tier.HARDENED -> R.raw.gif_hardened
+    Tier.VIOLENT -> R.raw.gif_violent
+    Tier.PSYCHO -> R.raw.gif_psycho
 }
 
 @Composable

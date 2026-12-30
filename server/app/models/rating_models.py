@@ -1,7 +1,7 @@
 """
 Profile, Rating, Heatmap, and Morning Settlement models for Cherry.
 Implements the 4-tier discipline profile system:
-Professional (80-100) | Soldier (60-79) | Reckless (30-59) | Rogue (0-29)
+Professional (80-100) | Hardened (60-79) | Violent (30-59) | Psycho (0-29)
 """
 from typing import Optional, List, Literal, Dict
 from pydantic import BaseModel, Field
@@ -9,7 +9,7 @@ from datetime import datetime
 import uuid
 
 
-TierName = Literal["Professional", "Soldier", "Reckless", "Rogue"]
+TierName = Literal["Professional", "Hardened", "Violent", "Psycho"]
 
 RatingEventType = Literal[
     "task_done",
@@ -28,22 +28,22 @@ RatingEventType = Literal[
 
 TIER_COLORS: Dict[TierName, str] = {
     "Professional": "#FFE7AE",
-    "Soldier": "#FFAF5D",
-    "Reckless": "#A662D4",
-    "Rogue": "#79788D",
+    "Hardened": "#FFAF5D",
+    "Violent": "#A662D4",
+    "Psycho": "#79788D",
 }
 
 
 class ProfileStateModel(BaseModel):
     profile_id: str = "default"
     current_rating: float = 60.0
-    current_tier: TierName = "Soldier"
+    current_tier: TierName = "Hardened"
     current_percent: float = 60.0
     scale_min: float = 0.0
     scale_max: float = 100.0
     peak_rating: float = 60.0
     peak_percent: float = 60.0
-    peak_tier: TierName = "Soldier"
+    peak_tier: TierName = "Hardened"
     rating_epoch_date: Optional[str] = None  # YYYY-MM-DD when rating tracking started
     last_settled_date: Optional[str] = None  # YYYY-MM-DD of most recent settled day
     active_routine_miss_streak: int = 0

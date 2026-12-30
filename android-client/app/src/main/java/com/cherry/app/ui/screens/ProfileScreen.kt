@@ -200,7 +200,9 @@ fun ProfileScreen(
             .sortedBy { it.startDate }
             .map { row ->
                 val meta = CherryCalendar.parsePeriodMeta(row.periodId)
-                val isLive = row.endPercent == null || row.periodId == currentPeriodId
+                val rowEndPct = row.endPercent
+                val rowEndTier = row.endTier
+                val isLive = rowEndPct == null || row.periodId == currentPeriodId
                 val pSnaps = snapsByPeriod[row.periodId].orEmpty()
                 val samples = pSnaps.map { it.endRating }.toMutableList()
                 if (isLive && pSnaps.none { it.dateStr == todayStr }) {
@@ -212,8 +214,8 @@ fun ProfileScreen(
                     row.endRating ?: row.startRating ?: currentRating
                 }
                 val avgPct = RatingConstants.computePercent(avgRating, scaleMax)
-                val endPct = if (!isLive && row.endPercent != null) row.endPercent else currentPct
-                val endTier = if (!isLive && row.endTier != null) Tier.fromLabel(row.endTier) else curTier
+                val endPct = if (!isLive && rowEndPct != null) rowEndPct else currentPct
+                val endTier = if (!isLive && rowEndTier != null) Tier.fromLabel(rowEndTier) else curTier
                 val mLbl = monthShort[(meta.month - 1).coerceIn(0, 11)]
                 val tShort = if (meta.type == "SURPLUS") "Surp" else meta.type
                 val label = "$mLbl $tShort"
@@ -291,7 +293,7 @@ fun ProfileScreen(
     fun chartColorForTier(t: Tier): Color = when {
         p.isDark -> t.darkColor
         t == Tier.PROFESSIONAL -> Tier.PROFESSIONAL.lightTextColor
-        t == Tier.SOLDIER -> Color(0xFFFF9B35)
+        t == Tier.HARDENED -> Color(0xFFFF9B35)
         else -> t.darkColor
     }
 

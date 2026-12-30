@@ -18,15 +18,15 @@ import { TemperamentHud } from './components/features/TemperamentHud';
 
 const PROFILE_PAGE_BG: Record<'light' | 'dark', Record<TierName, string>> = {
   light: {
-    Rogue: '#F4F4F6',
-    Reckless: '#FAF6FD',
-    Soldier: '#FFF9F3',
+    Psycho: '#F4F4F6',
+    Violent: '#FAF6FD',
+    Hardened: '#FFF9F3',
     Professional: '#FFFBF2',
   },
   dark: {
-    Rogue: '#1A1A1B',
-    Reckless: '#1B171D',
-    Soldier: '#1D1914',
+    Psycho: '#1A1A1B',
+    Violent: '#1B171D',
+    Hardened: '#1D1914',
     Professional: '#1C1B17',
   },
 };
@@ -46,7 +46,7 @@ function MainAppLayout() {
   const { isDark } = useTheme();
   const { profileState } = useEcosystem();
   const isProfile = location.pathname === '/profile';
-  const activeTier: TierName = profileState?.current_tier || 'Soldier';
+  const activeTier: TierName = profileState?.current_tier || 'Hardened';
   const profileBg = isProfile ? PROFILE_PAGE_BG[isDark ? 'dark' : 'light'][activeTier] : undefined;
 
   return (

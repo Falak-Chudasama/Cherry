@@ -94,9 +94,9 @@ export const QuickCaptureModal: React.FC = () => {
   const zeroQkPenaltyPct =
     profileState?.current_tier === 'Professional'
       ? 10
-      : profileState?.current_tier === 'Soldier'
+      : profileState?.current_tier === 'Hardened'
       ? 6
-      : profileState?.current_tier === 'Reckless'
+      : profileState?.current_tier === 'Violent'
       ? 4
       : 2;
 
@@ -450,7 +450,7 @@ export const QuickCaptureModal: React.FC = () => {
 
             <div className="px-4 py-2.5 border-t border-stone-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-medium text-rose-500 dark:text-rose-400">
-                {remainingKeys === 0 ? `-${zeroQkPenaltyPct}% rating` : ''}
+                {remainingKeys === 0 ? `0 keys left · -${zeroQkPenaltyPct}% rating` : ''}
               </span>
               <div className="flex items-center gap-1.5">
                 <button

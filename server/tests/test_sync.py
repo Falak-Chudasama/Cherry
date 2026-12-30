@@ -53,7 +53,7 @@ async def test_sync_idempotent_retry_and_crash_recovery(monkeypatch):
         ],
     )
 
-    # First call applies once (+0.60 at Soldier from 60.0 -> 60.6)
+    # First call applies once (+0.60 at Hardened from 60.0 -> 60.6)
     res1 = await sync_service.process_sync(req)
     assert res1.results[0].status == "applied"
     prof1 = await rating_service.get_or_init_profile()
@@ -198,9 +198,9 @@ async def test_sync_delayed_recompute_removes_false_penalties(monkeypatch):
     await rating_service.settle_day(date(2026, 12, 20))
     await rating_service.settle_day(date(2026, 12, 21))
 
-    # Dec 20: 60.0 -> no_login (-4.0, Soldier) = 56.0 -> routine_missed (-1.0, Reckless) = 55.0
+    # Dec 20: 60.0 -> no_login (-4.0, Hardened) = 56.0 -> routine_missed (-1.0, Violent) = 55.0
     # Dec 21 (Q3 close, GAINS FIRST -> LOSSES AFTER -> DECAY AFTER):
-    #   3 unused QKs (Reckless: 3 * +3.0 = +9.0 -> 64.0 Soldier) -> quarterly decay (-8.0 Soldier) = 56.0 (Reckless)
+    #   3 unused QKs (Violent: 3 * +3.0 = +9.0 -> 64.0 Hardened) -> quarterly decay (-8.0 Hardened) = 56.0 (Violent)
     prof_before = await rating_service.get_or_init_profile()
     assert prof_before.current_rating == 56.0
     snap20_before = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-20"})
@@ -236,8 +236,8 @@ async def test_sync_delayed_recompute_removes_false_penalties(monkeypatch):
     assert res.recomputed_dates == ["2026-12-20", "2026-12-21"]
 
     # After recompute (GAINS FIRST -> LOSSES AFTER -> DECAY AFTER):
-    # Dec 20: 60.0 + 0.25 (all routines done, Soldier) = 60.25 (Soldier), zero false penalties
-    # Dec 21 (Q3 close): 3 unused QKs (Soldier: 3 * +2.5 = +7.5 -> 67.75 Soldier) -> quarterly decay (-8.0 Soldier) = 59.75
+    # Dec 20: 60.0 + 0.25 (all routines done, Hardened) = 60.25 (Hardened), zero false penalties
+    # Dec 21 (Q3 close): 3 unused QKs (Hardened: 3 * +2.5 = +7.5 -> 67.75 Hardened) -> quarterly decay (-8.0 Hardened) = 59.75
     prof_after = await rating_service.get_or_init_profile()
     assert prof_after.current_rating == 59.75
     snap20_after = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-20"})
@@ -538,8 +538,8 @@ async def test_overnight_settlement_ignores_today_before_midnight(monkeypatch):
             "percent_delta": -4.0,
             "rating_before": 60.0,
             "rating_after": 56.0,
-            "tier_before": "Soldier",
-            "tier_after": "Reckless",
+            "tier_before": "Hardened",
+            "tier_after": "Violent",
             "description": "Should not surface before midnight",
             "is_overnight_settlement": True,
             "acknowledged_at": None,
@@ -551,17 +551,17 @@ async def test_overnight_settlement_ignores_today_before_midnight(monkeypatch):
 
 async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
     """
-    Start Dec 20 at 60.0 (Soldier), no login on Dec 20.
+    Start Dec 20 at 60.0 (Hardened), no login on Dec 20.
     Create a live violation_no_qk (-6.0) and a live task_done (+0.6) on Dec 20.
     Then trigger delayed recompute with a late app_open on Dec 20.
-    Recompute must apply GAINS FIRST (task_done +0.6 -> 60.6 Soldier) and LOSSES AFTER
-    (violation_no_qk -6.0 -> 54.6 Reckless), recalculating deltas at the replay tier!
+    Recompute must apply GAINS FIRST (task_done +0.6 -> 60.6 Hardened) and LOSSES AFTER
+    (violation_no_qk -6.0 -> 54.6 Violent), recalculating deltas at the replay tier!
     """
     _patch_today(monkeypatch, 2026, 12, 22)
     await rating_service.get_or_init_profile(epoch_date="2026-12-20")
     await calendar_service.ensure_period_exists("2026-12-Q3")
 
-    # Intentionally record the violation FIRST (simulating live daytime order where violation dropped tier to Reckless)
+    # Intentionally record the violation FIRST (simulating live daytime order where violation dropped tier to Violent)
     await db_manager.db.quarters.update_one({"quarter_id": "2026-12-Q3"}, {"$set": {"remaining_keys": 0}})
     t_must = await task_service.create_task(
         period_id="2026-12-Q3",
@@ -581,8 +581,8 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
             "percent_delta": -6.0,
             "rating_before": 60.0,
             "rating_after": 54.0,
-            "tier_before": "Soldier",
-            "tier_after": "Reckless",
+            "tier_before": "Hardened",
+            "tier_after": "Violent",
             "source_id": "viol-dec20",
             "description": "0 QK penalty",
             "is_overnight_settlement": False,
@@ -603,7 +603,7 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
             "timestamp": datetime(2026, 12, 20, 9, 0, 0),
         }
     )
-    # Mark task done with stale Reckless delta (+0.80)
+    # Mark task done with stale Violent delta (+0.80)
     await db_manager.db.tasks.update_one({"task_id": t_must.task_id}, {"$set": {"status": "Done"}})
     await db_manager.db.rating_events.insert_one(
         {
@@ -616,8 +616,8 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
             "percent_delta": 0.80,
             "rating_before": 54.0,
             "rating_after": 54.8,
-            "tier_before": "Reckless",
-            "tier_after": "Reckless",
+            "tier_before": "Violent",
+            "tier_after": "Violent",
             "source_id": t_must.task_id,
             "description": "Completed Must Do: Finish audit",
             "is_overnight_settlement": False,
@@ -627,8 +627,8 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
     await rating_service.settle_day(date(2026, 12, 20))
 
     # Sync late app_open for Dec 20 -> recomputes strictly GAINS FIRST -> LOSSES AFTER:
-    #   task_done at Soldier (60.0): +0.60 -> 60.60
-    #   violation_no_qk at Soldier (60.60): -6.00 -> 54.60
+    #   task_done at Hardened (60.0): +0.60 -> 60.60
+    #   violation_no_qk at Hardened (60.60): -6.00 -> 54.60
     res = await sync_service.process_sync(
         SyncRequest(
             clientId="android",
@@ -760,7 +760,7 @@ async def test_sync_jp_overage_violation_and_delete_cleanup(monkeypatch):
     await calendar_service.ensure_period_exists("2026-12-SURPLUS")
 
     # 1st entry: (9 + 3) * 2 = 24 JP > 20 SP limit -> spends the 1 SP key (0 penalty)
-    # 2nd entry: (5 + 0) * 1 = 5 JP (still > 20) -> 0 keys left -> -6.0 Soldier penalty (54.0)
+    # 2nd entry: (5 + 0) * 1 = 5 JP (still > 20) -> 0 keys left -> -6.0 Hardened penalty (54.0)
     res1 = await sync_service.process_sync(
         SyncRequest(
             clientId="android-test",

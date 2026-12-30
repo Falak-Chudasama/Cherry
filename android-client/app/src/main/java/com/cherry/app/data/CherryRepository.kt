@@ -1,6 +1,7 @@
 package com.cherry.app.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.cherry.app.data.local.AppOpenEntity
 import com.cherry.app.data.local.CherryDatabase
 import com.cherry.app.data.local.DailySnapshotEntity
@@ -35,6 +36,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,7 +72,10 @@ class CherryRepository(
     val ratingEngine: LocalRatingEngine,
 ) {
     private val syncMutex = Mutex()
-    private val quickSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Application-lifetime scope for DB/outbox mutations so dismissing dialogs never cancels writes mid-flight. */
+    val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
     private var quickSyncJob: Job? = null
     private var widgetRefreshHook: (suspend () -> Unit)? = null
 
@@ -80,7 +87,21 @@ class CherryRepository(
         runCatching { widgetRefreshHook?.invoke() }
     }
 
-    private suspend fun enqueueOp(
+    fun notifyUser(message: String) {
+        _uiMessages.tryEmit(message)
+    }
+
+    private fun scheduleQuickSync() {
+        SyncWorker.enqueueImmediate(context, prefs.serverUrl.value)
+        // Debounce rapid mutations (e.g. task drag-reordering) into one clean push/pull
+        quickSyncJob?.cancel()
+        quickSyncJob = repoScope.launch {
+            delay(250L)
+            syncNowWithStatus(isBackground = true)
+        }
+    }
+
+    private suspend fun insertOutboxOpOnly(
         entity: String,
         recordId: String,
         action: String,
@@ -98,13 +119,17 @@ class CherryRepository(
                 status = "pending",
             )
         )
-        SyncWorker.enqueueImmediate(context, prefs.serverUrl.value)
-        // Debounce rapid mutations (e.g. task drag-reordering) into one clean push/pull
-        quickSyncJob?.cancel()
-        quickSyncJob = quickSyncScope.launch {
-            delay(250L)
-            syncNowWithStatus(isBackground = true)
-        }
+    }
+
+    private suspend fun enqueueOp(
+        entity: String,
+        recordId: String,
+        action: String,
+        fields: JsonObject,
+        editedAtIso: String = JsonCodecs.nowUtcIso(),
+    ) {
+        insertOutboxOpOnly(entity, recordId, action, fields, editedAtIso)
+        scheduleQuickSync()
     }
 
     suspend fun ensurePeriod(periodId: String): PeriodEntity {
@@ -508,61 +533,62 @@ class CherryRepository(
     ): JpEntryEntity {
         val d = CherryCalendar.parseDate(dateStr)
         val (_, periodId) = CherryCalendar.getPeriodForDay(d)
-        val period = ensurePeriod(periodId)
         val cleanBase = baseScore.coerceIn(0.0, 10.0)
         val cleanServings = servings.coerceAtLeast(0.01)
         val jpValue = RatingConstants.round2((cleanBase + extra) * cleanServings)
-        val priorSum = db.jpDao().sumByPeriod(periodId)
-        val exceeds = (priorSum + jpValue) > period.jpLimit
         val nowIso = JsonCodecs.nowUtcIso()
         val entryId = UUID.randomUUID().toString()
 
-        val entry = JpEntryEntity(
-            entryId = entryId,
-            periodId = periodId,
-            dateStr = dateStr,
-            foodItem = foodItem.trim(),
-            baseScore = cleanBase,
-            modifiers = extra,
-            servings = cleanServings,
-            jpValue = jpValue,
-            notes = notes.trim(),
-            exceededLimit = exceeds,
-            timestamp = nowIso,
-            updatedAt = nowIso,
-        )
-        db.jpDao().upsert(entry)
-
-        // Apply local overage violation BEFORE enqueueing sync so an in-flight sync
-        // never clears Room before the local violation row is inserted (eliminates duplicates/0-flicker).
-        if (exceeds) {
-            recordViolationLocalEffectOnly(
-                ruleId = "junk_point_limit",
-                ruleName = "Stay Within JP Limit",
-                evidence = "${entry.foodItem} (+$jpValue JP) → ${RatingConstants.round2(priorSum + jpValue)} / ${period.jpLimit} JP",
-                source = "jp_overage",
-                jpEntryId = entryId,
-                dateStr = dateStr,
+        // Atomic write: ensure period + compute priorSum + JP entry + optional overage violation + outbox op
+        val entry = db.withTransaction {
+            val period = ensurePeriod(periodId)
+            val priorSum = db.jpDao().sumByPeriod(periodId)
+            val exceeds = (priorSum + jpValue) > period.jpLimit
+            val created = JpEntryEntity(
+                entryId = entryId,
                 periodId = periodId,
+                dateStr = dateStr,
+                foodItem = foodItem.trim(),
+                baseScore = cleanBase,
+                modifiers = extra,
+                servings = cleanServings,
+                jpValue = jpValue,
+                notes = notes.trim(),
+                exceededLimit = exceeds,
+                timestamp = nowIso,
+                updatedAt = nowIso,
             )
+            db.jpDao().upsert(created)
+            if (exceeds) {
+                recordViolationLocalEffectOnly(
+                    ruleId = "junk_point_limit",
+                    ruleName = "Stay Within JP Limit",
+                    evidence = "${created.foodItem} (+$jpValue JP) → ${RatingConstants.round2(priorSum + jpValue)} / ${period.jpLimit} JP",
+                    source = "jp_overage",
+                    jpEntryId = entryId,
+                    dateStr = dateStr,
+                    periodId = periodId,
+                )
+            }
+            insertOutboxOpOnly(
+                entity = "jp_entry",
+                recordId = entryId,
+                action = "create",
+                fields = buildJsonObject {
+                    put("date_str", JsonPrimitive(dateStr))
+                    put("period_id", JsonPrimitive(periodId))
+                    put("food_item", JsonPrimitive(created.foodItem))
+                    put("base_score", JsonPrimitive(cleanBase))
+                    put("modifiers", JsonPrimitive(extra))
+                    put("servings", JsonPrimitive(cleanServings))
+                    put("jp_value", JsonPrimitive(jpValue))
+                    put("notes", JsonPrimitive(created.notes))
+                },
+                editedAtIso = nowIso,
+            )
+            created
         }
-
-        enqueueOp(
-            entity = "jp_entry",
-            recordId = entryId,
-            action = "create",
-            fields = buildJsonObject {
-                put("date_str", JsonPrimitive(dateStr))
-                put("period_id", JsonPrimitive(periodId))
-                put("food_item", JsonPrimitive(entry.foodItem))
-                put("base_score", JsonPrimitive(cleanBase))
-                put("modifiers", JsonPrimitive(extra))
-                put("servings", JsonPrimitive(cleanServings))
-                put("jp_value", JsonPrimitive(jpValue))
-                put("notes", JsonPrimitive(entry.notes))
-            },
-            editedAtIso = nowIso,
-        )
+        scheduleQuickSync()
         refreshWidgets()
         return entry
     }
@@ -634,30 +660,35 @@ class CherryRepository(
     ): ViolationEntity {
         val d = CherryCalendar.parseDate(dateStr)
         val (_, periodId) = CherryCalendar.getPeriodForDay(d)
-        val v = recordViolationLocalEffectOnly(
-            ruleId = ruleId,
-            ruleName = ruleName,
-            evidence = notes.trim().ifEmpty { ruleName },
-            source = "manual",
-            jpEntryId = null,
-            dateStr = dateStr,
-            periodId = periodId,
-        )
-        enqueueOp(
-            entity = "violation",
-            recordId = v.violationId,
-            action = "create",
-            fields = buildJsonObject {
-                put("rule_id", JsonPrimitive(ruleId))
-                put("rule_name", JsonPrimitive(ruleName))
-                put("date_str", JsonPrimitive(dateStr))
-                put("period_id", JsonPrimitive(periodId))
-                put("evidence", JsonPrimitive(v.evidence))
-                put("notes", JsonPrimitive(notes.trim()))
-                put("source", JsonPrimitive("manual"))
-            },
-            editedAtIso = v.timestamp,
-        )
+        // Atomic write: violation row + key/penalty update + outbox op (never lost to sync race!)
+        val v = db.withTransaction {
+            val created = recordViolationLocalEffectOnly(
+                ruleId = ruleId,
+                ruleName = ruleName,
+                evidence = notes.trim().ifEmpty { ruleName },
+                source = "manual",
+                jpEntryId = null,
+                dateStr = dateStr,
+                periodId = periodId,
+            )
+            insertOutboxOpOnly(
+                entity = "violation",
+                recordId = created.violationId,
+                action = "create",
+                fields = buildJsonObject {
+                    put("rule_id", JsonPrimitive(ruleId))
+                    put("rule_name", JsonPrimitive(ruleName))
+                    put("date_str", JsonPrimitive(dateStr))
+                    put("period_id", JsonPrimitive(periodId))
+                    put("evidence", JsonPrimitive(created.evidence))
+                    put("notes", JsonPrimitive(notes.trim()))
+                    put("source", JsonPrimitive("manual"))
+                },
+                editedAtIso = created.timestamp,
+            )
+            created
+        }
+        scheduleQuickSync()
         refreshWidgets()
         return v
     }
@@ -905,18 +936,33 @@ class CherryRepository(
             is SyncOutcome.Success -> {
                 val resp = out.response
                 val acked = mutableListOf<String>()
+                var rejectedCount = 0
+                var firstRejectReason: String? = null
                 resp.results.forEach { r ->
                     when (r.status) {
                         "applied", "duplicate" -> acked.add(r.opId)
-                        "rejected" -> db.outboxDao().markRejected(r.opId, r.reason)
+                        "rejected" -> {
+                            rejectedCount++
+                            if (firstRejectReason == null) {
+                                firstRejectReason = "${r.entity}: ${r.reason ?: "rejected by server"}"
+                            }
+                            db.outboxDao().markRejected(r.opId, r.reason)
+                        }
                     }
                 }
                 if (acked.isNotEmpty()) {
                     db.outboxDao().deleteByIds(acked)
                 }
+                if (rejectedCount > 0 && firstRejectReason != null) {
+                    _uiMessages.tryEmit("Sync rejected ($rejectedCount): $firstRejectReason")
+                }
                 resp.snapshot?.let { applySnapshot(it) }
                 val syncedIso = JsonCodecs.nowUtcIso()
-                val label = if (acked.isNotEmpty()) "Synced ${acked.size} change(s)" else "Up to date"
+                val label = when {
+                    rejectedCount > 0 -> "$rejectedCount rejected · check server"
+                    acked.isNotEmpty() -> "Synced ${acked.size} change(s)"
+                    else -> "Up to date"
+                }
                 prefs.setSyncState(connected = true, status = label, syncedAtIso = syncedIso)
                 refreshWidgets()
                 SyncResult.Synced
@@ -924,7 +970,7 @@ class CherryRepository(
         }
     }
 
-    private suspend fun applySnapshot(snapshot: JsonObject) {
+    private suspend fun applySnapshot(snapshot: JsonObject) = db.withTransaction {
         // 1. Settings
         (snapshot["settings"] as? JsonObject)?.let { s ->
             val qLim = s.dbl("quarter_jp_limit") ?: prefs.quarterJpLimit.value
@@ -1006,18 +1052,23 @@ class CherryRepository(
                 updatedAt = obj.str("updated_at").orEmpty(),
             )
         }
+        val pendingOpsSnapshot = db.outboxDao().getPending()
         if (taskEntities != null) {
+            val pendingTaskDeletes = pendingOpsSnapshot
+                .filter { it.entity == "task" && it.action == "delete" }
+                .map { it.recordId }
+                .toSet()
+            val filteredTasks = taskEntities.filter { it.taskId !in pendingTaskDeletes }
             // Preserve any pending local task creates not yet synced
-            val pendingCreates = db.outboxDao().getPending()
+            val pendingCreates = pendingOpsSnapshot
                 .filter { it.entity == "task" && it.action == "create" }
                 .mapNotNull { db.taskDao().getById(it.recordId) }
-                .filter { local -> taskEntities.none { it.taskId == local.taskId } }
+                .filter { local -> filteredTasks.none { it.taskId == local.taskId } }
             db.taskDao().clearAll()
-            db.taskDao().upsertAll(taskEntities + pendingCreates)
+            db.taskDao().upsertAll(filteredTasks + pendingCreates)
         }
 
         // 4. JP entries (reconcile ONLY synced periods so past history is never wiped!)
-        val pendingOpsSnapshot = db.outboxDao().getPending()
         (snapshot["jp_entries"] as? JsonArray)?.let { arr ->
             val pendingJpDeletes = pendingOpsSnapshot
                 .filter { it.entity == "jp_entry" && it.action == "delete" }
@@ -1147,9 +1198,14 @@ class CherryRepository(
 
         // 6. Rules
         (snapshot["rules"] as? JsonArray)?.let { arr ->
+            val pendingRuleDeletes = pendingOpsSnapshot
+                .filter { it.entity == "rule" && it.action == "delete" }
+                .map { it.recordId }
+                .toSet()
             val list = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val id = obj.str("rule_id") ?: return@mapNotNull null
+                if (id in pendingRuleDeletes) return@mapNotNull null
                 RuleEntity(
                     ruleId = id,
                     name = obj.str("name").orEmpty(),
@@ -1159,7 +1215,7 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
-            val pendingRules = db.outboxDao().getPending()
+            val pendingRules = pendingOpsSnapshot
                 .filter { it.entity == "rule" && it.action == "create" }
                 .mapNotNull { db.ruleDao().getById(it.recordId) }
                 .filter { local -> list.none { it.ruleId == local.ruleId } }
@@ -1176,13 +1232,13 @@ class CherryRepository(
                 ProfileEntity(
                     profileId = "default",
                     currentRating = curR,
-                    currentTier = p.str("current_tier") ?: Tier.forRating(curR, sMax).label,
+                    currentTier = Tier.fromLabel(p.str("current_tier") ?: Tier.forRating(curR, sMax).label).label,
                     currentPercent = p.dbl("current_percent") ?: RatingConstants.computePercent(curR, sMax),
                     scaleMin = p.dbl("scale_min") ?: 0.0,
                     scaleMax = sMax,
                     peakRating = peakR,
                     peakPercent = p.dbl("peak_percent") ?: RatingConstants.computePercent(peakR, sMax),
-                    peakTier = p.str("peak_tier") ?: Tier.forRating(peakR, sMax).label,
+                    peakTier = Tier.fromLabel(p.str("peak_tier") ?: Tier.forRating(peakR, sMax).label).label,
                     ratingEpochDate = p.str("rating_epoch_date"),
                     lastSettledDate = p.str("last_settled_date"),
                     activeRoutineMissStreak = p.intVal("active_routine_miss_streak") ?: 0,
@@ -1192,7 +1248,7 @@ class CherryRepository(
         }
 
         // 8. Morning settlement events + synced heatmap history (reconcile cleanly — no ghost/stale events!)
-        val pendingAckOps = db.outboxDao().getPending().filter { it.entity == "settlement_ack" }
+        val pendingAckOps = pendingOpsSnapshot.filter { it.entity == "settlement_ack" }
         val pendingAckEventIds = mutableSetOf<String>()
         val pendingAckDates = mutableSetOf<String>()
         pendingAckOps.forEach { op ->
@@ -1283,7 +1339,7 @@ class CherryRepository(
                         startRating = obj.dbl("start_rating") ?: 0.0,
                         endRating = obj.dbl("end_rating") ?: 0.0,
                         endPercent = obj.dbl("end_percent") ?: 0.0,
-                        endTier = obj.str("end_tier").orEmpty(),
+                        endTier = Tier.fromLabel(obj.str("end_tier")).label,
                         scaleMax = obj.dbl("scale_max") ?: RatingConstants.SCALE_MAX,
                         appOpened = obj.boolVal("app_opened") ?: false,
                         isBadDay = obj.boolVal("is_bad_day") ?: false,

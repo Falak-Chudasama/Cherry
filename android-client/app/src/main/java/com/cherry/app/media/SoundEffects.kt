@@ -9,7 +9,7 @@ import com.cherry.app.data.local.PreferencesStore
 
 enum class UiSfx { TASK_DONE, FAILED, NOTIFICATION }
 
-enum class TemperamentSfx { HIGH, LOW, ROGUE }
+enum class TemperamentSfx { HIGH, LOW, PSYCHO }
 
 class SoundEffects(
     private val context: Context,
@@ -53,7 +53,7 @@ class SoundEffects(
         val resId = when (sfx) {
             TemperamentSfx.HIGH -> R.raw.sfx_high_temperament
             TemperamentSfx.LOW -> R.raw.sfx_low_temperament
-            TemperamentSfx.ROGUE -> R.raw.sfx_rogue_temperament
+            TemperamentSfx.PSYCHO -> R.raw.sfx_psycho_temperament
         }
         runCatching {
             activePlayer?.release()

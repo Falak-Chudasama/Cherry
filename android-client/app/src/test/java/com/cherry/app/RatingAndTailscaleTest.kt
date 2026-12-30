@@ -70,7 +70,7 @@ class RatingAndTailscaleTest {
     @Test
     fun gainsFirstLossesAfterDecayAfterMatchesServer() {
         // Mirror of server test_strict_gains_losses_decay_order_tier_boundary:
-        // Start 60.0 (Soldier)
+        // Start 60.0 (Hardened)
         var rating = 60.0
         val scaleMax = 100.0
 
@@ -92,7 +92,7 @@ class RatingAndTailscaleTest {
         val dTier = Tier.forRating(rating, scaleMax)
         rating = RatingConstants.clamp(rating - RatingConstants.round2((RatingConstants.QUARTERLY_DECAY[dTier] ?: 0.0) * scaleMax))
         assertEquals(53.75, rating, 0.001)
-        assertEquals(Tier.RECKLESS, Tier.forRating(rating, scaleMax))
+        assertEquals(Tier.VIOLENT, Tier.forRating(rating, scaleMax))
     }
 
     @Test

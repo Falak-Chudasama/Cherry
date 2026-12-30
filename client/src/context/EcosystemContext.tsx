@@ -36,7 +36,7 @@ export interface HudActiveItem {
   delta: number;
   gifTier: TierName;
   sfxKind: TemperamentSoundKind;
-  isRogueDrop: boolean;
+  isPsychoDrop: boolean;
   isVisible: boolean;
 }
 
@@ -50,11 +50,11 @@ interface QueuedHudEvent {
 }
 
 function resolveLossGifTier(tierBefore: TierName, tierAfter: TierName): TierName {
-  if (tierBefore === 'Professional') return 'Soldier';
-  if (tierBefore === 'Soldier') return 'Reckless';
-  if (tierBefore === 'Reckless') return 'Rogue';
-  if (tierAfter === 'Rogue') return 'Rogue';
-  return 'Rogue';
+  if (tierBefore === 'Professional') return 'Hardened';
+  if (tierBefore === 'Hardened') return 'Violent';
+  if (tierBefore === 'Violent') return 'Psycho';
+  if (tierAfter === 'Psycho') return 'Psycho';
+  return 'Psycho';
 }
 
 interface EcosystemContextType {
@@ -258,8 +258,8 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const hudQueueRef = useRef<QueuedHudEvent[]>([]);
   const hudPlayingRef = useRef<boolean>(false);
   const pendingDeltaRef = useRef<number>(0);
-  const burstTierBeforeRef = useRef<TierName>('Soldier');
-  const burstTierAfterRef = useRef<TierName>('Soldier');
+  const burstTierBeforeRef = useRef<TierName>('Hardened');
+  const burstTierAfterRef = useRef<TierName>('Hardened');
   const debounceTimerRef = useRef<number | null>(null);
   const hudTimersRef = useRef<number[]>([]);
 
@@ -279,13 +279,13 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
           ? 'Professional'
           : resolveLossGifTier(next.tierBefore, next.tierAfter);
 
-      const isRogueDrop =
+      const isPsychoDrop =
         next.kind === 'loss' &&
-        next.tierBefore === 'Reckless' &&
-        next.tierAfter === 'Rogue';
+        next.tierBefore === 'Violent' &&
+        next.tierAfter === 'Psycho';
 
       const sfxKind: TemperamentSoundKind =
-        next.kind === 'gain' ? 'high' : isRogueDrop ? 'rogue' : 'low';
+        next.kind === 'gain' ? 'high' : isPsychoDrop ? 'psycho' : 'low';
 
       setHudActiveItem({
         id: next.id,
@@ -293,7 +293,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         delta: next.delta,
         gifTier,
         sfxKind,
-        isRogueDrop,
+        isPsychoDrop,
         isVisible: false,
       });
       playTemperamentSound(sfxKind);
@@ -387,7 +387,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   useEffect(() => {
     // Preload GIFs and profile PNGs for instant single-play display
-    ['professional', 'soldier', 'reckless', 'rogue'].forEach((t) => {
+    ['professional', 'hardened', 'violent', 'psycho'].forEach((t) => {
       const gif = new Image();
       gif.src = `/gifs/${t}-gif.gif`;
       const png = new Image();
@@ -419,16 +419,16 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
               enqueueHudItem({
                 kind: 'gain',
                 delta: morning.gain_total,
-                tierBefore: morning.tier_before || 'Soldier',
-                tierAfter: morning.tier_after || 'Soldier',
+                tierBefore: morning.tier_before || 'Hardened',
+                tierAfter: morning.tier_after || 'Hardened',
               });
             }
             if (morning.loss_total < 0) {
               enqueueHudItem({
                 kind: 'loss',
                 delta: morning.loss_total,
-                tierBefore: morning.tier_before || 'Soldier',
-                tierAfter: morning.tier_after || 'Soldier',
+                tierBefore: morning.tier_before || 'Hardened',
+                tierAfter: morning.tier_after || 'Hardened',
                 delayBeforeMs: morning.gain_total > 0 ? 2000 : 0,
               });
             }
@@ -462,13 +462,25 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
       });
 
+      // Fetch accountability immediately in parallel so slow Lemon checks never delay JP/key/violation updates
+      const accTask = api
+        .getPeriodAccountability(activeQuarterId)
+        .then((acc) => {
+          setPeriodAccountability(acc);
+          setJunkPoints(acc.jp_summary?.accumulated_jp ?? 0);
+          setJunkPointLimit(acc.junk_point_limit ?? 50);
+          writeCache(cacheKeys.periodAccountability(activeQuarterId), acc);
+          return acc;
+        })
+        .catch(() => null);
+
       const [overviewRes, fStateRes, cfgRes] = await Promise.allSettled([
         api.getOverview(),
         api.getFocusStatus(),
         api.getSettings(),
       ]);
 
-      await ratingTask;
+      await Promise.all([ratingTask, accTask]);
 
       if (fStateRes.status === 'fulfilled') {
         const fState = fStateRes.value;
@@ -523,14 +535,16 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
           }).catch(() => {});
         }
 
-        try {
-          const acc = await api.getPeriodAccountability(resolvedPeriodId);
-          setPeriodAccountability(acc);
-          setJunkPoints(acc.jp_summary?.accumulated_jp ?? 0);
-          setJunkPointLimit(acc.junk_point_limit ?? 50);
-          writeCache(cacheKeys.periodAccountability(resolvedPeriodId), acc);
-        } catch {
-          // ignore accountability fetch error
+        if (resolvedPeriodId !== activeQuarterId) {
+          try {
+            const acc = await api.getPeriodAccountability(resolvedPeriodId);
+            setPeriodAccountability(acc);
+            setJunkPoints(acc.jp_summary?.accumulated_jp ?? 0);
+            setJunkPointLimit(acc.junk_point_limit ?? 50);
+            writeCache(cacheKeys.periodAccountability(resolvedPeriodId), acc);
+          } catch {
+            // ignore accountability fetch error
+          }
         }
       }
     } catch (err) {

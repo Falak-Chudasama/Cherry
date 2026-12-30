@@ -645,15 +645,22 @@ private fun CherryMainShell(
 
     var showJpViolModal by remember { mutableStateOf<String?>(null) }
     var showSettingsModal by remember { mutableStateOf(false) }
-    var rogueBanner by remember { mutableStateOf<String?>(null) }
+    var psychoBanner by remember { mutableStateOf<String?>(null) }
     var activeHud by remember { mutableStateOf<HudFeedbackEvent?>(null) }
+
+    // Surface repository / sync rejection messages to the user (never fail silently!)
+    LaunchedEffect(Unit) {
+        graph.repository.uiMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     // Temperament HUD queue (immediate 2s subtle display, gain before loss if simultaneous)
     LaunchedEffect(Unit) {
         graph.ratingEngine.hudEvents.collect { ev ->
-            if (ev.becameRogueFromReckless && ev.label != null) {
-                rogueBanner = ev.label
-                graph.sfx.playTemperament(TemperamentSfx.ROGUE)
+            if (ev.becamePsychoFromViolent && ev.label != null) {
+                psychoBanner = ev.label
+                graph.sfx.playTemperament(TemperamentSfx.PSYCHO)
             } else {
                 graph.sfx.playTemperament(if (ev.isGain) TemperamentSfx.HIGH else TemperamentSfx.LOW)
             }
@@ -663,10 +670,10 @@ private fun CherryMainShell(
         }
     }
 
-    LaunchedEffect(rogueBanner) {
-        if (rogueBanner != null) {
+    LaunchedEffect(psychoBanner) {
+        if (psychoBanner != null) {
             delay(6500)
-            rogueBanner = null
+            psychoBanner = null
         }
     }
 
@@ -972,8 +979,8 @@ private fun CherryMainShell(
             )
         }
 
-        // Special Reckless -> Rogue transition banner
-        rogueBanner?.let { msg ->
+        // Special Violent -> Psycho transition banner
+        psychoBanner?.let { msg ->
             val bannerShape = RoundedCornerShape(20.dp)
             Box(
                 modifier = Modifier
@@ -1104,13 +1111,14 @@ private fun MorningSettlementSlot(
     graph: CherryGraph,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
     val pendingSettlement by graph.db.ratingEventDao().observePendingSettlement().collectAsState(initial = emptyList())
     if (pendingSettlement.isNotEmpty()) {
         MorningSettlementCard(
             events = pendingSettlement,
             onDismiss = {
-                scope.launch { graph.repository.acknowledgeMorningSettlement(pendingSettlement) }
+                graph.repository.repoScope.launch {
+                    graph.repository.acknowledgeMorningSettlement(pendingSettlement)
+                }
             },
             modifier = modifier,
         )
@@ -1144,7 +1152,7 @@ private fun TodayTabRoute(
         violationsCount = currentViolations.size,
         taskAlarms = taskAlarms,
         onSetTaskStatus = { task, newStatus ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
                     is TaskUpdateResult.Ok -> {
                         if (newStatus == "Done" && !res.emittedRatingFeedback && !isHudActive() && !graph.sfx.isTemperamentPlaying()) {
@@ -1153,14 +1161,14 @@ private fun TodayTabRoute(
                     }
                     is TaskUpdateResult.Blocked -> {
                         graph.sfx.playUi(UiSfx.FAILED)
-                        snackbarHostState.showSnackbar(res.reason)
+                        graph.repository.notifyUser(res.reason)
                     }
                 }
             }
         },
         onEditTask = onEditTask,
         onReorderTasks = { orderedIds ->
-            scope.launch { graph.repository.reorderTasks(orderedIds) }
+            graph.repository.repoScope.launch { graph.repository.reorderTasks(orderedIds) }
         },
         onOpenJp = onOpenJp,
         onOpenViolation = onOpenViolation,
@@ -1204,7 +1212,7 @@ private fun QuarterTabRoute(
         onDraggingChange = onDraggingChange,
         onAddTaskForPeriod = onAddTaskForPeriod,
         onSetTaskStatus = { task, newStatus ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 when (val res = graph.repository.setTaskStatus(task.taskId, newStatus)) {
                     is TaskUpdateResult.Ok -> {
                         if (newStatus == "Done" && !res.emittedRatingFeedback && !isHudActive() && !graph.sfx.isTemperamentPlaying()) {
@@ -1213,16 +1221,16 @@ private fun QuarterTabRoute(
                     }
                     is TaskUpdateResult.Blocked -> {
                         graph.sfx.playUi(UiSfx.FAILED)
-                        snackbarHostState.showSnackbar(res.reason)
+                        graph.repository.notifyUser(res.reason)
                     }
                 }
             }
         },
         onEditTask = onEditTask,
         onSaveBoard = { pid, notices, insights, summary ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 graph.repository.savePeriodBoard(pid, notices, insights, summary)
-                snackbarHostState.showSnackbar("Saved")
+                graph.repository.notifyUser("Saved")
             }
         },
     )
@@ -1242,13 +1250,13 @@ private fun RemindersTabRoute(
         upcoming = upcomingReminders,
         completed = completedReminders,
         onCreateReminder = { raw, overrideMs ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 graph.repository.createReminderFromInput(raw, overrideMs)
                 graph.sfx.playUi(UiSfx.NOTIFICATION)
             }
         },
         onToggleComplete = { rem, done ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 graph.repository.setReminderCompleted(rem.reminderId, done)
                 if (done && !isHudActive() && !graph.sfx.isTemperamentPlaying()) {
                     graph.sfx.playUi(UiSfx.TASK_DONE)
@@ -1256,13 +1264,13 @@ private fun RemindersTabRoute(
             }
         },
         onSnooze = { rem, mins ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 graph.repository.snoozeReminder(rem.reminderId, mins)
-                snackbarHostState.showSnackbar("Snoozed ${mins}m")
+                graph.repository.notifyUser("Snoozed ${mins}m")
             }
         },
         onDelete = { rem ->
-            scope.launch { graph.repository.deleteReminder(rem.reminderId) }
+            graph.repository.repoScope.launch { graph.repository.deleteReminder(rem.reminderId) }
         },
     )
 }
@@ -1299,36 +1307,50 @@ private fun JpViolationModalRoute(
     initialTab: String,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val currentPeriod by graph.db.periodDao().observeById(currentPid).collectAsState(initial = null)
     val currentJp by graph.db.jpDao().observeByPeriod(currentPid).collectAsState(initial = emptyList())
+    val profile by graph.db.profileDao().observeProfile().collectAsState(initial = null)
     val rules by graph.db.ruleDao().observeActive().collectAsState(initial = emptyList())
     val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
     val sJpLimit by graph.prefs.surplusJpLimit.collectAsState()
     val meta = remember(currentPid) { CherryCalendar.parsePeriodMeta(currentPid) }
     val isSurplus = meta.type == "SURPLUS"
     val jpUsedCurrent = remember(currentJp) { currentJp.sumOf { it.jpValue } }
+    val currentTier = remember(profile?.currentTier) { Tier.fromLabel(profile?.currentTier) }
 
+    // CRITICAL: Launch ALL writes on graph.repository.repoScope (NOT rememberCoroutineScope!),
+    // because onDismiss() immediately removes this composable and cancels local scopes mid-write!
     JpViolationModal(
         initialTab = initialTab,
         jpUsed = jpUsedCurrent,
         jpLimit = currentPeriod?.jpLimit ?: if (isSurplus) sJpLimit else qJpLimit,
         keysRemaining = currentPeriod?.remainingKeys ?: if (isSurplus) 1 else 3,
+        currentTier = currentTier,
         rules = rules,
         onDismiss = onDismiss,
         onLogJp = { food, base, extra, servings, notes ->
-            scope.launch {
-                graph.repository.logJunkPoints(food, base, extra, servings, notes)
+            graph.repository.repoScope.launch {
+                runCatching {
+                    graph.repository.logJunkPoints(food, base, extra, servings, notes)
+                }.onFailure { err ->
+                    graph.repository.notifyUser("Failed to save JP: ${err.message ?: "error"}")
+                }
             }
         },
         onLogViolation = { ruleId, ruleName, notes ->
-            scope.launch {
-                graph.repository.logViolation(ruleId, ruleName, notes)
-                graph.sfx.playUi(UiSfx.FAILED)
+            graph.repository.repoScope.launch {
+                runCatching {
+                    graph.repository.logViolation(ruleId, ruleName, notes)
+                    graph.sfx.playUi(UiSfx.FAILED)
+                }.onFailure { err ->
+                    graph.repository.notifyUser("Failed to log violation: ${err.message ?: "error"}")
+                }
             }
         },
         onQuickAddRule = { name ->
-            scope.launch { graph.repository.createRule(name) }
+            graph.repository.repoScope.launch {
+                graph.repository.createRule(name)
+            }
         },
     )
 }
@@ -1379,14 +1401,14 @@ private fun SettingsModalRoute(
             }
         },
         onSaveJpLimits = { q, s ->
-            scope.launch {
+            graph.repository.repoScope.launch {
                 graph.repository.updateJpLimits(q, s)
                 snackbarHostState.showSnackbar("Limits saved")
             }
         },
         onToggleSound = { graph.prefs.setSoundEnabled(it) },
         onChangeThemeMode = { graph.prefs.setThemeMode(it) },
-        onAddRule = { name -> scope.launch { graph.repository.createRule(name) } },
-        onDeleteRule = { id -> scope.launch { graph.repository.deleteRule(id) } },
+        onAddRule = { name -> graph.repository.repoScope.launch { graph.repository.createRule(name) } },
+        onDeleteRule = { id -> graph.repository.repoScope.launch { graph.repository.deleteRule(id) } },
     )
 }

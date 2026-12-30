@@ -19,9 +19,9 @@ import { RatingEvent, TierName } from '../types';
 
 const TIER_COLORS: Record<TierName, string> = {
   Professional: '#FFE7AE',
-  Soldier: '#FFAF5D',
-  Reckless: '#A662D4',
-  Rogue: '#79788D',
+  Hardened: '#FFAF5D',
+  Violent: '#A662D4',
+  Psycho: '#79788D',
 };
 
 const TIER_PAGE_TINT: Record<
@@ -29,15 +29,15 @@ const TIER_PAGE_TINT: Record<
   Record<TierName, { surface: string; well: string; rim: string }>
 > = {
   light: {
-    Rogue: { surface: '#FFFFFF', well: '#EFEFF2', rim: 'rgba(121, 120, 141, 0.14)' },
-    Reckless: { surface: '#FFFFFF', well: '#F3EDF8', rim: 'rgba(166, 98, 212, 0.14)' },
-    Soldier: { surface: '#FFFFFF', well: '#F7F1EB', rim: 'rgba(255, 175, 93, 0.16)' },
+    Psycho: { surface: '#FFFFFF', well: '#EFEFF2', rim: 'rgba(121, 120, 141, 0.14)' },
+    Violent: { surface: '#FFFFFF', well: '#F3EDF8', rim: 'rgba(166, 98, 212, 0.14)' },
+    Hardened: { surface: '#FFFFFF', well: '#F7F1EB', rim: 'rgba(255, 175, 93, 0.16)' },
     Professional: { surface: '#FFFFFF', well: '#F9F5EA', rim: 'rgba(217, 167, 38, 0.15)' },
   },
   dark: {
-    Rogue: { surface: '#252527', well: '#1D1D1E', rim: 'rgba(121, 120, 141, 0.18)' },
-    Reckless: { surface: '#28212B', well: '#1E1A20', rim: 'rgba(166, 98, 212, 0.18)' },
-    Soldier: { surface: '#2C261F', well: '#201C18', rim: 'rgba(255, 175, 93, 0.16)' },
+    Psycho: { surface: '#252527', well: '#1D1D1E', rim: 'rgba(121, 120, 141, 0.18)' },
+    Violent: { surface: '#28212B', well: '#1E1A20', rim: 'rgba(166, 98, 212, 0.18)' },
+    Hardened: { surface: '#2C261F', well: '#201C18', rim: 'rgba(255, 175, 93, 0.16)' },
     Professional: { surface: '#2B2924', well: '#1F1E1A', rim: 'rgba(255, 231, 174, 0.16)' },
   },
 };
@@ -214,7 +214,7 @@ export const ProfilePage: React.FC = () => {
   }, [heatmapYear, workspaceRevision, activeQuarterId, maxYear]);
 
   const profile = profileState;
-  const activeTier: TierName = profile?.current_tier || 'Soldier';
+  const activeTier: TierName = profile?.current_tier || 'Hardened';
   const tierColor = TIER_COLORS[activeTier];
   const tint = TIER_PAGE_TINT[isDark ? 'dark' : 'light'][activeTier];
   const currentPercent = profile?.current_percent ?? 60;
@@ -291,7 +291,7 @@ export const ProfilePage: React.FC = () => {
   const tierLineColor = (t: TierName) => {
     if (isDark) return TIER_COLORS[t];
     if (t === 'Professional') return '#D9A726';
-    if (t === 'Soldier') return '#FF9B35';
+    if (t === 'Hardened') return '#FF9B35';
     return TIER_COLORS[t];
   };
 
@@ -856,7 +856,7 @@ export const ProfilePage: React.FC = () => {
                                   period_id: '',
                                   end_rating: 0,
                                   end_percent: 0,
-                                  end_tier: 'Rogue',
+                                  end_tier: 'Psycho',
                                   net_delta: 0,
                                   period_delta: 0,
                                   app_opened: false,

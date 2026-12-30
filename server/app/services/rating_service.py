@@ -1,14 +1,14 @@
 """
 Deterministic Profile, Rating, Heatmap & Settlement Engine for Cherry.
 
-Rules (initial scale 0-100, starting at 60 = Soldier):
+Rules (initial scale 0-100, starting at 60 = Hardened):
 - Tiers:
   * Professional: 80 - 100% (#FFE7AE)
-  * Soldier:      60 - 79%  (#FFAF5D)
-  * Reckless:     30 - 59%  (#A662D4)
-  * Rogue:         0 - 29%  (#79788D)
+  * Hardened:     60 - 79%  (#FFAF5D)
+  * Violent:      30 - 59%  (#A662D4)
+  * Psycho:        0 - 29%  (#79788D)
 - Percentages are ALWAYS % of scale_max (never % of current rating).
-- Tasks (tier-scaled: Rogue / Reckless / Soldier / Professional):
+- Tasks (tier-scaled: Psycho / Violent / Hardened / Professional):
   * Must Do: +(1.0 | 0.8 | 0.6 | 0.4)% done / -(0.6 | 1.2 | 2.0 | 3.0)% missed
   * Should Do: +(1.5 | 1.15 | 0.85 | 0.6)% done / -(0.3 | 0.6 | 1.0 | 1.5)% missed (Must-First unlocked)
   * Routine: +(0.5 | 0.35 | 0.25 | 0.2)% once/day when ALL scheduled routines are Done (reverts if undone/incomplete added); missed = -(0.5 | 1.0 | 1.5 | 2.5)% by tier, 2x on Day 2 adjacent miss, 1x Day 3+
@@ -21,7 +21,7 @@ Rules (initial scale 0-100, starting at 60 = Soldier):
   * Q1->Q2->Q3->Q4: Quarterly decay -(3 | 5 | 8 | 10)% based on ending tier, then unused QK bonus
   * Q4->Surplus: No weekly decay; Q4 unused QK bonus applies
   * Season->Season: Only Seasonal soft reset (no weekly decay):
-      Pro -> 70% (Soldier mid), Soldier -> 45% (Reckless mid), Reckless -> 15% (Rogue mid), Rogue -> -7%
+      Pro -> 70% (Hardened mid), Hardened -> 45% (Violent mid), Violent -> 15% (Psycho mid), Psycho -> -7%
 """
 import re
 import uuid
@@ -48,79 +48,79 @@ logger = logging.getLogger(__name__)
 # Tier-scaled percentages (fraction of scale_max)
 # Gains diminish as you climb; penalties & decay escalate as you climb.
 MUST_DONE_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0100,
-    "Reckless": 0.0080,
-    "Soldier": 0.0060,
+    "Psycho": 0.0100,
+    "Violent": 0.0080,
+    "Hardened": 0.0060,
     "Professional": 0.0040,
 }
 MUST_MISS_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0060,
-    "Reckless": 0.0120,
-    "Soldier": 0.0200,
+    "Psycho": 0.0060,
+    "Violent": 0.0120,
+    "Hardened": 0.0200,
     "Professional": 0.0300,
 }
 SHOULD_DONE_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0150,
-    "Reckless": 0.0115,
-    "Soldier": 0.0085,
+    "Psycho": 0.0150,
+    "Violent": 0.0115,
+    "Hardened": 0.0085,
     "Professional": 0.0060,
 }
 SHOULD_MISS_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0030,
-    "Reckless": 0.0060,
-    "Soldier": 0.0100,
+    "Psycho": 0.0030,
+    "Violent": 0.0060,
+    "Hardened": 0.0100,
     "Professional": 0.0150,
 }
 
 ROUTINE_ALL_DONE_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0050,
-    "Reckless": 0.0035,
-    "Soldier": 0.0025,
+    "Psycho": 0.0050,
+    "Violent": 0.0035,
+    "Hardened": 0.0025,
     "Professional": 0.0020,
 }
 
 ROUTINE_MISS_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0050,
-    "Reckless": 0.0100,
-    "Soldier": 0.0150,
+    "Psycho": 0.0050,
+    "Violent": 0.0100,
+    "Hardened": 0.0150,
     "Professional": 0.0250,
 }
 
 NO_LOGIN_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.0150,
-    "Reckless": 0.0300,
-    "Soldier": 0.0400,
+    "Psycho": 0.0150,
+    "Violent": 0.0300,
+    "Hardened": 0.0400,
     "Professional": 0.0600,
 }
 
 QUARTERLY_DECAY_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.030,
-    "Reckless": 0.050,
-    "Soldier": 0.080,
+    "Psycho": 0.030,
+    "Violent": 0.050,
+    "Hardened": 0.080,
     "Professional": 0.100,
 }
 
 QK_ZERO_VIOLATION_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.020,
-    "Reckless": 0.040,
-    "Soldier": 0.060,
+    "Psycho": 0.020,
+    "Violent": 0.040,
+    "Hardened": 0.060,
     "Professional": 0.100,
 }
 
 # Unused Quarter Key rewards scale higher at lower tiers to aid recovery.
 QK_UNUSED_BONUS_FRAC: Dict[TierName, float] = {
-    "Rogue": 0.035,
-    "Reckless": 0.030,
-    "Soldier": 0.025,
+    "Psycho": 0.035,
+    "Violent": 0.030,
+    "Hardened": 0.025,
     "Professional": 0.020,
 }
 
 SEASONAL_RESET_TARGET_FRAC: Dict[TierName, float] = {
-    "Professional": 0.70,  # Middle of Soldier (60-80)
-    "Soldier": 0.45,       # Middle of Reckless (30-60)
-    "Reckless": 0.15,      # Middle of Rogue (0-30)
+    "Professional": 0.70,  # Middle of Hardened (60-80)
+    "Hardened": 0.45,      # Middle of Violent (30-60)
+    "Violent": 0.15,       # Middle of Psycho (0-30)
 }
-ROGUE_SEASONAL_DECAY_FRAC = 0.070
+PSYCHO_SEASONAL_DECAY_FRAC = 0.070
 
 PERIOD_CLOSE_EVENT_TYPES = {"quarterly_decay", "seasonal_reset", "qk_bonus"}
 
@@ -193,10 +193,10 @@ def get_tier_for_rating(rating: float, scale_max: float = 100.0) -> TierName:
     if pct >= 80.0:
         return "Professional"
     if pct >= 60.0:
-        return "Soldier"
+        return "Hardened"
     if pct >= 30.0:
-        return "Reckless"
-    return "Rogue"
+        return "Violent"
+    return "Psycho"
 
 
 def get_task_scheduled_dates(task: TaskModel) -> List[date]:
@@ -1076,15 +1076,15 @@ class RatingService:
         """Apply Seasonal Soft Reset at month end (no weekly decay on this transition)."""
         target_str = cal.format_date(target_d)
         cur_tier = get_tier_for_rating(season_end_rating, scale_max)
-        if cur_tier == "Rogue":
-            decay_amt = round(ROGUE_SEASONAL_DECAY_FRAC * scale_max, 2)
+        if cur_tier == "Psycho":
+            decay_amt = round(PSYCHO_SEASONAL_DECAY_FRAC * scale_max, 2)
             await self._apply_delta(
                 date_str=target_str,
                 period_id=period_id,
                 season_id=season_id,
                 event_type="seasonal_reset",
                 raw_delta=-decay_amt,
-                description=f"Season {season_id} reset (Rogue: -7%)",
+                description=f"Season {season_id} reset (Psycho: -7%)",
                 source_id=season_id,
                 is_overnight=True,
             )
@@ -1118,9 +1118,9 @@ class RatingService:
             "tier_color": TIER_COLORS[profile.current_tier],
             "tier_colors": TIER_COLORS,
             "bands": {
-                "Rogue": {"min": 0, "max": 29},
-                "Reckless": {"min": 30, "max": 59},
-                "Soldier": {"min": 60, "max": 79},
+                "Psycho": {"min": 0, "max": 29},
+                "Violent": {"min": 30, "max": 59},
+                "Hardened": {"min": 60, "max": 79},
                 "Professional": {"min": 80, "max": 100},
             },
             "today_app_open": today_open_data,

@@ -2,7 +2,7 @@ export type KanbanStatus = "Not started" | "In progress" | "Done";
 export type TaskCategory = "ROUTINE" | "MUST" | "SHOULD";
 export type TaskTier = "Must Do" | "Should Do" | "Routine";
 export type PeriodType = "Q1" | "Q2" | "Q3" | "Q4" | "SURPLUS";
-export type TierName = "Professional" | "Soldier" | "Reckless" | "Rogue";
+export type TierName = "Professional" | "Hardened" | "Violent" | "Psycho";
 
 export interface Subtask {
   subtask_id: string;

@@ -73,6 +73,8 @@ import com.cherry.app.data.local.SubtaskItem
 import com.cherry.app.data.local.TaskEntity
 import com.cherry.app.domain.CherryCalendar
 import com.cherry.app.domain.LocalRatingEngine
+import com.cherry.app.domain.RatingConstants
+import com.cherry.app.domain.Tier
 import com.cherry.app.reminders.ReminderParser
 import com.cherry.app.reminders.ReminderScheduler
 import com.cherry.app.reminders.TaskAlarmStore
@@ -486,6 +488,7 @@ fun JpViolationModal(
     jpUsed: Double,
     jpLimit: Double,
     keysRemaining: Int,
+    currentTier: Tier = Tier.HARDENED,
     rules: List<RuleEntity>,
     onDismiss: () -> Unit,
     onLogJp: (food: String, base: Double, extra: Double, servings: Double, notes: String) -> Unit,
@@ -501,10 +504,15 @@ fun JpViolationModal(
     var servingsStr by remember { mutableStateOf("1") }
     var jpNotes by remember { mutableStateOf("") }
 
-    var selectedRule by remember(rules) { mutableStateOf(rules.firstOrNull()) }
+    var selectedRuleId by remember { mutableStateOf<String?>(rules.firstOrNull()?.ruleId) }
+    val selectedRule = remember(rules, selectedRuleId) {
+        rules.firstOrNull { it.ruleId == selectedRuleId } ?: rules.firstOrNull()
+    }
     var violNotes by remember { mutableStateOf("") }
     var showInlineRule by remember { mutableStateOf(false) }
     var newRuleName by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+    val zeroQkPenaltyPct = remember(currentTier) { RatingConstants.zeroQkPenaltyPercent(currentTier) }
 
     val base = baseStr.toDoubleOrNull()
     val extra = extraStr.toDoubleOrNull() ?: 0.0
@@ -536,13 +544,13 @@ fun JpViolationModal(
             text = if (tab == "Junk Points") {
                 "${LocalRatingEngine.stripTrailingZeros(jpUsed)} / ${LocalRatingEngine.stripTrailingZeros(jpLimit)} JP used"
             } else {
-                "$keysRemaining Quarter keys remaining"
+                "$keysRemaining ${if (keysRemaining == 1) "key" else "keys"} remaining"
             },
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = if (tab == "Junk Points") p.telemetryJp else p.telemetryKeys,
+            color = if (tab == "Junk Points") p.telemetryJp else if (keysRemaining > 0) p.telemetryKeys else p.telemetryViolations,
         )
 
         Spacer(Modifier.height(12.dp))
@@ -613,8 +621,9 @@ fun JpViolationModal(
                     modifier = Modifier
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (canLogJp) p.accent else p.iconButtonBg)
-                        .clickable(enabled = canLogJp) {
+                        .background(if (canLogJp && !isSubmitting) p.accent else p.iconButtonBg)
+                        .clickable(enabled = canLogJp && !isSubmitting) {
+                            isSubmitting = true
                             onLogJp(food.trim(), safeBase, extra, safeServings, jpNotes.trim())
                             onDismiss()
                         }
@@ -639,7 +648,7 @@ fun JpViolationModal(
                     selectedLabel = selectedRule?.name.orEmpty(),
                     items = rules,
                     itemLabel = { it.name },
-                    onSelect = { selectedRule = it },
+                    onSelect = { selectedRuleId = it.ruleId },
                     modifier = Modifier.weight(1f),
                 )
                 Box(
@@ -697,9 +706,18 @@ fun JpViolationModal(
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val canRecord = selectedRule != null
+                Text(
+                    text = if (keysRemaining <= 0) "0 keys left · -$zeroQkPenaltyPct% rating" else "",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = p.telemetryViolations,
+                )
+                val canRecord = selectedRule != null && !isSubmitting
                 Box(
                     modifier = Modifier
                         .heightIn(min = 40.dp)
@@ -707,6 +725,7 @@ fun JpViolationModal(
                         .background(if (canRecord) p.accent else p.iconButtonBg)
                         .clickable(enabled = canRecord) {
                             val r = selectedRule ?: return@clickable
+                            isSubmitting = true
                             onLogViolation(r.ruleId, r.name, violNotes.trim())
                             onDismiss()
                         }

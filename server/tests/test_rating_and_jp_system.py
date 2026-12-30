@@ -6,13 +6,13 @@ Comprehensive tests for Task 1:
 - No-Login penalty & app_open tracking
 - Per-Quarter/Surplus JP formula (Base + Modifiers) * Servings & QK Shield (max 5)
 - Settings next-period-only propagation & manual rules CRUD
-- Quarter Decay, QK Bonus, Surplus No-Decay, Seasonal Soft Reset & Rogue -7%
+- Quarter Decay, QK Bonus, Surplus No-Decay, Seasonal Soft Reset & Psycho -7%
 - Day-1 Routine Carry-Over & Period Summary/Notes
 - Morning settlement acknowledgement
 """
 import pytest
 import httpx
-from datetime import date
+from datetime import date, datetime
 from app.main import app
 from app.core import calendar as cal
 from app.services.calendar_service import calendar_service
@@ -28,7 +28,7 @@ async def test_rating_task_gains_must_first_and_anticheat(monkeypatch):
     await calendar_service.ensure_day_exists(date(2026, 12, 24))
     profile = await rating_service.get_or_init_profile(epoch_date="2026-12-24")
     assert profile.current_rating == 60.0
-    assert profile.current_tier == "Soldier"
+    assert profile.current_tier == "Hardened"
 
     must_t = await task_service.create_task(
         period_id="2026-12-Q4",
@@ -62,13 +62,13 @@ async def test_rating_task_gains_must_first_and_anticheat(monkeypatch):
         r_locked = await client.put(f"/api/tasks/{should_t.task_id}/status", json={"status": "Done"})
         assert r_locked.status_code == 400
 
-        # 3. Complete Must Do (+0.60 at Soldier -> 60.6)
+        # 3. Complete Must Do (+0.60 at Hardened -> 60.6)
         r_must = await client.put(f"/api/tasks/{must_t.task_id}/status", json={"status": "Done"})
         assert r_must.status_code == 200
         prof1 = await rating_service.get_or_init_profile()
         assert prof1.current_rating == 60.6
 
-        # 4. Now Should Do unlocks (+0.85 at Soldier -> 61.45)
+        # 4. Now Should Do unlocks (+0.85 at Hardened -> 61.45)
         r_should = await client.put(f"/api/tasks/{should_t.task_id}/status", json={"status": "Done"})
         assert r_should.status_code == 200
         prof2 = await rating_service.get_or_init_profile()
@@ -83,7 +83,7 @@ async def test_rating_task_gains_must_first_and_anticheat(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_routine_miss_never_miss_twice_and_no_login(monkeypatch):
-    # Epoch starts Nov 1 (Q1 starts 60.0 Soldier)
+    # Epoch starts Nov 1 (Q1 starts 60.0 Hardened)
     await rating_service.get_or_init_profile(epoch_date="2026-11-01")
     await calendar_service.ensure_season_exists(2026, 11)
 
@@ -95,20 +95,20 @@ async def test_routine_miss_never_miss_twice_and_no_login(monkeypatch):
         scheduled_days=[1, 2, 3, 4, 5, 6, 7],
     )
 
-    # Day 1 (Nov 1): app opened, 1 routine missed -> Soldier routine miss (-1.5) -> 58.5 (Reckless!)
+    # Day 1 (Nov 1): app opened, 1 routine missed -> Hardened routine miss (-1.5) -> 58.5 (Violent!)
     await rating_service.record_app_open("2026-11-01", "web")
     snap1 = await rating_service.settle_day(date(2026, 11, 1))
     assert snap1 is not None
     assert snap1.end_rating == 58.5
-    assert snap1.end_tier == "Reckless"
+    assert snap1.end_tier == "Violent"
     assert snap1.is_bad_day is True  # All 1 routine undone
 
-    # Day 2 (Nov 2): app opened, adjacent miss -> 2x Reckless penalty (2 * -1.0 = -2.0) -> 56.5
+    # Day 2 (Nov 2): app opened, adjacent miss -> 2x Violent penalty (2 * -1.0 = -2.0) -> 56.5
     await rating_service.record_app_open("2026-11-02", "android_pwa")
     snap2 = await rating_service.settle_day(date(2026, 11, 2))
     assert snap2.end_rating == 56.5
 
-    # Day 3 (Nov 3): NOT opened (-3.0 Reckless no-login) + 3rd consecutive routine miss returns to 1x (-1.0) = -4.0 -> 52.5
+    # Day 3 (Nov 3): NOT opened (-3.0 Violent no-login) + 3rd consecutive routine miss returns to 1x (-1.0) = -4.0 -> 52.5
     snap3 = await rating_service.settle_day(date(2026, 11, 3))
     assert snap3.app_opened is False
     assert snap3.end_rating == 52.5
@@ -172,8 +172,8 @@ async def test_jp_formula_per_quarter_and_qk_shield(monkeypatch):
     assert await accountability_service.get_quarter_keys_balance("2026-12-Q1") == 0
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
-    # Now QK == 0: violation at Soldier eats -6.0 -> 54.0 (Reckless);
-    # next JP overage entry at Reckless eats -4.0 -> 50.0
+    # Now QK == 0: violation at Hardened eats -6.0 -> 54.0 (Violent);
+    # next JP overage entry at Violent eats -4.0 -> 50.0
     await accountability_service.record_violation("no_games", "2026-12-06", "2026-12-Q1", "Played game 3")
     assert (await rating_service.get_or_init_profile()).current_rating == 54.0
 
@@ -220,7 +220,7 @@ async def test_quarter_decay_surplus_no_decay_and_seasonal_reset():
     # Wait: Nov 28 already settled in loop; check Nov 29..30 (Surplus)
     # Instead verify Surplus end -> Season end snapshot vs post-reset state:
     # Nov 29 & 30 (Surplus): both opened so Nov 30 ends in Professional (82.0 + 2.0 QK = 84.0)
-    # and seasonal soft reset drops Pro -> Soldier midpoint (70.0).
+    # and seasonal soft reset drops Pro -> Hardened midpoint (70.0).
     await rating_service.record_app_open("2026-11-29", "web")
     surplus_snap = await rating_service.settle_day(date(2026, 11, 29))
     assert surplus_snap.end_rating == 82.0
@@ -232,10 +232,10 @@ async def test_quarter_decay_surplus_no_decay_and_seasonal_reset():
     assert nov30_snap.end_rating == 84.0
     assert nov_season["end_rating"] == nov30_snap.end_rating
     assert nov_season["end_tier"] == "Professional"
-    # Profile after Nov 30 seasonal reset dropped 1 tier to Soldier midpoint = 70.0!
+    # Profile after Nov 30 seasonal reset dropped 1 tier to Hardened midpoint = 70.0!
     post_reset = await rating_service.get_or_init_profile()
     assert post_reset.current_rating == 70.0
-    assert post_reset.current_tier == "Soldier"
+    assert post_reset.current_tier == "Hardened"
 
     # Check morning settlement notification queue & ack
     morning = await rating_service.get_morning_settlement()
@@ -247,21 +247,21 @@ async def test_quarter_decay_surplus_no_decay_and_seasonal_reset():
 
 
 @pytest.mark.asyncio
-async def test_rogue_seasonal_decay_7_percent():
+async def test_psycho_seasonal_decay_7_percent():
     await rating_service.get_or_init_profile(epoch_date="2026-02-28")
     await rating_service.db.profile_state.update_one(
         {"profile_id": "default"},
-        {"$set": {"current_rating": 15.0, "current_tier": "Rogue", "current_percent": 15.0}},
+        {"$set": {"current_rating": 15.0, "current_tier": "Psycho", "current_percent": 15.0}},
     )
     await calendar_service.ensure_season_exists(2026, 2)  # 28-day Feb (no Surplus)
     await rating_service.record_app_open("2026-02-28", "web")
     snap = await rating_service.settle_day(date(2026, 2, 28))
-    # Feb 28 Q4 ends with 3 unused QKs at Rogue (3 * +3.5 = +10.5 -> 25.5, still Rogue, NO weekly decay at season end)
+    # Feb 28 Q4 ends with 3 unused QKs at Psycho (3 * +3.5 = +10.5 -> 25.5, still Psycho, NO weekly decay at season end)
     assert snap.end_rating == 25.5
-    # Seasonal reset for Rogue: constant -7% -> 25.5 - 7 = 18.5
+    # Seasonal reset for Psycho: constant -7% -> 25.5 - 7 = 18.5
     post_reset = await rating_service.get_or_init_profile()
     assert post_reset.current_rating == 18.5
-    assert post_reset.current_tier == "Rogue"
+    assert post_reset.current_tier == "Psycho"
 
 
 @pytest.mark.asyncio
@@ -281,7 +281,7 @@ async def test_routine_all_done_daily_bonus_and_revert(monkeypatch):
     await task_service.update_task_status(r1.task_id, "Done")
     assert (await rating_service.get_or_init_profile()).current_rating == 60.0
 
-    # 2 of 2 done -> +0.25% Soldier bonus (60.25)
+    # 2 of 2 done -> +0.25% Hardened bonus (60.25)
     await task_service.update_task_status(r2.task_id, "Done")
     assert (await rating_service.get_or_init_profile()).current_rating == 60.25
 
@@ -350,7 +350,7 @@ async def test_settings_rating_and_summary_http_endpoints(monkeypatch):
         assert r_open.status_code == 200
         r_prof = await client.get("/api/rating/profile")
         assert r_prof.status_code == 200
-        assert r_prof.json()["current_tier"] == "Soldier"
+        assert r_prof.json()["current_tier"] == "Hardened"
 
         # Settings validation (QK locked at 3 / 1) & JP limit update
         r_bad = await client.put("/api/settings", json={"quarter_initial_keys": 6})
@@ -476,15 +476,15 @@ async def test_global_notes_migration_picks_latest_and_scopes_insights_summary()
 async def test_strict_gains_losses_decay_order_tier_boundary():
     """
     Verify GAINS FIRST -> LOSSES AFTER -> DECAY AFTER when every phase crosses a tier boundary.
-    On 2026-11-07 (Q1 close), start at 60.0 (Soldier) with:
-      - 1 Routine scheduled & Done (+0.25 Soldier)
-      - 3 unused QKs (+7.5 Soldier)
-      - No app login (-4.0 Soldier)
-      - 1 expired Must Do task missed (-2.0 Soldier)
-      - Q1 quarterly decay (-8.0 Soldier)
-    Gains first:  60.0 + 0.25 (routine_all_done) = 60.25 -> + 7.5 (qk_bonus) = 67.75 (Soldier)
-    Losses after: 67.75 - 4.0 (no_login) = 63.75 -> - 2.0 (task_missed) = 61.75 (Soldier)
-    Decay after:  61.75 - 8.0 (quarterly_decay) = 53.75 (Reckless)
+    On 2026-11-07 (Q1 close), start at 60.0 (Hardened) with:
+      - 1 Routine scheduled & Done (+0.25 Hardened)
+      - 3 unused QKs (+7.5 Hardened)
+      - No app login (-4.0 Hardened)
+      - 1 expired Must Do task missed (-2.0 Hardened)
+      - Q1 quarterly decay (-8.0 Hardened)
+    Gains first:  60.0 + 0.25 (routine_all_done) = 60.25 -> + 7.5 (qk_bonus) = 67.75 (Hardened)
+    Losses after: 67.75 - 4.0 (no_login) = 63.75 -> - 2.0 (task_missed) = 61.75 (Hardened)
+    Decay after:  61.75 - 8.0 (quarterly_decay) = 53.75 (Violent)
     """
     await rating_service.get_or_init_profile(epoch_date="2026-11-07")
     await calendar_service.ensure_season_exists(2026, 11)
@@ -501,7 +501,7 @@ async def test_strict_gains_losses_decay_order_tier_boundary():
     await rating_service.db.rating_events.delete_many({"source_id": "routine_day:2026-11-07"})
     await rating_service.db.profile_state.update_one(
         {"profile_id": "default"},
-        {"$set": {"current_rating": 60.0, "current_tier": "Soldier", "current_percent": 60.0}},
+        {"$set": {"current_rating": 60.0, "current_tier": "Hardened", "current_percent": 60.0}},
     )
 
     await task_service.create_task(
@@ -515,7 +515,7 @@ async def test_strict_gains_losses_decay_order_tier_boundary():
     snap = await rating_service.settle_day(date(2026, 11, 7))
     assert snap is not None
     assert snap.end_rating == 53.75
-    assert snap.end_tier == "Reckless"
+    assert snap.end_tier == "Violent"
 
     events = await rating_service.db.rating_events.find(
         {"date_str": "2026-11-07"}
@@ -534,7 +534,7 @@ async def test_strict_gains_losses_decay_order_tier_boundary():
 async def test_delete_violation_restores_qk_and_rating_on_today(monkeypatch):
     monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 24))
     await calendar_service.ensure_season_exists(2026, 12)
-    await rating_service.get_or_init_profile(epoch_date="2026-12-24")  # 60.0 Soldier
+    await rating_service.get_or_init_profile(epoch_date="2026-12-24")  # 60.0 Hardened
 
     v1 = await accountability_service.record_violation("no_games", "2026-12-24", "2026-12-Q4", "1")
     v2 = await accountability_service.record_violation("no_games", "2026-12-24", "2026-12-Q4", "2")
@@ -573,7 +573,7 @@ async def test_rating_history_includes_avg_surplus_live_and_years(monkeypatch):
             "start_rating": end_r,
             "end_rating": end_r,
             "end_percent": end_r,
-            "end_tier": "Soldier",
+            "end_tier": "Hardened",
             "scale_max": 100.0,
             "app_opened": True,
             "is_bad_day": False,
@@ -581,7 +581,7 @@ async def test_rating_history_includes_avg_surplus_live_and_years(monkeypatch):
         })
     await rating_service.db.quarters.update_one(
         {"quarter_id": "2026-12-Q4"},
-        {"$set": {"end_rating": 74.0, "end_percent": 74.0, "end_tier": "Soldier"}},
+        {"$set": {"end_rating": 74.0, "end_percent": 74.0, "end_tier": "Hardened"}},
     )
     await rating_service.db.profile_state.update_one(
         {"profile_id": "default"},
@@ -605,8 +605,126 @@ async def test_rating_history_includes_avg_surplus_live_and_years(monkeypatch):
     s_map = {p["id"]: p for p in hist["seasons"]}
     assert "2026-12" in s_map
     assert s_map["2026-12"]["avg_rating"] == 72.0
-    assert s_map["2026-12"]["avg_tier"] == "Soldier"
+    assert s_map["2026-12"]["avg_tier"] == "Hardened"
     assert s_map["2026-12"]["days_count"] == 5
+
+
+@pytest.mark.asyncio
+async def test_surplus_violations_past_zero_qk_and_idempotent_retry_and_tier_migration(monkeypatch):
+    from app.core.database import db_manager
+
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 30))
+    await calendar_service.ensure_season_exists(2026, 12)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-30")  # 60.0 Hardened
+
+    # Verify legacy tier migration converts Soldier/Reckless/Rogue cleanly (including description text)
+    await rating_service.db.profile_state.update_one(
+        {"profile_id": "default"},
+        {"$set": {"current_tier": "Soldier", "peak_tier": "Reckless"}},
+    )
+    await rating_service.db.rating_events.insert_one({
+        "event_id": "legacy-ev-1",
+        "date_str": "2026-12-30",
+        "period_id": "2026-12-SURPLUS",
+        "season_id": "2026-12",
+        "event_type": "task_done",
+        "delta": 0.6,
+        "percent_delta": 0.6,
+        "rating_before": 60.0,
+        "rating_after": 60.6,
+        "tier_before": "Soldier",
+        "tier_after": "Rogue",
+        "description": "Legacy Soldier to Reckless to Rogue test",
+        "is_overnight_settlement": False,
+        "created_at": datetime(2026, 12, 30),
+    })
+    await db_manager._run_migrations(rating_service.db)
+    migrated_p = await rating_service.db.profile_state.find_one({"profile_id": "default"})
+    assert migrated_p["current_tier"] == "Hardened"
+    assert migrated_p["peak_tier"] == "Violent"
+    migrated_ev = await rating_service.db.rating_events.find_one({"event_id": "legacy-ev-1"})
+    assert migrated_ev["tier_before"] == "Hardened"
+    assert migrated_ev["tier_after"] == "Psycho"
+    assert migrated_ev["description"] == "Legacy Hardened to Violent to Psycho test"
+    await rating_service.db.rating_events.delete_one({"event_id": "legacy-ev-1"})
+
+    # Reset surplus doc to simulate missing jp_limit/initial_keys (legacy doc shape)
+    await rating_service.db.surplus_periods.update_one(
+        {"surplus_id": "2026-12-SURPLUS"},
+        {"$unset": {"jp_limit": "", "initial_keys": ""}, "$set": {"remaining_keys": 1, "total_violations": 0}},
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Violation 1: consumes the 1 Surplus key (0 rating loss)
+        r1 = await client.post("/api/accountability/violations", json={
+            "violation_id": "v-surp-1",
+            "rule_id": "r1",
+            "rule_name": "No Games",
+            "evidence": "1",
+            "date_str": "2026-12-30",
+            "period_id": "2026-12-SURPLUS",
+        })
+        assert r1.status_code == 200
+        assert r1.json()["qk_spent"] == 1
+
+        # Idempotent retry of v-surp-1 must NOT double-charge or error
+        r1_dup = await client.post("/api/accountability/violations", json={
+            "violation_id": "v-surp-1",
+            "rule_id": "r1",
+            "rule_name": "No Games",
+            "evidence": "1",
+            "date_str": "2026-12-30",
+            "period_id": "2026-12-SURPLUS",
+        })
+        assert r1_dup.status_code == 200
+        assert r1_dup.json()["violation_id"] == "v-surp-1"
+
+        # Violation 2 (0 keys remaining!): Hardened loses -6.0 -> 54.0 (Violent)
+        r2 = await client.post("/api/accountability/violations", json={
+            "violation_id": "v-surp-2",
+            "rule_id": "r1",
+            "rule_name": "No Games",
+            "evidence": "2",
+            "date_str": "2026-12-30",
+            "period_id": "2026-12-SURPLUS",
+        })
+        assert r2.status_code == 200
+        assert r2.json()["qk_spent"] == 0
+        assert r2.json()["rating_penalty"] == 6.0
+
+        # Violation 3 via /api/sync (0 keys remaining!): Violent loses -4.0 -> 50.0
+        r3 = await client.post("/api/sync", json={
+            "clientId": "android-test",
+            "ops": [{
+                "opId": "op-surp-v3",
+                "entity": "violation",
+                "recordId": "v-surp-3",
+                "action": "create",
+                "fields": {
+                    "rule_id": "r1",
+                    "rule_name": "No Games",
+                    "date_str": "2026-12-30",
+                    "period_id": "2026-12-SURPLUS",
+                    "evidence": "3",
+                    "source": "manual",
+                },
+                "editedAt": "2026-12-30T11:30:00Z",
+            }],
+            "includeSnapshot": True,
+        })
+        assert r3.status_code == 200
+        assert r3.json()["results"][0]["status"] == "applied"
+        assert len(r3.json()["snapshot"]["violations"]) == 3
+
+        # Reload check: all 3 violations persist, 0 keys left, rating = 50.0 Violent
+        acc = (await client.get("/api/accountability/period/2026-12-SURPLUS")).json()
+        assert acc["remaining_keys"] == 0
+        assert len(acc["violations"]) == 3
+        prof = (await client.get("/api/rating/profile")).json()
+        assert prof["current_rating"] == 50.0
+        assert prof["current_tier"] == "Violent"
+
 
 
 

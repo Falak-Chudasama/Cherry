@@ -656,8 +656,8 @@ fun QuarterScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = v.ruleName,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "${v.ruleName} · ${v.dateStr.takeLast(5)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = p.textSecondary,
                                     modifier = Modifier.weight(1f),
                                 )

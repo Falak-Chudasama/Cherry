@@ -4,7 +4,7 @@
  * accountability state, and profile on every page reload.
  */
 
-const PREFIX = 'cherry_cache_v1:';
+const PREFIX = 'cherry_cache_v2:';
 
 export function readCache<T>(key: string): T | null {
   try {

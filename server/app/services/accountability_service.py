@@ -73,6 +73,16 @@ class AccountabilityService:
         violation_id: Optional[str] = None,
         edited_at: Optional[datetime] = None,
     ) -> ViolationRecordModel:
+        from app.services.calendar_service import calendar_service
+        await calendar_service.ensure_period_exists(period_id)
+
+        if violation_id:
+            existing = await self.db.violations.find_one({"violation_id": violation_id})
+            if existing:
+                if existing.get("deleted_at") is not None:
+                    raise ValueError("Violation was deleted (delete-wins).")
+                return ViolationRecordModel(**existing)
+
         if not rule_name:
             rule_doc = await self.db.rules.find_one({"rule_id": rule_id, "deleted_at": None})
             rule_name = rule_doc["name"] if rule_doc else rule_id
@@ -80,7 +90,7 @@ class AccountabilityService:
         now = edited_at or datetime.utcnow()
         v_id = violation_id or str(uuid.uuid4())
 
-        # Consume 1 QK if available; otherwise deduct 5% of scale from rating
+        # Consume 1 QK if available; otherwise deduct tier-scaled % of scale from rating
         remaining_keys = await self.get_quarter_keys_balance(period_id)
         qk_spent = 0
         rating_penalty = 0.0
@@ -314,6 +324,9 @@ class AccountabilityService:
         If the entry pushes accumulated period JP over the limit (or occurs when already over),
         each such entry is logged as a Violation (consuming 1 QK or -5% rating if QK = 0).
         """
+        from app.services.calendar_service import calendar_service
+        await calendar_service.ensure_period_exists(period_id)
+
         computed_jp = self.compute_jp_value(jp_value, base_score, modifiers, servings)
         now = edited_at or datetime.utcnow()
 
@@ -521,6 +534,11 @@ class AccountabilityService:
         reason: str,
         violation_id: Optional[str] = None,
     ) -> QuarterKeyLedgerModel:
+        if violation_id:
+            existing_tx = await self.db.quarter_key_ledger.find_one({"violation_id": violation_id})
+            if existing_tx:
+                return QuarterKeyLedgerModel(**existing_tx)
+
         current_balance = await self.get_quarter_keys_balance(quarter_id)
         new_balance = max(0, current_balance - 1)
         delta = new_balance - current_balance

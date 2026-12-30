@@ -25,19 +25,19 @@ data class TierPageTint(
 
 fun tierPageTint(tier: Tier, isDark: Boolean): TierPageTint = if (isDark) {
     when (tier) {
-        Tier.ROGUE -> TierPageTint(
+        Tier.PSYCHO -> TierPageTint(
             pageBg = lerp(DarkCanvas, tier.darkColor, 0.08f),
             surface = lerp(DarkSurface, tier.darkColor, 0.10f),
             well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.055f),
             rim = tier.darkColor.copy(alpha = 0.18f),
         )
-        Tier.RECKLESS -> TierPageTint(
+        Tier.VIOLENT -> TierPageTint(
             pageBg = lerp(DarkCanvas, tier.darkColor, 0.06f),
             surface = lerp(DarkSurface, tier.darkColor, 0.085f),
             well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.045f),
             rim = tier.darkColor.copy(alpha = 0.18f),
         )
-        Tier.SOLDIER -> TierPageTint(
+        Tier.HARDENED -> TierPageTint(
             pageBg = lerp(DarkCanvas, tier.darkColor, 0.045f),
             surface = lerp(DarkSurface, tier.darkColor, 0.07f),
             well = lerp(DarkSurfaceSubtle, tier.darkColor, 0.035f),
@@ -52,19 +52,19 @@ fun tierPageTint(tier: Tier, isDark: Boolean): TierPageTint = if (isDark) {
     }
 } else {
     when (tier) {
-        Tier.ROGUE -> TierPageTint(
+        Tier.PSYCHO -> TierPageTint(
             pageBg = lerp(Color.White, tier.darkColor, 0.08f),
             surface = Color.White,
             well = lerp(LightSurfaceSubtle, tier.darkColor, 0.05f),
             rim = tier.darkColor.copy(alpha = 0.14f),
         )
-        Tier.RECKLESS -> TierPageTint(
+        Tier.VIOLENT -> TierPageTint(
             pageBg = lerp(Color.White, tier.darkColor, 0.055f),
             surface = Color.White,
             well = lerp(LightSurfaceSubtle, tier.darkColor, 0.04f),
             rim = tier.darkColor.copy(alpha = 0.14f),
         )
-        Tier.SOLDIER -> TierPageTint(
+        Tier.HARDENED -> TierPageTint(
             pageBg = lerp(Color.White, tier.darkColor, 0.07f),
             surface = Color.White,
             well = lerp(LightSurfaceSubtle, tier.darkColor, 0.05f),

@@ -19,7 +19,7 @@ data class HudFeedbackEvent(
     val displayTier: Tier,
     val delta: Double,
     val label: String? = null,
-    val becameRogueFromReckless: Boolean = false,
+    val becamePsychoFromViolent: Boolean = false,
 )
 
 /**
@@ -122,17 +122,17 @@ class LocalRatingEngine(private val db: CherryDatabase) {
 
         if (emitHud && !isOvernight && abs(actualDelta) > 0.001) {
             val isGain = actualDelta > 0
-            val becameRogue = !isGain && tierBefore == Tier.RECKLESS && tierAfter == Tier.ROGUE
+            val becamePsycho = !isGain && tierBefore == Tier.VIOLENT && tierAfter == Tier.PSYCHO
             val displayTier = if (isGain) {
                 Tier.PROFESSIONAL
-            } else if (becameRogue) {
-                Tier.ROGUE
+            } else if (becamePsycho) {
+                Tier.PSYCHO
             } else {
                 when (tierBefore) {
-                    Tier.PROFESSIONAL -> Tier.SOLDIER
-                    Tier.SOLDIER -> Tier.RECKLESS
-                    Tier.RECKLESS -> Tier.ROGUE
-                    Tier.ROGUE -> Tier.ROGUE
+                    Tier.PROFESSIONAL -> Tier.HARDENED
+                    Tier.HARDENED -> Tier.VIOLENT
+                    Tier.VIOLENT -> Tier.PSYCHO
+                    Tier.PSYCHO -> Tier.PSYCHO
                 }
             }
             _hudEvents.tryEmit(
@@ -140,8 +140,8 @@ class LocalRatingEngine(private val db: CherryDatabase) {
                     isGain = isGain,
                     displayTier = displayTier,
                     delta = actualDelta,
-                    label = if (becameRogue) "You are now Rogue — stay disciplined to climb back." else null,
-                    becameRogueFromReckless = becameRogue,
+                    label = if (becamePsycho) "You are now Psycho — stay disciplined to climb back." else null,
+                    becamePsychoFromViolent = becamePsycho,
                 )
             )
         }
@@ -484,15 +484,15 @@ class LocalRatingEngine(private val db: CherryDatabase) {
         )
 
         if (isPeriodEnd && isSeasonEnd) {
-            if (endTier == Tier.ROGUE) {
-                val loss = RatingConstants.round2(RatingConstants.ROGUE_SEASONAL_DECAY * scaleMax)
+            if (endTier == Tier.PSYCHO) {
+                val loss = RatingConstants.round2(RatingConstants.PSYCHO_SEASONAL_DECAY * scaleMax)
                 applyDelta(
                     dateStr = targetStr,
                     periodId = periodId,
                     seasonId = seasonId,
                     eventType = "seasonal_reset",
                     rawDelta = -loss,
-                    description = "Season $seasonId reset (Rogue: -7%)",
+                    description = "Season $seasonId reset (Psycho: -7%)",
                     sourceId = seasonId,
                     isOvernight = true,
                     emitHud = false,

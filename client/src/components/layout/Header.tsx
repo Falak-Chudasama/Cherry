@@ -9,22 +9,22 @@ import type { TierName } from '../../types';
 
 const TIER_COLORS: Record<TierName, string> = {
   Professional: '#FFE7AE',
-  Soldier: '#FFAF5D',
-  Reckless: '#A662D4',
-  Rogue: '#79788D',
+  Hardened: '#FFAF5D',
+  Violent: '#A662D4',
+  Psycho: '#79788D',
 };
 
 const PROFILE_HEADER_BG: Record<'light' | 'dark', Record<TierName, string>> = {
   light: {
-    Rogue: 'rgba(244, 244, 246, 0.94)',
-    Reckless: 'rgba(250, 246, 253, 0.94)',
-    Soldier: 'rgba(255, 249, 243, 0.94)',
+    Psycho: 'rgba(244, 244, 246, 0.94)',
+    Violent: 'rgba(250, 246, 253, 0.94)',
+    Hardened: 'rgba(255, 249, 243, 0.94)',
     Professional: 'rgba(255, 251, 242, 0.94)',
   },
   dark: {
-    Rogue: 'rgba(26, 26, 27, 0.94)',
-    Reckless: 'rgba(27, 23, 29, 0.94)',
-    Soldier: 'rgba(29, 25, 20, 0.94)',
+    Psycho: 'rgba(26, 26, 27, 0.94)',
+    Violent: 'rgba(27, 23, 29, 0.94)',
+    Hardened: 'rgba(29, 25, 20, 0.94)',
     Professional: 'rgba(28, 27, 23, 0.94)',
   },
 };
@@ -36,7 +36,7 @@ export function Header() {
   const { activePeriodType, openSettings, profileState } = useEcosystem();
 
   const activePath = normalizeNavPath(location.pathname);
-  const currentTier: TierName = profileState?.current_tier || 'Soldier';
+  const currentTier: TierName = profileState?.current_tier || 'Hardened';
   const tierColor = TIER_COLORS[currentTier];
   const isProfile = activePath === '/profile';
 
