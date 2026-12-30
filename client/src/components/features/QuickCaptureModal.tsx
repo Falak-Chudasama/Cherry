@@ -4,6 +4,7 @@ import { useEcosystem, type QuickCaptureTab } from '../../context/EcosystemConte
 import { useToast } from '../ui/ToastProvider';
 import { CustomSelect } from '../ui/CustomSelect';
 import { api } from '../../lib/api';
+import { normalizeTier } from '../../lib/tier';
 import { playEnter, playBack, playFailed, playScroll } from '../../lib/sound';
 import { Rule } from '../../types';
 
@@ -91,12 +92,13 @@ export const QuickCaptureModal: React.FC = () => {
   if (!shouldRender) return null;
 
   const remainingKeys = periodAccountability?.remaining_keys ?? 3;
+  const currentTier = normalizeTier(profileState?.current_tier);
   const zeroQkPenaltyPct =
-    profileState?.current_tier === 'Professional'
+    currentTier === 'Professional'
       ? 10
-      : profileState?.current_tier === 'Hardened'
+      : currentTier === 'Hardened'
       ? 6
-      : profileState?.current_tier === 'Violent'
+      : currentTier === 'Violent'
       ? 4
       : 2;
 

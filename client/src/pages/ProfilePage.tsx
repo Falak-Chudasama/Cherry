@@ -14,6 +14,7 @@ import { readCache, writeCache, cacheKeys } from '../lib/cache';
 import { useEcosystem } from '../context/EcosystemContext';
 import { useTheme } from '../components/ui/ThemeProvider';
 import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
+import { normalizeTier } from '../lib/tier';
 import { playScroll } from '../lib/sound';
 import { RatingEvent, TierName } from '../types';
 
@@ -214,13 +215,13 @@ export const ProfilePage: React.FC = () => {
   }, [heatmapYear, workspaceRevision, activeQuarterId, maxYear]);
 
   const profile = profileState;
-  const activeTier: TierName = profile?.current_tier || 'Hardened';
+  const activeTier: TierName = normalizeTier(profile?.current_tier);
   const tierColor = TIER_COLORS[activeTier];
   const tint = TIER_PAGE_TINT[isDark ? 'dark' : 'light'][activeTier];
   const currentPercent = profile?.current_percent ?? 60;
   const currentRating = profile?.current_rating ?? 60;
   const scaleMax = profile?.scale_max ?? 100;
-  const peakTier: TierName = profile?.peak_tier || activeTier;
+  const peakTier: TierName = normalizeTier(profile?.peak_tier, activeTier);
   const peakPercent = profile?.peak_percent ?? currentPercent;
 
   const panelStyle: React.CSSProperties = {
@@ -248,12 +249,14 @@ export const ProfilePage: React.FC = () => {
     const normalized = raw.map((pt) => {
       const y = pt.year ?? parseInt((pt.id || '').slice(0, 4), 10);
       const avgPct = pt.avg_percent ?? pt.end_percent;
-      const avgTier: TierName = pt.avg_tier ?? pt.end_tier;
+      const endTier: TierName = normalizeTier(pt.end_tier, activeTier);
+      const avgTier: TierName = normalizeTier(pt.avg_tier, endTier);
       return {
         ...pt,
         year: Number.isNaN(y) ? currentYear : y,
         avg_percent: avgPct,
         avg_tier: avgTier,
+        end_tier: endTier,
       };
     });
     const filtered = graphAllTime ? normalized : normalized.filter((pt) => pt.year === graphYear);

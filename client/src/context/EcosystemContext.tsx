@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { getCurrentLocalPeriodInfo } from '../lib/calendar';
 import { readCache, writeCache, hasCacheKey, cacheKeys } from '../lib/cache';
 import { playNotification, playFailed, playTemperamentSound, type TemperamentSoundKind } from '../lib/sound';
+import { normalizeTier } from '../lib/tier';
 import {
   PeriodType,
   FocusState,
@@ -140,7 +141,14 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const bootPeriodTasks = readCache<Task[]>(cacheKeys.periodTasks(bootPeriodId));
   const bootPeriods = readCache<string[]>(cacheKeys.availablePeriods);
   const bootSettings = readCache<AppSettings>(cacheKeys.settings);
-  const bootProfile = readCache<ProfileState>(cacheKeys.profile);
+  const rawBootProfile = readCache<ProfileState>(cacheKeys.profile);
+  const bootProfile: ProfileState | null = rawBootProfile
+    ? {
+        ...rawBootProfile,
+        current_tier: normalizeTier(rawBootProfile.current_tier),
+        peak_tier: normalizeTier(rawBootProfile.peak_tier, normalizeTier(rawBootProfile.current_tier)),
+      }
+    : null;
 
   const [todayStr, setTodayStr] = useState<string>(bootToday);
   const [activeQuarterId, setActiveQuarterId] = useState<string>(bootPeriodId);
@@ -433,8 +441,8 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
           if (ackedMorningKeyRef.current !== morningKey) {
             ackedMorningKeyRef.current = morningKey;
             setMorningPopup(morning);
-            const mBefore = morning.tier_before || 'Hardened';
-            const mAfter = morning.tier_after || 'Hardened';
+            const mBefore = normalizeTier(morning.tier_before);
+            const mAfter = normalizeTier(morning.tier_after, mBefore);
             if (morning.gain_total > 0) {
               enqueueHudItem({
                 kind: 'gain',
@@ -474,7 +482,13 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         }
 
         if (profRes.status === 'fulfilled') {
-          const prof = profRes.value;
+          const rawProf = profRes.value;
+          const normCurrent = normalizeTier(rawProf.current_tier);
+          const prof: ProfileState = {
+            ...rawProf,
+            current_tier: normCurrent,
+            peak_tier: normalizeTier(rawProf.peak_tier, normCurrent),
+          };
           setProfileState(prof);
           writeCache(cacheKeys.profile, prof);
 

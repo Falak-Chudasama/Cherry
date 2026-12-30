@@ -2,6 +2,7 @@ import React from 'react';
 import { X, TrendingUp, TrendingDown } from 'lucide-react';
 import { useEcosystem } from '../../context/EcosystemContext';
 import { useTheme } from '../ui/ThemeProvider';
+import { normalizeTier } from '../../lib/tier';
 import { TierName } from '../../types';
 
 const TIER_COLORS: Record<TierName, string> = {
@@ -41,14 +42,17 @@ export const TemperamentHud: React.FC = () => {
   const { hudActiveItem, morningPopup, dismissMorningPopup } = useEcosystem();
   const { isDark } = useTheme();
 
-  const gifLower = hudActiveItem ? hudActiveItem.gifTier.toLowerCase() : 'professional';
+  const gifTier = hudActiveItem ? normalizeTier(hudActiveItem.gifTier) : 'Professional';
+  const tierBefore = hudActiveItem ? normalizeTier(hudActiveItem.tierBefore) : 'Hardened';
+  const tierAfter = hudActiveItem ? normalizeTier(hudActiveItem.tierAfter) : 'Hardened';
+  const gifLower = gifTier.toLowerCase();
   const imgSrc = hudActiveItem ? `/gifs/${gifLower}-gif.gif?run=${hudActiveItem.id}` : '';
 
   const deltaLabel = hudActiveItem ? formatDelta(hudActiveItem.delta) : '';
   const textColor = hudActiveItem
     ? isDark
-      ? TIER_COLORS[hudActiveItem.gifTier]
-      : TIER_TEXT_LIGHT[hudActiveItem.gifTier]
+      ? TIER_COLORS[gifTier]
+      : TIER_TEXT_LIGHT[gifTier]
     : '#FFE7AE';
   const haloColor = isDark ? 'rgba(20, 20, 19, 0.9)' : 'rgba(255, 255, 255, 0.95)';
 
@@ -121,7 +125,7 @@ export const TemperamentHud: React.FC = () => {
         <div
           className="box-panel fixed left-1/2 top-16 z-50 pointer-events-none select-none flex items-center gap-3 px-4 py-2.5 rounded-[20px] shadow-overlay max-w-[92vw]"
           style={{
-            borderColor: TIER_COLORS[hudActiveItem.tierAfter],
+            borderColor: TIER_COLORS[tierAfter],
             opacity: hudActiveItem.isVisible ? 1 : 0,
             transform: `translate3d(-50%, ${hudActiveItem.isVisible ? '0px' : '-10px'}, 0)`,
             transition: hudActiveItem.isVisible
@@ -133,8 +137,8 @@ export const TemperamentHud: React.FC = () => {
           aria-live="assertive"
         >
           <img
-            src={`/gifs/${hudActiveItem.tierAfter.toLowerCase()}-gif.gif?banner=${hudActiveItem.id}`}
-            alt={hudActiveItem.tierAfter}
+            src={`/gifs/${tierAfter.toLowerCase()}-gif.gif?banner=${hudActiveItem.id}`}
+            alt={tierAfter}
             className="h-7 w-7 object-contain shrink-0"
           />
           <div className="min-w-0 leading-snug">
@@ -142,14 +146,14 @@ export const TemperamentHud: React.FC = () => {
               className="text-[11px] font-semibold"
               style={{
                 color: isDark
-                  ? TIER_COLORS[hudActiveItem.tierAfter]
-                  : TIER_TEXT_LIGHT[hudActiveItem.tierAfter],
+                  ? TIER_COLORS[tierAfter]
+                  : TIER_TEXT_LIGHT[tierAfter],
               }}
             >
-              {hudActiveItem.tierBefore} → {hudActiveItem.tierAfter}
+              {tierBefore} → {tierAfter}
             </div>
             <div className="text-xs font-medium text-stone-800 dark:text-stone-100">
-              {getTierTransitionCopy(hudActiveItem.tierAfter, hudActiveItem.isPromotion)}
+              {getTierTransitionCopy(tierAfter, hudActiveItem.isPromotion)}
             </div>
           </div>
         </div>
@@ -181,7 +185,7 @@ export const TemperamentHud: React.FC = () => {
 
           <img
             src={imgSrc}
-            alt={`${hudActiveItem.gifTier} temperament`}
+            alt={`${gifTier} temperament`}
             className="h-[30px] w-[30px] sm:h-[34px] sm:w-[34px] object-contain"
           />
         </div>

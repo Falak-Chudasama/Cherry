@@ -9,6 +9,7 @@ import { TaskDrawer } from './components/features/TaskDrawer';
 import { QuickCaptureModal } from './components/features/QuickCaptureModal';
 import { SettingsModal } from './components/features/SettingsModal';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
+import { normalizeTier } from './lib/tier';
 import type { TierName } from './types';
 
 import { DayPage } from './pages/DayPage';
@@ -46,7 +47,7 @@ function MainAppLayout() {
   const { isDark } = useTheme();
   const { profileState } = useEcosystem();
   const isProfile = location.pathname === '/profile';
-  const activeTier: TierName = profileState?.current_tier || 'Hardened';
+  const activeTier: TierName = normalizeTier(profileState?.current_tier);
   const profileBg = isProfile ? PROFILE_PAGE_BG[isDark ? 'dark' : 'light'][activeTier] : undefined;
 
   return (

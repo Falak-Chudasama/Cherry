@@ -7,27 +7,26 @@
   **The sovereign, offline-first personal operating system and deep-work accountability engine.**
 
   Orchestrate fixed 7-day quarter sprints, govern habits with auditable key ledgers,  
-  recover deterministically from power-downs, and execute with a grammar-constrained local AI co-pilot.  
-  100% offline. Zero cloud lock-in. Zero telemetry. Uncompromising focus.
+  sync cleanly across Web and native Android over Tailscale, and execute with deterministic scoring.  
+  100% offline-first. Zero cloud lock-in. Zero telemetry. Uncompromising focus.
 
   <p align="center">
     <a href="#why-cherry"><img src="https://img.shields.io/badge/Local--First-100%25%20Offline-22c55e?style=for-the-badge&logo=shield" alt="Local-First 100% Offline" /></a>
     <a href="#architecture-and-systems-engineering"><img src="https://img.shields.io/badge/FastAPI-Python%203.10%2B-009688?style=for-the-badge&logo=fastapi" alt="FastAPI Backend" /></a>
     <a href="#architecture-and-systems-engineering"><img src="https://img.shields.io/badge/React%2018-Vite%20%2B%20TypeScript-61dafb?style=for-the-badge&logo=react" alt="React 18 Frontend" /></a>
+    <a href="#architecture-and-systems-engineering"><img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-7F52FF?style=for-the-badge&logo=kotlin" alt="Android Kotlin Compose" /></a>
     <a href="#architecture-and-systems-engineering"><img src="https://img.shields.io/badge/MongoDB-Motor%20Async-47A248?style=for-the-badge&logo=mongodb" alt="MongoDB Async" /></a>
-    <a href="#architecture-and-systems-engineering"><img src="https://img.shields.io/badge/Tailwind-CSS-38bdf8?style=for-the-badge&logo=tailwindcss" alt="Tailwind CSS" /></a>
     <a href="#license"><img src="https://img.shields.io/badge/License-MIT-amber.svg?style=for-the-badge" alt="License MIT" /></a>
   </p>
 
   <p align="center">
-    <a href="#why-cherry">Why Cherry</a> •
-    <a href="#workspaces-and-interface-tour">Workspaces</a> •
-    <a href="#temporal-and-governance-matrix">Temporal Matrix</a> •
+    <a href="#complete-numbers-reference">All Numbers</a> •
+    <a href="#workspaces">Workspaces</a> •
     <a href="#architecture-and-systems-engineering">Architecture</a> •
-    <a href="#hardened-engineering-guardrails">Guardrails</a> •
     <a href="#getting-started">Getting Started</a> •
     <a href="#configuration-reference">Configuration</a> •
-    <a href="#verification-and-testing">Verification</a>
+    <a href="#verification-and-testing">Verification</a> •
+    <a href="#todo">TODO</a>
   </p>
 
 </div>
@@ -36,293 +35,254 @@
 
 ## Why Cherry?
 
-Traditional task managers and productivity platforms suffer from recurring systemic flaws:
-- **Fragile Cloud SaaS & Surveillance:** Personal journals, habits, and schedules are uploaded to commercial servers, monetized, and gated behind subscription paywalls.
-- **Unchecked Postponement & Cognitive Drift:** Standard task lists allow frictionless, infinite deferrals without boundaries, compounding cognitive load.
-- **Lack of True Accountability:** Commitments carry no consequences; skipped habits and broken goals are rolled over silently, eroding discipline.
-- **Unconstrained AI Hallucinations:** Generic LLM integrations mutate database state unpredictably, delete entries without verification, or hallucinate task completions.
-- **Crash-Vulnerable State & Timers:** Sudden laptop shutdowns or power cuts terminate active focus blocks and desynchronize sprint timelines.
-
-**Cherry solves these challenges at the architectural level:**
-- **100% Sovereign & Local-First:** Binds strictly to `127.0.0.7` with a local asynchronous MongoDB instance. Zero remote telemetry, zero analytics tracking, and zero cloud dependencies.
-- **The Quarter System Temporal Architecture:** Enforces rigid time boundaries: Verse (Year) &rarr; Season (Month) &rarr; Quarter (fixed 7-day sprints: Q1–Q4 + Surplus) &rarr; Day. Every sprint features fixed bookends, a 22:00 check-in, and a hard 23:00 daily closure.
-- **Auditable Governance & Quarter Keys:** Sprints are endowed with initial Quarter Keys (default: 3). Violations are logged with immutable evidence in an audit ledger. A strict invariant ensures Junk Point (JP) overages record infractions without automated key-slashing.
-- **Durable Downtime Catch-Up:** Survives sudden reboots and extended system downtime. The background reconciliation state machine catches up missed periods chronologically without ever fabricating historical user actions.
-- **Grammar-Constrained AI with Two-Phase Commits:** Integrates local LLMs (Lemon) through deterministic live reality snapshots, strict Pydantic grammars, and a staged approval gate (dry-run proposal &rarr; explicit user execution).
-- **Fruit Family Design System:** Crafted with signature tokens (`#FAF6F6` warm paper, `#141212` charcoal, `#FF5252` cherry flesh, `#4CAF50` leaf green), ambient glass refraction, synthesized Web Audio cues, and full keyboard ergonomics (`1-4`, `Ctrl+K`, `n`, `t`, `m`, `?`).
+- **100% Sovereign & Local-First:** Binds strictly to `127.0.0.7:10000` with local asynchronous MongoDB (`mongodb://127.0.0.1:10000/cherry`). Zero cloud lock-in and zero telemetry.
+- **Fixed Quarter System Cadence:** Verse (Year) → Season (Month) → Quarter (`Q1–Q4`, fixed 7-day sprints) + Surplus Period (Days `29–end`) → Day.
+- **Tier-Scaled Accountability & Deterministic Rating:** Strict calculation order (**Gains First → Losses After → Decay After**) enforced identically on Server and Android. Gains shrink as you climb; penalties and decay escalate.
+- **Dual-Client Offline Sync:** Native Kotlin Jetpack Compose Android app (`android-client/`) backed by Room + atomic outbox transactions, synced idempotently over Tailscale via `POST /api/sync`.
+- **Multi-Client Presence & Once-Only Overnight Updates:** Tracks Web and Android logins independently (`client_presence`) and deduplicates overnight summaries across devices via `settlement_ack`.
 
 ---
 
-## Workspaces and Interface Tour
+## Complete Numbers Reference
 
-### 1. Day Command Center (`/` or `/day`)
-> The daily operational hub with live countdown telemetry, execution Kanban, and deep-work orchestration.
+All rating percentages are **always `%` of `scale_max` (`100.0`)** — never `%` of current rating.  
+Every live replay and overnight settlement strictly follows **Phase 1: Gains → Phase 2: Losses → Phase 3: Decay**.
 
-- **23:00 Daily Closure Countdown:** High-visibility temporal anchor showing exact hours and minutes remaining until the 23:00 day boundary.
-- **Strict 3-Status Kanban:** Eliminates status ambiguity with explicit states: `Not started` • `In progress` • `Done`.
-- **Tri-Tier Task Organization:** Segregates commitments into **Must Do** (non-negotiable core commitments), **Should Do** (secondary strategic items), and **Routines** (habit loops).
-- **Subtask Execution Matrix:** Visual progress bars, day-level scheduling (`start_day` through `end_day`), and instant item toggling.
-- **Pomodoro Focus Studio:** 60-minute deep-work focus blocks and 10-minute rest intervals with synthesized audio sound effects.
-- **Diet & Junk Point Ledger:** Real-time tracking against the daily 50 JP cap, offering food-to-JP auto-mapping and real-time remaining budget calculations.
-- **Friction & Retrospective Log:** Capture daily resistance points and review bad-day indicators with objective criteria.
+### 1. Tier Bands & Colors
 
----
+| Tier | Range (`%` of `scale_max`) | Rank | Accent Color | Seasonal Reset Target (Month End) |
+| --- | :---: | :---: | :---: | --- |
+| **Professional** | `80% – 100%` | `3` | `#FFE7AE` | `→ 70.0%` *(Hardened midpoint)* |
+| **Hardened** *(start)* | `60% – 79%` | `2` | `#FFAF5D` | `→ 45.0%` *(Violent midpoint)* |
+| **Violent** | `30% – 59%` | `1` | `#A662D4` | `→ 15.0%` *(Psycho midpoint)* |
+| **Psycho** | `0% – 29%` | `0` | `#79788D` | **`-7.00%`** *(constant decay)* |
 
-### 2. Quarter Sprint Workbench (`/quarter`)
-> Fixed 7-day tactical execution sprints with auditable governance and milestone tracking.
-
-- **Fixed 7-Day Sprint Cadence:**
-  - **Q1:** Days 1–7
-  - **Q2:** Days 8–14
-  - **Q3:** Days 15–21
-  - **Q4:** Days 22–28
-  - **Surplus Period:** Days 29–end of month (buffer for retrospectives, rest, and cross-quarter calibration)
-- **Quarter Key Ledger:** Live visual balance of active keys with a cryptographically auditable transaction ledger recording deltas, reasons, and linked violation IDs.
-- **Goal & Plan Versioning:** Iterative planning workbench supporting multi-version draft refinement before committing to active execution.
-- **Sprint Health & Completion Rates:** Quantitative metrics tracking Must Do velocity, routine consistency, and confirmed period infractions.
+> **Tier-change alerts:** Every transition across all 6 adjacent pairs (`Psycho ↔ Violent ↔ Hardened ↔ Professional`) triggers a top floating in-app banner with the new tier's GIF, `From → To` label, tailored message, and temperament SFX on both Web and Android (including sync-driven shifts).
 
 ---
 
-### 3. Sovereign Notes Hub (`/notes`)
-> Distraction-free, markdown-driven personal knowledge base tied directly to sprint context.
+### 2. Full Rating Matrix (Every Gain, Loss, Bonus & Decay)
 
-- **GitHub Flavored Markdown:** Powered by `react-markdown`, `remark-gfm`, and `remark-breaks` for rich tables, code blocks, checklists, and formatted notes.
-- **Contextual Tagging & Search:** Link notes directly to active quarters, specific days, or long-term seasonal goals.
-- **Zero-Cloud Local Storage:** All notes are stored within the sovereign MongoDB instance, free from remote indexing and third-party scanning.
+| Event / Rule | Psycho (`0–29%`) | Violent (`30–59%`) | Hardened (`60–79%`) | Professional (`80–100%`) | When Applied / Rule |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **Must Do — Done** | `+1.00%` | `+0.80%` | `+0.60%` | `+0.40%` | Live on completion (Done-locked) |
+| **Must Do — Missed** | `-0.60%` | `-1.20%` | `-2.00%` | `-3.00%` | Overnight after final scheduled day |
+| **Should Do — Done** | `+1.50%` | `+1.15%` | `+0.85%` | `+0.60%` | Live (unlocks after today's Must Dos are Done) |
+| **Should Do — Missed** | `-0.30%` | `-0.60%` | `-1.00%` | `-1.50%` | Overnight after final scheduled day |
+| **Routine — All Done Bonus** | `+0.50%` | `+0.35%` | `+0.25%` | `+0.20%` | Once/day when **all** scheduled routines are Done |
+| **Routine — Missed (Day 1 / Day 3+)** | `-0.50%` | `-1.00%` | `-1.50%` | `-2.50%` | Per missed routine, overnight |
+| **Routine — Missed (Day 2 Streak, `2×`)** | `-1.00%` | `-2.00%` | `-3.00%` | `-5.00%` | Per missed routine (*Never Miss Twice*) |
+| **No Login (neither client opened)** | `-1.50%` | `-3.00%` | `-4.00%` | `-6.00%` | Overnight if neither Web nor Android opened |
+| **Violation / JP Overage (`remaining_keys > 0`)** | `0.00%` *(`-1` key)* | `0.00%` *(`-1` key)* | `0.00%` *(`-1` key)* | `0.00%` *(`-1` key)* | Consumes `1` key from active period |
+| **Violation / JP Overage (`remaining_keys = 0`)** | `-2.00%` | `-4.00%` | `-6.00%` | `-10.00%` | Live (or replayed in Losses phase) |
+| **Unused Key Bonus (per key)** | `+3.50%` | `+3.00%` | `+2.50%` | `+2.00%` | Period close, **Phase 1: Gains** |
+| **Max Unused Key Bonus (Quarter, `3` keys)** | `+10.50%` | `+9.00%` | `+7.50%` | `+6.00%` | If all `3` Quarter keys remain unused |
+| **Max Unused Key Bonus (Surplus, `1` key)** | `+3.50%` | `+3.00%` | `+2.50%` | `+2.00%` | If the `1` Surplus key remains unused |
+| **Quarterly Decay (`Q1→Q2`, `Q2→Q3`, `Q3→Q4`)** | `-3.00%` | `-5.00%` | `-8.00%` | `-10.00%` | Period close, **Phase 3: Decay** |
+| **Net Quarter Close (3 clean keys, same tier)** | **`+7.50%`** | **`+4.00%`** | **`-0.50%`** | **`-4.00%`** | `3 × key_bonus − quarterly_decay` |
+| **Net Quarter Close (0 keys left, same tier)** | **`-3.00%`** | **`-5.00%`** | **`-8.00%`** | **`-10.00%`** | Quarterly decay with zero key bonus |
+| **Surplus Decay (`Surplus → Next Season`)** | `0.00%` | `0.00%` | `0.00%` | `0.00%` | No weekly decay; only Seasonal soft reset |
+| **Seasonal Soft Reset (Month End)** | `-7.00%` | `→ 15.0%` | `→ 45.0%` | `→ 70.0%` | Runs **after** snapshotting closing score |
+
+> **Bad Day rule:** A day is flagged `is_bad_day = true` when all scheduled routines for that day are left undone (`0` extra rating penalty beyond the per-routine miss penalty above).
 
 ---
 
-### 4. Cherry AI Co-Pilot & Command Terminal (`/chat` & Drawer)
-> Grammar-constrained intelligence combining deterministic database queries with safe action staging.
+### 3. Temporal Hierarchy, Keys & Junk Points (JP)
 
-- **Live Reality Snapshot:** Every query is prepended with a deterministic, zero-LLM context snapshot (~200 tokens) detailing current time, sprint day, pending tasks, active routines, and remaining JP.
-- **Two-Phase Action Staging:** The assistant parses natural language requests (e.g., *"ate 2 falafel wraps for 25 jp"* or *"finished morning workout"*), calculates mutations, and presents an interactive action card. Zero database mutation occurs until the user approves.
-- **Deterministic Structured Reports:** On-demand generation of Day Snapshots, Quarter Reviews, Cross-Quarter Comparisons, and Surplus Audits.
-- **Server-Sent Events (SSE):** Real-time token streaming (`event: delta`), dynamic interactive UI cards (`event: card`), and completion signals (`event: done`).
+| Scope / Parameter | Quarter (`Q1–Q4`) | Surplus Period | Season | Verse |
+| --- | --- | --- | --- | --- |
+| **Calendar Boundaries** | Days `1–7`, `8–14`, `15–21`, `22–28` | Days `29–end` *(if month > 28 days)* | `1` calendar month | `1` calendar year (`12` Seasons) |
+| **Length** | Exactly `7` days | `1` to `3` days | `28–31` days | `365–366` days |
+| **Initial Keys** | **`3`** *(locked; max constant `5`)* | **`1`** *(fixed)* | — | — |
+| **Default JP Limit (per period)** | **`50.0` JP** *(configurable)* | **`20.0` JP** *(configurable)* | — | — |
+| **JP Formula** | `(base_score + modifiers) × servings` | `(base_score + modifiers) × servings` | — | — |
+| **JP Base Score Bounds** | `0 – 10` | `0 – 10` | — | — |
+| **JP Servings Bounds** | `> 0` | `> 0` | — | — |
+| **Over-Limit JP Behavior** | Each over-limit entry creates a `jp_overage` violation (`-1` key or `0-QK` penalty) | Same | — | — |
+| **Quarterly Decay** | On `Q1→Q2`, `Q2→Q3`, `Q3→Q4` *(skipped on `Q4→Surplus` & month end)* | **None** | — | — |
+| **Seasonal Soft Reset** | Only if month ends on Day `28` (non-leap Feb) | Always at month end *(after closing snapshot)* | Triggers at month end | — |
 
 ---
 
-## Temporal and Governance Matrix
+### 4. Exact Calculation Order (`settle_day` & `recompute_from_date`)
 
-Cherry organizes time into four immutable nested tiers, eliminating perpetual task rollover and forcing disciplined execution:
+| Phase | Step | Operation |
+| :---: | :---: | --- |
+| **1 — Gains** | `1` | Replay live task completions (`task_done`) at replay-time tier |
+| **1 — Gains** | `2` | Daily all-routines bonus (`routine_all_done`) if all scheduled routines are Done |
+| **1 — Gains** | `3` | Unused key bonus (`qk_bonus`) on period close if `remaining_keys > 0` |
+| **2 — Losses** | `4` | Replay live losses (`task_uncomplete`, `violation_no_qk`, `jp_overage_no_qk`) at replay-time tier |
+| **2 — Losses** | `5` | No-login penalty (`no_login`) if neither Web nor Android opened that day |
+| **2 — Losses** | `6` | Missed routines (`routine_missed`), applying `2×` on consecutive Day `2` miss streak |
+| **2 — Losses** | `7` | Expired Must Do / Should Do penalties (`task_missed`) when `last_scheduled_day <= target_day` |
+| **3 — Decay** | `8` | Quarterly decay (`quarterly_decay`) on `Q1–Q3` close *(never on `Q4→Surplus` or month end)* |
+| **Snapshot** | `9` | Save `DailyRatingSnapshot` + period/season closing score (`end_rating`, `end_percent`, `end_tier`) |
+| **Reset** | `10` | Apply Seasonal soft reset (`seasonal_reset`) on month-end closing day **after** snapshot |
 
-| Tier | Temporal Scope | Structure & Boundaries | Governance & Lifecycle Protocols |
-|---|---|---|---|
-| **Verse** | 1 Calendar Year | 12 Seasons (Jan–Dec) | Annual velocity evaluation, long-term strategic calibration, verse closure archiving. |
-| **Season** | 1 Calendar Month | 4 Quarters + Surplus Period | Monthly health aggregation, surplus period buffer, cross-quarter performance audit. |
-| **Quarter** | Exactly 7 Days | Q1 (1–7) • Q2 (8–14) • Q3 (15–21) • Q4 (22–28) | Endowed with 3 Quarter Keys; sprint plan lock-in; carry-over reconciliation at 23:00 on Day 7. |
-| **Surplus** | 1 to 3 Days | Days 29–31 (if month > 28 days) | Buffer zone; retrospective analysis; no new Quarter Keys spent; catch-up execution. |
-| **Day** | 24 Hours | 00:00 to 23:59 (Asia/Kolkata default) | 22:00 Check-In; 23:00 Hard Closure; 50 Junk Point limit; Pomodoro session tracking. |
+---
+
+### 5. System, Sync, UI & Audio Numbers
+
+| Category | Parameter | Value |
+| --- | --- | --- |
+| **Rating Baseline** | `RATING_SCALE_MIN` / `RATING_SCALE_MAX` / `RATING_INITIAL` | `0.0` / `100.0` / `60.0` *(Hardened)* |
+| **Schedule** | `TIMEZONE` | `Asia/Kolkata` |
+| **Schedule** | `CHECKIN_HOUR` / `CLOSURE_HOUR` | `22:00` / `23:00` |
+| **Schedule** | Daily Evening Task Digest (Android) | `21:00` *(fires only if unfinished tasks remain)* |
+| **Schedule** | Overnight Settlement Eligibility | `date_str < today` *(strictly after `00:00`)* |
+| **Focus** | `FOCUS_DURATION_MINUTES` / `BREAK_DURATION_MINUTES` | `60` min / `10` min |
+| **Accountability** | `DURATION_SETTING` | `30` sec |
+| **Networking** | Backend Bind (`HOST:PORT`) | `127.0.0.7:10000` |
+| **Networking** | MongoDB URI | `mongodb://127.0.0.1:10000/cherry` *(tests use `cherry_test`)* |
+| **Networking** | Tailscale Sync URL | `https://leopard.tail067772.ts.net:8441` → `127.0.0.1:9001` |
+| **Networking** | Lemon LLM API | `http://127.0.0.6:10000/api/v1` |
+| **Sync (Android)** | Periodic WorkManager Interval | `15` min *(+ instant VPN-connect trigger)* |
+| **Sync (Android)** | Mutation Debounce | `250` ms *(atomic `db.withTransaction`)* |
+| **Sync (Android)** | HTTP Timeouts (health / connect / read / write) | `4` s / `4` s / `15` s / `10` s |
+| **Sync (Android)** | Snapshot History Window (`daily_snapshots`) | From `2026-12-01` onward *(all history)* |
+| **Security (Android)** | Biometric Failure Lockout | `5` failed attempts → `5` min lockout |
+| **HUD & Banners** | Temperament HUD / Tier Banner Duration | `4.5` s HUD / `6.0` s banner *(tap to dismiss)* |
+| **Heatmap** | Start Date / Full-Saturation Scale | `2026-12-01` / `±5.0` net pts *(excludes period-close events)* |
+| **Progression Chart** | Minimum Year / Adaptive Min Y-Span | `2026` / `20.0` pts *(clamped in `0–100%`)* |
+| **Audio SFX** | Format / Peak Level | `48 kHz`, `16-bit` stereo PCM WAV / `-9.4` to `-16.5` dBFS |
+| **Reminders** | Rollover Purge Rule | Keep all uncompleted `triggerAtMs >= currentPeriodStartMs`; flush past-period or completed-on-rollover |
+
+---
+
+## Workspaces
+
+- **Today (`/` or `/day` & Android Today tab):** Tri-tier tasks (`Routine`, `Must Do`, `Should Do`), Must-First lock, Done-lock, drag reorder, pinned Notes card, and live Keys / JP / Violations telemetry bar.
+- **Quarter / Surplus (`/quarter` & Android Quarter tab):** Fixed 7-day Kanban + Surplus period navigation, day filter chips, period-scoped Insights & Summary, global Notes, and JP / Violations logs (with dates).
+- **Reminders (Android only, never synced):** Natural-language date/time parsing, snooze/done actions, 9 PM daily digest if tasks remain, and persistent future-period reminders.
+- **Profile (`/profile` & Android Profile tab):** Real tier GIF inside thin `1dp`/`1px` ring, subtle full-page tier accent tint (light & dark), Progression line chart (`Quarters` | `Seasons`, `< year >` + `All time`, tap/scrub crosshair tooltip with tier PNG & `Avg` / `End`), diverging Discipline Heatmap, and current-period Activity log tagged by `Day N`.
 
 ---
 
 ## Architecture and Systems Engineering
 
-Cherry is architected as an offline-first distributed system optimized for crash recovery, data integrity, and deterministic execution.
-
-```
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│                             Cherry Client (Browser)                              │
-│       React 18 • TypeScript • Tailwind CSS • Vite • Lucide Icons • Web Audio     │
-│   Directional Transitions • Keyboard Navigation Engine • SSE Stream Consumer     │
-└────────────────────────────────────────┬─────────────────────────────────────────┘
-                                         │ REST API / SSE (http://127.0.0.7:10000)
-                                         ▼
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│                           Cherry Core (FastAPI Backend)                          │
-│   • Asynchronous Lifespan Management & 30-Second Background Scheduler Daemon     │
-│   • Strict Domain Routers: Calendar, Tasks, Plans, Focus, Accountability, Chat   │
-│   • Live Reality Snapshot Generator (Zero-LLM Deterministic Context Injection)   │
-└──────────────────┬─────────────────────┬──────────────────────────┬──────────────┘
-                   │                     │                          │
-                   ▼                     ▼                          ▼
-┌────────────────────────┐  ┌────────────────────────┐  ┌────────────────────────┐
-│   Durable Lifecycle    │  │  Grammar-Constrained   │  │   Ecosystem Adapters   │
-│  & Downtime Recovery   │  │      AI Pipeline       │  │                        │
-│ • Idempotent Outbox    │  │ • Pydantic Grammars    │  │ • Basket Core Adapter  │
-│ • Chronological Sweep  │  │ • Two-Phase Commits    │  │   (Port 10010)         │
-│ • Pomodoro Recovery    │  │ • Intent Router (T=0)  │  │ • Lemon LLM Adapter    │
-│ • Zero Historical Mock │  │ • SSE Event Dispatch   │  │   (Port 10000/api/v1)  │
-└──────────────────┬─────┘  └────────────┬───────────┘  └────────────────────────┘
-                   │                     │
-                   └──────────┬──────────┘
-                              │ Motor Async Driver
-                              ▼
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│                           MongoDB Engine (Port 10000)                            │
-│   Collections: days • quarters • seasons • verses • tasks • goals • routines     │
-│                junk_point_ledger • quarter_key_ledger • lifecycle_jobs • chats   │
-└──────────────────────────────────────────────────────────────────────────────────┘
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│  Web Client (React 18 + Vite + TS)   Android (Kotlin + Compose)      │
+│  REST API (/api/...)                 Room DB + Outbox + WorkManager  │
+└──────────────────┬───────────────────────────────┬───────────────────┘
+                   │                               │ Tailscale VPN
+                   │                               │ POST /api/sync
+                   ▼                               ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                 Cherry Backend (FastAPI, 127.0.0.7:10000)            │
+│  • Rating Engine (Gains → Losses → Decay, replay & settlement)       │
+│  • Accountability Ledger (Rules, Violations, JP, Keys)               │
+│  • Offline Sync Protocol (op_id idempotency, field LWW, delete-wins) │
+│  • Multi-Client Presence & Once-Only Overnight Settlement Ack        │
+│  • Lifecycle Reconciliation & Optional Lemon Adapter                 │
+└──────────────────────────────────┬───────────────────────────────────┘
+                                   │ Motor Async Driver
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                  MongoDB (127.0.0.1:10000 / cherry)                  │
+│  tasks • quarters • surplus_periods • seasons • days • profile_state │
+│  rating_events • daily_rating_snapshots • violations • rules         │
+│  junk_point_ledger • quarter_key_ledger • app_opens • sync_ops       │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-### Hardened Engineering Guardrails
-
-#### 1. Durable Downtime Catch-Up & Outbox State Machine
-- **Survives Arbitrary Power-Downs:** If the host machine is turned off for days or weeks, upon boot Cherry identifies the chronological gap between the last recorded anchor date and today.
-- **Strict Chronological Progression:** Missed days, quarters, and seasons are evaluated in forward order, executing proper closures and scheduled transitions.
-- **Zero Fabrication Invariant:** Downtime catch-up never fabricates retrospective user actions. Unfinished tasks remain uncompleted, and retrospective plans remain unapproved drafts.
-- **Idempotent Job Enqueue:** Every lifecycle transition is assigned an immutable `idempotency_key`. Duplicate trigger attempts (from server restarts or race conditions) are safely de-duplicated at the database layer.
-
-#### 2. Grammar-Constrained AI & Staged Approval Gate
-- **Deterministic Two-Step Pipeline:** User prompts are first routed via a fast intent classifier (`temperature: 0.0`) constrained by strict Pydantic grammars (`action_grammar`, `task_grammar`, `plan_grammar`, `query_grammar`).
-- **Two-Phase Commit Gate:** When an action (such as logging food or completing a task) is proposed via natural language, the executor stages the mutation in memory, verifies parameters, and checks for ambiguity. If details are missing, it asks for clarification. Mutation of the database **only** occurs when the user explicitly triggers `/api/chat/actions/execute`. Duplicate execution calls are rejected with HTTP 400.
-
-#### 3. Power-Loss Resilient Pomodoro Focus Studio
-- **Timer Reconstruction:** Focus sessions persist their start timestamps, targets, and pause states in MongoDB. If the server crashes mid-session, the startup reconciler calculates exact elapsed wall-clock time and seamlessly restores the session state.
-
-#### 4. Absolute Quarter Key & Accountability Invariants
-- **Quarter Keys:** Stored as an append-only transaction ledger (`QuarterKeyLedgerModel`) recording exact balance before and after each transaction.
-- **Junk Point Decoupling:** While exceeding 50 daily Junk Points automatically registers a confirmed rule violation in the accountability ledger, it strictly **never** triggers automatic key deduction—preserving conscious human agency and deliberate auditability.
+### Engineering Guardrails
+- **Atomic Android Writes:** All modal, settlement, and tab mutations run on an application-lifetime `repoScope` (`SupervisorJob() + Dispatchers.IO`) so closing a dialog or swiping tabs never cancels a write mid-flight. `logJunkPoints()`, `logViolation()`, and `applySnapshot()` execute inside `db.withTransaction`.
+- **Idempotent Sync & Recompute:** Every sync op carries a unique `op_id` recorded in `sync_ops`, uses field-level LWW timestamps, delete-wins tombstones, and replays affected past days chronologically from `rating_events` and `daily_rating_snapshots`.
+- **Automatic Tier Migration:** Startup `_run_migrations()` in `server/app/core/database.py` idempotently upgrades legacy `Soldier`/`Reckless`/`Rogue` labels (and event descriptions) to `Hardened`/`Violent`/`Psycho`.
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-- **Python:** 3.10 or newer
-- **Node.js:** 18 or newer (with npm)
-- **MongoDB:** Running locally on port `10000` (e.g., `mongodb://127.0.0.1:10000/cherry`)
+- **Python:** `3.10+`
+- **Node.js:** `18+`
+- **MongoDB:** Running locally on `127.0.0.1:10000`
+- **Android Build (optional):** JDK 17 + Gradle `8.11.1`
 
----
+### 1. Backend (FastAPI)
 
-### Step 1: Backend Setup (FastAPI)
-
-```bash
-# Navigate to the server directory
+```powershell
 cd server
-
-# Create and activate a Python virtual environment
-# On Windows:
-python -m venv .venv
-.\.venv\Scripts\activate
-
-# On macOS / Linux:
-# python3 -m venv .venv
-# source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Start the Cherry Backend (runs on http://127.0.0.7:10000)
-python run.py
+.\.venv\Scripts\python.exe run.py --host 127.0.0.7 --port 10000
 ```
 
-*The backend will initialize database indexes, perform startup downtime reconciliation, launch the 30-second lifecycle scheduler loop, and bind to `127.0.0.7:10000`.*
+### 2. Web Client (React + Vite)
 
----
-
-### Step 2: Frontend Setup (Vite + React)
-
-Open a new terminal window:
-
-```bash
-# Navigate to the client directory
+```powershell
 cd client
-
-# Install frontend dependencies
 npm install
-
-# Start the Vite development server (runs on http://127.0.0.7:5070)
-npm run dev
+npm run dev      # dev server on http://127.0.0.7:5070
+npm run build    # production build -> client/dist/
 ```
 
-*Open your browser and navigate to **`http://127.0.0.7:5070`** to access Cherry.*
+### 3. Android Client (Kotlin + Jetpack Compose)
 
----
-
-### Step 3: Ecosystem Services (Optional)
-
-Cherry seamlessly integrates with neighboring Fruit Family services when available:
-- **Basket Core (`http://127.0.0.1:10010`):** Provides cross-app notifications and shared preferences.
-- **Lemon LLM API (`http://127.0.0.6:10000/api/v1`):** Powers local neural inference for the Cherry AI co-pilot. If Lemon is unavailable, Cherry safely enters fallback mode without crashing.
+```powershell
+cd android-client
+gradle testDebugUnitTest assembleRelease --offline --no-daemon
+# Release APK: android-client/app/build/outputs/apk/release/app-release.apk
+```
 
 ---
 
 ## Configuration Reference
 
-Cherry is configured via environment variables or a `.env` file located in the `server` directory:
+Environment variables (or `server/.env`):
 
-| Environment Variable | Default Value | Description |
-|---|---|---|
-| `HOST` | `127.0.0.7` | IP address binding for the FastAPI server |
-| `PORT` | `10000` | Port allocation for the Cherry backend API |
-| `MONGO_URI` | `mongodb://127.0.0.1:10000/cherry` | MongoDB connection string |
-| `DATABASE_NAME` | `cherry` | Target database name in MongoDB |
-| `BASKET_API_URL` | `http://127.0.0.1:10010` | Ecosystem endpoint for Basket core service |
-| `LEMON_API_URL` | `http://127.0.0.6:10000/api/v1` | Ecosystem endpoint for Lemon local LLM inference |
-| `TIMEZONE` | `Asia/Kolkata` | Canonical timezone for day and quarter boundaries |
-| `CLOSURE_HOUR` | `23` | Hour of the day (23:00) when daily closure occurs |
-| `CHECKIN_HOUR` | `22` | Hour of the day (22:00) for mandatory evening check-in |
-| `JUNK_POINT_LIMIT` | `50` | Maximum daily Junk Point budget before violation |
-| `QUARTER_KEYS_INITIAL` | `3` | Initial key allocation per 7-day quarter sprint |
-| `FOCUS_DURATION_MINUTES` | `60` | Default Pomodoro focus session block duration |
-| `BREAK_DURATION_MINUTES` | `10` | Default Pomodoro rest interval duration |
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST` | `127.0.0.7` | FastAPI bind address |
+| `PORT` | `10000` | FastAPI bind port |
+| `MONGO_URI` | `mongodb://127.0.0.1:10000/cherry` | MongoDB connection URI |
+| `DATABASE_NAME` | `cherry` | Target database name (`cherry_test` for pytest) |
+| `LEMON_API_URL` | `http://127.0.0.6:10000/api/v1` | Optional local Lemon LLM endpoint |
+| `TIMEZONE` | `Asia/Kolkata` | Canonical calendar timezone |
+| `CHECKIN_HOUR` | `22` | Evening check-in hour |
+| `CLOSURE_HOUR` | `23` | Hard daily closure hour |
+| `JUNK_POINT_LIMIT` | `50` | Default JP limit per 7-day Quarter |
+| `SURPLUS_JUNK_POINT_LIMIT` | `20` | Default JP limit per Surplus Period |
+| `QUARTER_KEYS_INITIAL` | `3` | Default keys per Quarter |
+| `SURPLUS_KEYS_INITIAL` | `1` | Fixed key count per Surplus Period |
+| `QUARTER_KEYS_MAX` | `5` | Max constant bound |
+| `DURATION_SETTING` | `30` | Preserved duration constant (seconds) |
+| `RATING_SCALE_MIN` | `0.0` | Minimum rating scale |
+| `RATING_SCALE_MAX` | `100.0` | Maximum rating scale |
+| `RATING_INITIAL` | `60.0` | Initial starting rating (`Hardened`) |
+| `FOCUS_DURATION_MINUTES` | `60` | Default Pomodoro focus block (minutes) |
+| `BREAK_DURATION_MINUTES` | `10` | Default Pomodoro break block (minutes) |
 
 ---
 
 ## Verification and Testing
 
-Cherry features comprehensive automated verification suites covering edge cases, downtime scenarios, and AI grammars:
-
-```bash
-# 1. Run Backend Pytest Suite (39 comprehensive tests)
+```powershell
+# Backend test suite (56 tests against temporary cherry_test DB)
 cd server
 .\.venv\Scripts\pytest.exe -v
 
-# 2. Run Production Client Build Verification (TypeScript + Vite)
-cd ../client
+# Web production build verification
+cd ..\client
 npm run build
+
+# Android unit tests + release APK build
+cd ..\android-client
+gradle testDebugUnitTest assembleRelease --offline --no-daemon
 ```
-
-### Key Automated Test Suites
-- **`test_downtime_catchup.py`:** Validates 10 distinct recovery scenarios (crash before closure, multi-day offline gaps, quarter/season/verse boundary transitions, external service blackouts, and crash idempotency).
-- **`test_master_pipeline.py`:** Tests the two-phase AI quick-action approval gate, deterministic report generators, and live scheduler idempotency.
-- **`test_accountability.py`:** Verifies Quarter Key ledger transactions and guarantees that exceeding the 50 JP limit does not trigger automated key deductions.
-- **`test_pomodoro_focus.py`:** Validates mid-session server crash recovery and accurate elapsed time reconstruction.
-- **`test_tasks_and_routines.py`:** Enforces 3-status Kanban constraints, day filtering, and carry-over logic.
-
----
-
-## Keyboard Shortcuts Reference
-
-Navigate Cherry at terminal velocity without touching your mouse:
-
-| Keybinding | Action |
-|---|---|
-| `1` | Navigate to **Day Workspace** (`/day`) |
-| `2` | Navigate to **Quarter Sprint Workbench** (`/quarter`) |
-| `3` | Navigate to **Notes & Retrospectives** (`/notes`) |
-| `4` | Navigate to **Cherry AI Chat** (`/chat`) |
-| `Ctrl + K` / `Cmd + K` | Focus Global Command Palette & Search |
-| `t` | Open New Task Drawer |
-| `n` | Create New Note |
-| `m` | Open Plan Workbench Modal |
-| `?` | Toggle Keyboard Shortcuts Cheat Sheet |
-| `Esc` | Close Active Modal or Drawer |
 
 ---
 
 ## TODO
 
-- Decorate tier profile avatars/badges (custom frames, visual accents, and polish for **Professional**, **Soldier**, **Reckless**, and **Rogue**).
-- Build dedicated native Kotlin Android client (`android-client/`) wired to `POST /api/sync` with widgets and background WorkManager sync.
-- Expose Cherry `/api/sync` via Nginx (`127.0.0.1:9001`) + Tailscale Serve when ready for mobile setup.
-
-### V2 Updates & Patches
-
-- [ ] **Android Profile page parity** — Bring the Android Profile screen fully in line with the webapp Profile page.
-- [ ] **Widgets cleanup** — Remove or fix the Android home screen widgets.
-- [ ] **Task simplification & color segregation** — Simplify task cards further with clearer color-based segregation by tier/type.
-- [ ] **Quarter-scoped Activity log & period-close logs** — Show activity logs for only the current Quarter or Surplus Period, emit a notification/log for any past period's point gain, loss, or decay calculated strictly once the previous period ends, and tag each log entry by day of the Quarter/Period (e.g., `Day 3`) rather than calendar date.
-- [ ] **Tier-based profile decoration** — Decorate the profile page and avatar based on the current tier (**Professional**, **Soldier**, **Reckless**, **Rogue**).
-- [ ] **Popup polish** — Polish modals/popups across the app for tighter visual consistency and hierarchy.
-- [ ] **Webapp polish** — General visual and UX polish pass on the webapp.
-- [ ] **Automatic syncing engine** — Build out a reliable, automatic background syncing engine between Cherry Android and the server.
-- [ ] **Period visual themes** — Add visual themes for each Season, Quarter, and Surplus Period.
+- **Tier-based animated profile hero:** Subtle, minimal, continuous Duolingo-style animations per tier (**Psycho**: storm clouds, fast rain, fractal lightning; **Violent**: organic layered violet flames; **Hardened**: seamless forged valor dial; **Professional**: quiet-prestige orbit & shimmer) preserving the real tier GIFs with exact concentric circle alignment.
+- **Widgets cleanup:** Polish or prune Android home screen widgets.
+- **Optional UI delete actions on Android:** Add direct delete controls for JP entries and violations inside the Android Quarter logs card (matching Web).
 
 ---
 
 ## License
 
 Distributed under the **MIT License**.  
-Crafted with pride as part of the sovereign **Fruit Family** ecosystem.
+Crafted as part of the sovereign **Fruit Family** ecosystem.

@@ -5,6 +5,7 @@ import { useEcosystem } from '../../context/EcosystemContext';
 import { playPageNav, playEnter } from '../../lib/sound';
 import { NAV_ROUTES, normalizeNavPath } from '../../lib/routes';
 import { useSlidingIndicator } from '../../hooks/useSlidingIndicator';
+import { normalizeTier } from '../../lib/tier';
 import type { TierName } from '../../types';
 
 const TIER_COLORS: Record<TierName, string> = {
@@ -36,7 +37,7 @@ export function Header() {
   const { activePeriodType, openSettings, profileState } = useEcosystem();
 
   const activePath = normalizeNavPath(location.pathname);
-  const currentTier: TierName = profileState?.current_tier || 'Hardened';
+  const currentTier: TierName = normalizeTier(profileState?.current_tier);
   const tierColor = TIER_COLORS[currentTier];
   const isProfile = activePath === '/profile';
 
