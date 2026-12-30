@@ -47,6 +47,7 @@ class ProfileStateModel(BaseModel):
     rating_epoch_date: Optional[str] = None  # YYYY-MM-DD when rating tracking started
     last_settled_date: Optional[str] = None  # YYYY-MM-DD of most recent settled day
     active_routine_miss_streak: int = 0
+    acked_settlement_dates: Dict[str, datetime] = Field(default_factory=dict)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
@@ -66,6 +67,7 @@ class RatingEventModel(BaseModel):
     description: str
     is_overnight_settlement: bool = False
     acknowledged_at: Optional[datetime] = None
+    acknowledged_by: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 
@@ -84,8 +86,30 @@ class DailyRatingSnapshotModel(BaseModel):
     settled_at: datetime = Field(default_factory=datetime.utcnow)
 
 
+class ClientDayAccessModel(BaseModel):
+    client_id: str
+    source: str
+    first_opened_at: datetime
+    last_opened_at: datetime
+    open_count: int = 1
+
+
 class AppOpenModel(BaseModel):
     date_str: str  # YYYY-MM-DD (unique)
     sources: List[str] = Field(default_factory=list)
+    clients: Dict[str, ClientDayAccessModel] = Field(default_factory=dict)
     first_opened_at: datetime = Field(default_factory=datetime.utcnow)
     last_opened_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class ClientPresenceModel(BaseModel):
+    client_id: str
+    source: str  # e.g. "web", "android"
+    label: str
+    first_seen_at: datetime = Field(default_factory=datetime.utcnow)
+    last_login_at: Optional[datetime] = None
+    last_login_date: Optional[str] = None  # YYYY-MM-DD local date
+    last_sync_at: Optional[datetime] = None
+    last_acked_settlement_date: Optional[str] = None
+    login_count: int = 0
+    updated_at: datetime = Field(default_factory=datetime.utcnow)

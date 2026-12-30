@@ -105,6 +105,7 @@ class DatabaseManager:
             await target_db.daily_rating_snapshots.create_index([("date_str", ASCENDING)], unique=True)
             await target_db.daily_rating_snapshots.create_index([("period_id", ASCENDING)])
             await target_db.app_opens.create_index([("date_str", ASCENDING)], unique=True)
+            await target_db.client_presence.create_index([("client_id", ASCENDING)], unique=True)
 
             # Focus & Pomodoro
             await target_db.pomodoro_sessions.create_index([("session_id", ASCENDING)], unique=True)

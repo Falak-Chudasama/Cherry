@@ -240,13 +240,17 @@ export const api = {
 
   // Profile, Rating & Heatmap
   getProfile: () => request<ProfileState>("/api/rating/profile"),
-  recordAppOpen: (payload?: { date_str?: string; source?: string }) =>
-    request<any>("/api/rating/app-open", { method: "POST", body: JSON.stringify(payload || { source: "web" }) }),
+  getClientPresence: () => request<{ today: string; today_app_open: any; clients: any[] }>("/api/rating/clients"),
+  recordAppOpen: (payload?: { date_str?: string; source?: string; client_id?: string; opened_at?: string }) =>
+    request<any>("/api/rating/app-open", {
+      method: "POST",
+      body: JSON.stringify(payload || { source: "web", client_id: "web" }),
+    }),
   getMorningSettlement: () => request<MorningSettlement>("/api/rating/morning-settlement"),
-  ackMorningSettlement: (eventIds?: string[]) =>
+  ackMorningSettlement: (eventIds?: string[], dates?: string[], clientId: string = "web") =>
     request<{ acknowledged: number }>("/api/rating/morning-settlement/ack", {
       method: "POST",
-      body: JSON.stringify({ event_ids: eventIds }),
+      body: JSON.stringify({ event_ids: eventIds, dates, client_id: clientId, source: "web" }),
     }),
   getRatingHistory: () => request<{ quarters: any[]; seasons: any[] }>("/api/rating/history"),
   getHeatmap: (year?: number) =>

@@ -190,9 +190,14 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         val app = application as CherryApp
         val graph = app.graph
-        lifecycleScope.launch { graph.repository.purgeExpiredPeriodReminders() }
-        // Immediately refresh connection status & sync when returning to the app
-        app.triggerInstantSync(delayMs = 150L)
+        lifecycleScope.launch {
+            graph.repository.purgeExpiredPeriodReminders()
+            if (isUnlocked.value) {
+                graph.repository.recordAppOpenToday(syncFirst = true)
+            } else {
+                app.triggerInstantSync(delayMs = 150L, isBackground = true)
+            }
+        }
         val remainingLock = graph.prefs.biometricLockoutUntilMs.value - System.currentTimeMillis()
         if (remainingLock <= 0L && graph.prefs.biometricLockoutUntilMs.value > 0L) {
             graph.prefs.clearBiometricLockout()
@@ -274,7 +279,9 @@ class MainActivity : FragmentActivity() {
                     lockStatusText.value = null
                     isUnlocked.value = true
                     requestNotificationPermissionIfNeeded()
-                    (application as CherryApp).triggerInstantSync(delayMs = 100L)
+                    lifecycleScope.launch {
+                        (application as CherryApp).graph.repository.recordAppOpenToday(syncFirst = true)
+                    }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -335,7 +342,9 @@ class MainActivity : FragmentActivity() {
                     lockStatusText.value = null
                     isUnlocked.value = true
                     requestNotificationPermissionIfNeeded()
-                    app.triggerInstantSync(delayMs = 100L)
+                    lifecycleScope.launch {
+                        app.graph.repository.recordAppOpenToday(syncFirst = true)
+                    }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -1022,7 +1031,7 @@ private fun MorningSettlementSlot(
         MorningSettlementCard(
             events = pendingSettlement,
             onDismiss = {
-                scope.launch { graph.repository.acknowledgeMorningSettlement() }
+                scope.launch { graph.repository.acknowledgeMorningSettlement(pendingSettlement) }
             },
             modifier = modifier,
         )
@@ -1248,6 +1257,7 @@ private fun SettingsModalRoute(
     val serverUrl by graph.prefs.serverUrl.collectAsState()
     val syncConnected by graph.prefs.syncConnected.collectAsState()
     val lastSyncStatus by graph.prefs.lastSyncStatus.collectAsState()
+    val clientPresenceSummary by graph.prefs.clientPresenceSummary.collectAsState()
     val pendingOutboxCount by graph.db.outboxDao().observePendingCount().collectAsState(initial = 0)
     val qJpLimit by graph.prefs.quarterJpLimit.collectAsState()
     val sJpLimit by graph.prefs.surplusJpLimit.collectAsState()
@@ -1260,6 +1270,7 @@ private fun SettingsModalRoute(
         serverUrl = serverUrl,
         syncConnected = syncConnected,
         lastSyncStatus = lastSyncStatus,
+        clientPresenceSummary = clientPresenceSummary,
         isSyncing = isSyncing,
         pendingOutboxCount = pendingOutboxCount,
         quarterJpLimit = qJpLimit,

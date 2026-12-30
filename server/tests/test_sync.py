@@ -199,9 +199,10 @@ async def test_sync_delayed_recompute_removes_false_penalties(monkeypatch):
     await rating_service.settle_day(date(2026, 12, 21))
 
     # Dec 20: 60.0 -> no_login (-4.0, Soldier) = 56.0 -> routine_missed (-1.0, Reckless) = 55.0
-    # Dec 21 (Q3 close): quarterly decay (-5.0, Reckless) = 50.0 + 3 unused QKs (Reckless: 3 * 3.0 = +9.0) = 59.0
+    # Dec 21 (Q3 close, GAINS FIRST -> LOSSES AFTER -> DECAY AFTER):
+    #   3 unused QKs (Reckless: 3 * +3.0 = +9.0 -> 64.0 Soldier) -> quarterly decay (-8.0 Soldier) = 56.0 (Reckless)
     prof_before = await rating_service.get_or_init_profile()
-    assert prof_before.current_rating == 59.0
+    assert prof_before.current_rating == 56.0
     snap20_before = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-20"})
     assert snap20_before["app_opened"] is False
     assert snap20_before["is_bad_day"] is True
@@ -234,21 +235,21 @@ async def test_sync_delayed_recompute_removes_false_penalties(monkeypatch):
     assert all(r.status == "applied" for r in res.results)
     assert res.recomputed_dates == ["2026-12-20", "2026-12-21"]
 
-    # After recompute:
+    # After recompute (GAINS FIRST -> LOSSES AFTER -> DECAY AFTER):
     # Dec 20: 60.0 + 0.25 (all routines done, Soldier) = 60.25 (Soldier), zero false penalties
-    # Dec 21 (Q3 close): quarterly decay (-8.0, Soldier) = 52.25 (Reckless) + 3 unused QKs (Reckless: +9.0) = 61.25
+    # Dec 21 (Q3 close): 3 unused QKs (Soldier: 3 * +2.5 = +7.5 -> 67.75 Soldier) -> quarterly decay (-8.0 Soldier) = 59.75
     prof_after = await rating_service.get_or_init_profile()
-    assert prof_after.current_rating == 61.25
+    assert prof_after.current_rating == 59.75
     snap20_after = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-20"})
     assert snap20_after["app_opened"] is True
     assert snap20_after["is_bad_day"] is False
     assert snap20_after["end_rating"] == 60.25
     snap21_after = await db_manager.db.daily_rating_snapshots.find_one({"date_str": "2026-12-21"})
-    assert snap21_after["end_rating"] == 61.25
+    assert snap21_after["end_rating"] == 59.75
 
     # Snapshot should reflect recomputed rating
     assert res.snapshot is not None
-    assert res.snapshot["profile"]["current_rating"] == 61.25
+    assert res.snapshot["profile"]["current_rating"] == 59.75
 
 
 async def test_sync_offline_anticheat_uses_edited_at_date(monkeypatch):
@@ -390,3 +391,301 @@ async def test_sync_multi_quarter_jp_notes_settings_and_http(monkeypatch):
     assert periods_by_id["2026-12-Q4"]["insight_items"] == []
     assert periods_by_id["2026-12-SURPLUS"]["summary_notes"] == ""
     assert periods_by_id["2026-12-SURPLUS"]["insight_items"] == []
+
+
+async def test_background_sync_does_not_fabricate_app_open_and_tracks_clients(monkeypatch):
+    _patch_today(monkeypatch, 2026, 12, 30)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-29")
+
+    # Background sync with NO app_open op updates client_presence.last_sync_at
+    # WITHOUT fabricating an app_open login!
+    res_bg = await sync_service.process_sync(
+        SyncRequest(clientId="android-pixel", clientSource="android", ops=[], includeSnapshot=True)
+    )
+    assert await db_manager.db.app_opens.find_one({"date_str": "2026-12-30"}) is None
+    clients = res_bg.snapshot["client_presence"]
+    android_entry = next(c for c in clients if c["client_id"] == "android-pixel")
+    assert android_entry["last_sync_at"] is not None
+    assert android_entry["last_login_at"] is None
+    assert android_entry["login_count"] == 0
+
+    # Web opens today, then Android sends its offline Dec 29 login with timestamp
+    await rating_service.record_app_open(
+        date_str="2026-12-30",
+        source="web",
+        client_id="web",
+        opened_at=datetime(2026, 12, 30, 4, 0, 0, tzinfo=timezone.utc),
+    )
+    res_open = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-pixel",
+            ops=[
+                SyncOperation(
+                    opId="open-dec29",
+                    entity="app_open",
+                    recordId="2026-12-29",
+                    action="create",
+                    fields={"date_str": "2026-12-29", "source": "android", "client_id": "android-pixel"},
+                    editedAt="2026-12-29T16:30:00Z",
+                )
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert res_open.results[0].status == "applied"
+    dec29_open = await db_manager.db.app_opens.find_one({"date_str": "2026-12-29"})
+    assert dec29_open is not None
+    assert "android" in dec29_open["sources"]
+    assert dec29_open["clients"]["android-pixel"]["open_count"] == 1
+
+    # Also verify Android opening on Dec 30 does NOT collide with Web's Dec 30 entry
+    await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-pixel",
+            ops=[
+                SyncOperation(
+                    opId="open-dec30",
+                    entity="app_open",
+                    recordId="2026-12-30",
+                    action="create",
+                    fields={"date_str": "2026-12-30", "source": "android", "client_id": "android-pixel"},
+                    editedAt="2026-12-30T05:00:00Z",
+                )
+            ],
+            includeSnapshot=False,
+        )
+    )
+    dec30_open = await db_manager.db.app_opens.find_one({"date_str": "2026-12-30"})
+    assert set(dec30_open["sources"]) == {"web", "android"}
+    assert "web" in dec30_open["clients"]
+    assert "android-pixel" in dec30_open["clients"]
+
+
+async def test_overnight_settlement_once_only_across_clients_and_recompute(monkeypatch):
+    _patch_today(monkeypatch, 2026, 12, 30)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-29")
+    await calendar_service.ensure_period_exists("2026-12-SURPLUS")
+
+    # Settle Dec 29 (no login) -> overnight settlement pending for Dec 29
+    await rating_service.settle_day(date(2026, 12, 29))
+    m1 = await rating_service.get_morning_settlement()
+    assert m1["has_pending"] is True
+    assert m1["dates"] == ["2026-12-29"]
+
+    # Android acknowledges Dec 29 via settlement_ack sync op
+    res_ack = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-pixel",
+            ops=[
+                SyncOperation(
+                    opId="ack-dec29",
+                    entity="settlement_ack",
+                    recordId="2026-12-29",
+                    action="update",
+                    fields={
+                        "event_ids": [e["event_id"] for e in m1["events"]],
+                        "dates": ["2026-12-29"],
+                        "source": "android",
+                        "client_id": "android-pixel",
+                    },
+                    editedAt="2026-12-30T05:30:00Z",
+                )
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert res_ack.results[0].status == "applied"
+    assert res_ack.snapshot["morning_settlement"]["has_pending"] is False
+
+    # Subsequent Android sync AND Web check MUST stay silent (no spam!)
+    res_again = await sync_service.process_sync(SyncRequest(clientId="android-pixel", ops=[], includeSnapshot=True))
+    assert res_again.snapshot["morning_settlement"]["has_pending"] is False
+    assert (await rating_service.get_morning_settlement())["has_pending"] is False
+
+    # Even if Dec 29 is later recomputed (e.g. offline app_open arrives late), it MUST NOT re-spam!
+    res_late_open = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android-pixel",
+            ops=[
+                SyncOperation(
+                    opId="late-open-dec29",
+                    entity="app_open",
+                    recordId="2026-12-29",
+                    action="create",
+                    fields={"date_str": "2026-12-29", "source": "android", "client_id": "android-pixel"},
+                    editedAt="2026-12-29T10:00:00Z",
+                )
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert res_late_open.recomputed_dates == ["2026-12-29"]
+    assert res_late_open.snapshot["morning_settlement"]["has_pending"] is False
+    assert (await rating_service.get_morning_settlement())["has_pending"] is False
+
+
+async def test_overnight_settlement_ignores_today_before_midnight(monkeypatch):
+    _patch_today(monkeypatch, 2026, 12, 30)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-30")
+    await db_manager.db.rating_events.insert_one(
+        {
+            "event_id": "ev-today-overnight",
+            "date_str": "2026-12-30",
+            "period_id": "2026-12-SURPLUS",
+            "season_id": "2026-12",
+            "event_type": "no_login",
+            "delta": -4.0,
+            "percent_delta": -4.0,
+            "rating_before": 60.0,
+            "rating_after": 56.0,
+            "tier_before": "Soldier",
+            "tier_after": "Reckless",
+            "description": "Should not surface before midnight",
+            "is_overnight_settlement": True,
+            "acknowledged_at": None,
+            "created_at": datetime(2026, 12, 30, 1, 0, 0),
+        }
+    )
+    assert (await rating_service.get_morning_settlement())["has_pending"] is False
+
+
+async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
+    """
+    Start Dec 20 at 60.0 (Soldier), no login on Dec 20.
+    Create a live violation_no_qk (-6.0) and a live task_done (+0.6) on Dec 20.
+    Then trigger delayed recompute with a late app_open on Dec 20.
+    Recompute must apply GAINS FIRST (task_done +0.6 -> 60.6 Soldier) and LOSSES AFTER
+    (violation_no_qk -6.0 -> 54.6 Reckless), recalculating deltas at the replay tier!
+    """
+    _patch_today(monkeypatch, 2026, 12, 22)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-20")
+    await calendar_service.ensure_period_exists("2026-12-Q3")
+
+    # Intentionally record the violation FIRST (simulating live daytime order where violation dropped tier to Reckless)
+    await db_manager.db.quarters.update_one({"quarter_id": "2026-12-Q3"}, {"$set": {"remaining_keys": 0}})
+    t_must = await task_service.create_task(
+        period_id="2026-12-Q3",
+        period_type="Q3",
+        title="Finish audit",
+        tier="Must Do",
+        scheduled_days=[6],
+    )
+    await db_manager.db.rating_events.insert_one(
+        {
+            "event_id": "viol-dec20-ev",
+            "date_str": "2026-12-20",
+            "period_id": "2026-12-Q3",
+            "season_id": "2026-12",
+            "event_type": "violation_no_qk",
+            "delta": -6.0,
+            "percent_delta": -6.0,
+            "rating_before": 60.0,
+            "rating_after": 54.0,
+            "tier_before": "Soldier",
+            "tier_after": "Reckless",
+            "source_id": "viol-dec20",
+            "description": "0 QK penalty",
+            "is_overnight_settlement": False,
+            "created_at": datetime(2026, 12, 20, 9, 0, 0),
+        }
+    )
+    await db_manager.db.violations.insert_one(
+        {
+            "violation_id": "viol-dec20",
+            "rule_id": "r1",
+            "rule_name": "No Drift",
+            "date_str": "2026-12-20",
+            "period_id": "2026-12-Q3",
+            "evidence": "test",
+            "qk_spent": 0,
+            "rating_penalty": 6.0,
+            "deleted_at": None,
+            "timestamp": datetime(2026, 12, 20, 9, 0, 0),
+        }
+    )
+    # Mark task done with stale Reckless delta (+0.80)
+    await db_manager.db.tasks.update_one({"task_id": t_must.task_id}, {"$set": {"status": "Done"}})
+    await db_manager.db.rating_events.insert_one(
+        {
+            "event_id": "done-dec20-ev",
+            "date_str": "2026-12-20",
+            "period_id": "2026-12-Q3",
+            "season_id": "2026-12",
+            "event_type": "task_done",
+            "delta": 0.80,
+            "percent_delta": 0.80,
+            "rating_before": 54.0,
+            "rating_after": 54.8,
+            "tier_before": "Reckless",
+            "tier_after": "Reckless",
+            "source_id": t_must.task_id,
+            "description": "Completed Must Do: Finish audit",
+            "is_overnight_settlement": False,
+            "created_at": datetime(2026, 12, 20, 15, 0, 0),
+        }
+    )
+    await rating_service.settle_day(date(2026, 12, 20))
+
+    # Sync late app_open for Dec 20 -> recomputes strictly GAINS FIRST -> LOSSES AFTER:
+    #   task_done at Soldier (60.0): +0.60 -> 60.60
+    #   violation_no_qk at Soldier (60.60): -6.00 -> 54.60
+    res = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android",
+            ops=[
+                SyncOperation(
+                    opId="recalc-open-dec20",
+                    entity="app_open",
+                    recordId="2026-12-20",
+                    action="create",
+                    fields={"date_str": "2026-12-20", "source": "android"},
+                    editedAt="2026-12-20T08:00:00Z",
+                )
+            ],
+            includeSnapshot=False,
+        )
+    )
+    assert res.recomputed_dates == ["2026-12-20"]
+    prof = await rating_service.get_or_init_profile()
+    assert prof.current_rating == 54.6
+    evs = await db_manager.db.rating_events.find({"date_str": "2026-12-20"}).sort("created_at", 1).to_list(10)
+    assert [e["event_type"] for e in evs] == ["task_done", "violation_no_qk"]
+    assert evs[0]["delta"] == 0.6
+    assert evs[1]["delta"] == -6.0
+
+
+async def test_sync_create_routine_done_preserves_daily_statuses_and_bonus(monkeypatch):
+    _patch_today(monkeypatch, 2026, 12, 30)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-30")
+
+    res = await sync_service.process_sync(
+        SyncRequest(
+            clientId="android",
+            ops=[
+                SyncOperation(
+                    opId="create-routine-done",
+                    entity="task",
+                    recordId="routine-sync-1",
+                    action="create",
+                    fields={
+                        "title": "Water",
+                        "tier": "Routine",
+                        "status": "Not started",
+                        "period_id": "2026-12-SURPLUS",
+                        "target_date": "2026-12-30",
+                        "start_day": 2,
+                        "end_day": 2,
+                        "scheduled_days": [2],
+                        "daily_statuses": {"2026-12-30": "Done"},
+                    },
+                    editedAt="2026-12-30T06:00:00Z",
+                )
+            ],
+            includeSnapshot=True,
+        )
+    )
+    assert res.results[0].status == "applied"
+    saved = await db_manager.db.tasks.find_one({"task_id": "routine-sync-1"})
+    assert saved["daily_statuses"] == {"2026-12-30": "Done"}
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.25
+

@@ -32,6 +32,7 @@ import com.cherry.app.reminders.ReminderScheduler
 import com.cherry.app.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,12 +45,19 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
 sealed class TaskUpdateResult {
     data class Ok(val emittedRatingFeedback: Boolean = false) : TaskUpdateResult()
     data class Blocked(val reason: String) : TaskUpdateResult()
+}
+
+sealed class SyncResult {
+    data object Synced : SyncResult()
+    data object SkippedNoTailscale : SyncResult()
+    data class Offline(val reason: String) : SyncResult()
 }
 
 class CherryRepository(
@@ -61,6 +69,7 @@ class CherryRepository(
 ) {
     private val syncMutex = Mutex()
     private val quickSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var quickSyncJob: Job? = null
     private var widgetRefreshHook: (suspend () -> Unit)? = null
 
     fun setWidgetRefreshHook(hook: suspend () -> Unit) {
@@ -89,10 +98,12 @@ class CherryRepository(
                 status = "pending",
             )
         )
-        SyncWorker.enqueueImmediate(context)
-        // Fire immediate in-process push/pull so connected devices reflect changes instantaneously
-        quickSyncScope.launch {
-            syncNow()
+        SyncWorker.enqueueImmediate(context, prefs.serverUrl.value)
+        // Debounce rapid mutations (e.g. task drag-reordering) into one clean push/pull
+        quickSyncJob?.cancel()
+        quickSyncJob = quickSyncScope.launch {
+            delay(250L)
+            syncNowWithStatus(isBackground = true)
         }
     }
 
@@ -117,7 +128,12 @@ class CherryRepository(
         return entity
     }
 
-    suspend fun recordAppOpenToday() {
+    /**
+     * Record a genuine foreground Android user open/login (never call from Application.onCreate()).
+     * Always syncs with the server FIRST before falling back to local offline catch-up so
+     * webapp activity from yesterday never produces fake local penalties or overnight spam.
+     */
+    suspend fun recordAppOpenToday(syncFirst: Boolean = true) {
         val today = CherryCalendar.todayLocal()
         val todayStr = CherryCalendar.formatDate(today)
         val (_, currentPid) = CherryCalendar.getPeriodForDay(today)
@@ -127,6 +143,9 @@ class CherryRepository(
 
         val nowIso = JsonCodecs.nowUtcIso()
         val existing = db.appOpenDao().getByDate(todayStr)
+        val existingSources = existing?.let { JsonCodecs.decodeStringList(it.sourcesJson) } ?: emptyList()
+        val alreadySentForAndroid = prefs.lastAppOpenSentDate == todayStr
+
         if (existing == null) {
             db.appOpenDao().upsert(
                 AppOpenEntity(
@@ -136,18 +155,8 @@ class CherryRepository(
                     lastOpenedAt = nowIso,
                 )
             )
-            enqueueOp(
-                entity = "app_open",
-                recordId = todayStr,
-                action = "create",
-                fields = buildJsonObject {
-                    put("date_str", JsonPrimitive(todayStr))
-                    put("source", JsonPrimitive("android"))
-                },
-                editedAtIso = nowIso,
-            )
         } else {
-            val sources = JsonCodecs.decodeStringList(existing.sourcesJson).toMutableList()
+            val sources = existingSources.toMutableList()
             if ("android" !in sources) sources.add("android")
             db.appOpenDao().upsert(
                 existing.copy(
@@ -156,7 +165,36 @@ class CherryRepository(
                 )
             )
         }
-        ratingEngine.catchUpSettlements(today)
+
+        // Enqueue app_open for THIS Android client even if "web" was already recorded for today!
+        if (!alreadySentForAndroid || "android" !in existingSources) {
+            prefs.setLastAppOpenSentDate(todayStr)
+            db.outboxDao().insert(
+                OutboxOpEntity(
+                    opId = UUID.randomUUID().toString(),
+                    entity = "app_open",
+                    recordId = todayStr,
+                    action = "create",
+                    fieldsJson = JsonCodecs.json.encodeToString(
+                        buildJsonObject {
+                            put("date_str", JsonPrimitive(todayStr))
+                            put("source", JsonPrimitive("android"))
+                            put("client_id", JsonPrimitive(prefs.clientId))
+                        }
+                    ),
+                    editedAtIso = nowIso,
+                    status = "pending",
+                )
+            )
+            SyncWorker.enqueueImmediate(context, prefs.serverUrl.value)
+        }
+
+        if (syncFirst) {
+            val res = syncNowWithStatus(isBackground = false)
+            if (res !is SyncResult.Synced) {
+                ratingEngine.catchUpSettlements(today)
+            }
+        }
     }
 
     // --- Tasks ---
@@ -290,7 +328,7 @@ class CherryRepository(
                 }
             } else {
                 val days = JsonCodecs.decodeIntList(existing.scheduledDaysJson)
-                if (CherryCalendar.isTaskExpired(existing.periodId, days, existing.targetDate, today)) {
+                if (CherryCalendar.isTaskExpired(existing.periodId, days, existing.targetDate, today, existing.startDay, existing.endDay)) {
                     return TaskUpdateResult.Blocked("Past due — cannot mark Done after final day.")
                 }
                 if (existing.tier.equals("Should Do", ignoreCase = true) && !canCompleteShouldDo(today)) {
@@ -471,7 +509,9 @@ class CherryRepository(
         val d = CherryCalendar.parseDate(dateStr)
         val (_, periodId) = CherryCalendar.getPeriodForDay(d)
         val period = ensurePeriod(periodId)
-        val jpValue = RatingConstants.round2((baseScore + extra) * servings)
+        val cleanBase = baseScore.coerceIn(0.0, 10.0)
+        val cleanServings = servings.coerceAtLeast(0.01)
+        val jpValue = RatingConstants.round2((cleanBase + extra) * cleanServings)
         val priorSum = db.jpDao().sumByPeriod(periodId)
         val exceeds = (priorSum + jpValue) > period.jpLimit
         val nowIso = JsonCodecs.nowUtcIso()
@@ -482,9 +522,9 @@ class CherryRepository(
             periodId = periodId,
             dateStr = dateStr,
             foodItem = foodItem.trim(),
-            baseScore = baseScore,
+            baseScore = cleanBase,
             modifiers = extra,
-            servings = servings,
+            servings = cleanServings,
             jpValue = jpValue,
             notes = notes.trim(),
             exceededLimit = exceeds,
@@ -501,9 +541,9 @@ class CherryRepository(
                 put("date_str", JsonPrimitive(dateStr))
                 put("period_id", JsonPrimitive(periodId))
                 put("food_item", JsonPrimitive(entry.foodItem))
-                put("base_score", JsonPrimitive(baseScore))
+                put("base_score", JsonPrimitive(cleanBase))
                 put("modifiers", JsonPrimitive(extra))
-                put("servings", JsonPrimitive(servings))
+                put("servings", JsonPrimitive(cleanServings))
                 put("jp_value", JsonPrimitive(jpValue))
                 put("notes", JsonPrimitive(entry.notes))
             },
@@ -775,17 +815,54 @@ class CherryRepository(
 
     // --- Morning Settlement ---
 
-    suspend fun acknowledgeMorningSettlement() {
-        db.ratingEventDao().acknowledgeAllSettlement(JsonCodecs.nowUtcIso())
+    suspend fun acknowledgeMorningSettlement(events: List<RatingEventEntity> = emptyList()) {
+        val nowIso = JsonCodecs.nowUtcIso()
+        val eventIds = events.map { it.eventId }.filter { it.isNotBlank() }.distinct()
+        val dates = events.map { it.dateStr }.filter { it.isNotBlank() }.distinct()
+
+        if (eventIds.isNotEmpty()) {
+            db.ratingEventDao().acknowledgeByIds(eventIds, nowIso)
+        }
+        if (dates.isNotEmpty()) {
+            db.ratingEventDao().acknowledgeByDates(dates, nowIso)
+        }
+        if (eventIds.isEmpty() && dates.isEmpty()) {
+            db.ratingEventDao().acknowledgeAllSettlement(nowIso)
+        }
+
+        // Propagate ack to server so NEITHER Android sync NOR Web ever re-shows this day's overnight update.
+        val recordKey = dates.sorted().joinToString(",").ifBlank {
+            CherryCalendar.formatDate(CherryCalendar.todayLocal())
+        }
+        enqueueOp(
+            entity = "settlement_ack",
+            recordId = recordKey,
+            action = "update",
+            fields = buildJsonObject {
+                put("event_ids", JsonArray(eventIds.map { JsonPrimitive(it) }))
+                put("dates", JsonArray(dates.map { JsonPrimitive(it) }))
+                put("client_id", JsonPrimitive(prefs.clientId))
+                put("source", JsonPrimitive("android"))
+            },
+            editedAtIso = nowIso,
+        )
     }
 
     // --- Sync Protocol ---
 
-    suspend fun syncNow(): Boolean = syncMutex.withLock {
+    suspend fun syncNow(isBackground: Boolean = false): Boolean =
+        syncNowWithStatus(isBackground = isBackground) is SyncResult.Synced
+
+    suspend fun syncNowWithStatus(isBackground: Boolean = false): SyncResult = syncMutex.withLock {
         val baseUrl = prefs.serverUrl.value
+        if (isBackground && SyncWorker.isTailscaleUrl(baseUrl) && !SyncWorker.isTailscaleConnected(context)) {
+            prefs.setSyncState(connected = false, status = "Tailscale disconnected")
+            return SyncResult.SkippedNoTailscale
+        }
+
         val pending = db.outboxDao().getPending()
         var out = syncClient.pushAndPull(baseUrl, prefs.clientId, pending, includeSnapshot = true)
-        if (out is SyncOutcome.Offline) {
+        if (out is SyncOutcome.Offline && !isBackground) {
             // Brief retry for fresh Tailscale tunnel handshake before marking disconnected
             delay(700L)
             out = syncClient.pushAndPull(baseUrl, prefs.clientId, pending, includeSnapshot = true)
@@ -793,7 +870,7 @@ class CherryRepository(
         return when (out) {
             is SyncOutcome.Offline -> {
                 prefs.setSyncState(connected = false, status = out.reason)
-                false
+                SyncResult.Offline(out.reason)
             }
             is SyncOutcome.Success -> {
                 val resp = out.response
@@ -812,7 +889,7 @@ class CherryRepository(
                 val label = if (acked.isNotEmpty()) "Synced ${acked.size} change(s)" else "Up to date"
                 prefs.setSyncState(connected = true, status = label, syncedAtIso = syncedIso)
                 refreshWidgets()
-                true
+                SyncResult.Synced
             }
         }
     }
@@ -845,10 +922,10 @@ class CherryRepository(
                     summaryNotes = obj.str("summary_notes") ?: "",
                     noticeItemsJson = JsonCodecs.encodeNoteItems(JsonCodecs.parseNoteItemsElement(obj["notice_items"])),
                     insightItemsJson = JsonCodecs.encodeNoteItems(JsonCodecs.parseNoteItemsElement(obj["insight_items"])),
-                    startRating = obj.dbl("start_rating") ?: existing?.startRating,
-                    endRating = obj.dbl("end_rating") ?: existing?.endRating,
-                    endPercent = obj.dbl("end_percent") ?: existing?.endPercent,
-                    endTier = obj.str("end_tier") ?: existing?.endTier,
+                    startRating = obj.dbl("start_rating"),
+                    endRating = obj.dbl("end_rating"),
+                    endPercent = obj.dbl("end_percent"),
+                    endTier = obj.str("end_tier"),
                     updatedAt = JsonCodecs.nowUtcIso(),
                 )
             )
@@ -920,17 +997,16 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
-            // Preserve any pending local JP creates not yet synced
+            // Preserve any pending local JP creates across ALL periods (not just today's)
             val pendingJpIds = db.outboxDao().getPending()
                 .filter { it.entity == "jp_entry" && it.action == "create" }
                 .map { it.recordId }
-                .toSet()
+                .distinct()
             val pendingJp = if (pendingJpIds.isEmpty()) {
                 emptyList()
             } else {
-                db.jpDao().getByPeriod(
-                    CherryCalendar.getPeriodForDay(CherryCalendar.todayLocal()).second
-                ).filter { it.entryId in pendingJpIds && list.none { s -> s.entryId == it.entryId } }
+                db.jpDao().getByIds(pendingJpIds)
+                    .filter { local -> list.none { s -> s.entryId == local.entryId } }
             }
             db.jpDao().clearAll()
             db.jpDao().upsertAll(list + pendingJp)
@@ -958,17 +1034,16 @@ class CherryRepository(
                     updatedAt = obj.str("updated_at").orEmpty(),
                 )
             }
-            // Preserve any pending local violation creates not yet synced
+            // Preserve any pending local violation creates across ALL periods (not just today's)
             val pendingViolIds = db.outboxDao().getPending()
                 .filter { it.entity == "violation" && it.action == "create" }
                 .map { it.recordId }
-                .toSet()
+                .distinct()
             val pendingViol = if (pendingViolIds.isEmpty()) {
                 emptyList()
             } else {
-                db.violationDao().getByPeriod(
-                    CherryCalendar.getPeriodForDay(CherryCalendar.todayLocal()).second
-                ).filter { it.violationId in pendingViolIds && list.none { s -> s.violationId == it.violationId } }
+                db.violationDao().getByIds(pendingViolIds)
+                    .filter { local -> list.none { s -> s.violationId == local.violationId } }
             }
             db.violationDao().clearAll()
             db.violationDao().upsertAll(list + pendingViol)
@@ -1020,14 +1095,28 @@ class CherryRepository(
             )
         }
 
-        // 8. Morning settlement events + synced heatmap history (events & snapshots)
-        (snapshot["morning_settlement"] as? JsonObject)?.let { ms ->
-            val events = (ms["events"] as? JsonArray)?.mapNotNull { el ->
+        // 8. Morning settlement events + synced heatmap history (reconcile cleanly — no ghost/stale events!)
+        val pendingAckOps = db.outboxDao().getPending().filter { it.entity == "settlement_ack" }
+        val pendingAckEventIds = mutableSetOf<String>()
+        val pendingAckDates = mutableSetOf<String>()
+        pendingAckOps.forEach { op ->
+            val fields = JsonCodecs.parseJsonObject(op.fieldsJson)
+            (fields["event_ids"] as? JsonArray)?.mapNotNull { it.toString().trim('"').takeIf(String::isNotBlank) }
+                ?.let { pendingAckEventIds.addAll(it) }
+            (fields["dates"] as? JsonArray)?.mapNotNull { it.toString().trim('"').takeIf(String::isNotBlank) }
+                ?.let { pendingAckDates.addAll(it) }
+        }
+        val nowIso = JsonCodecs.nowUtcIso()
+
+        val morningEvents = ((snapshot["morning_settlement"] as? JsonObject)?.get("events") as? JsonArray)
+            ?.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val id = obj.str("event_id") ?: return@mapNotNull null
+                val dStr = obj.str("date_str").orEmpty()
+                val localAck = if (id in pendingAckEventIds || dStr in pendingAckDates) nowIso else null
                 RatingEventEntity(
                     eventId = id,
-                    dateStr = obj.str("date_str").orEmpty(),
+                    dateStr = dStr,
                     periodId = obj.str("period_id").orEmpty(),
                     seasonId = obj.str("season_id").orEmpty(),
                     eventType = obj.str("event_type").orEmpty(),
@@ -1040,40 +1129,53 @@ class CherryRepository(
                     sourceId = obj.str("source_id"),
                     description = obj.str("description").orEmpty(),
                     isOvernightSettlement = true,
-                    acknowledgedAt = obj.str("acknowledged_at"),
+                    acknowledgedAt = obj.str("acknowledged_at") ?: localAck,
                     createdAt = obj.str("created_at").orEmpty(),
                 )
             } ?: emptyList()
-            if (events.isNotEmpty()) db.ratingEventDao().upsertAll(events)
+
+        val serverEvents = (snapshot["rating_events"] as? JsonArray)?.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj.str("event_id") ?: return@mapNotNull null
+            val dStr = obj.str("date_str").orEmpty()
+            val isOvernight = obj.boolVal("is_overnight_settlement") ?: false
+            val serverAck = obj.str("acknowledged_at")
+            val localAck = if (isOvernight && (id in pendingAckEventIds || dStr in pendingAckDates)) nowIso else null
+            RatingEventEntity(
+                eventId = id,
+                dateStr = dStr,
+                periodId = obj.str("period_id").orEmpty(),
+                seasonId = obj.str("season_id").orEmpty(),
+                eventType = obj.str("event_type").orEmpty(),
+                delta = obj.dbl("delta") ?: 0.0,
+                percentDelta = obj.dbl("percent_delta") ?: 0.0,
+                ratingBefore = obj.dbl("rating_before") ?: 0.0,
+                ratingAfter = obj.dbl("rating_after") ?: 0.0,
+                tierBefore = obj.str("tier_before").orEmpty(),
+                tierAfter = obj.str("tier_after").orEmpty(),
+                sourceId = obj.str("source_id"),
+                description = obj.str("description").orEmpty(),
+                isOvernightSettlement = isOvernight,
+                acknowledgedAt = serverAck ?: localAck,
+                createdAt = obj.str("created_at").orEmpty(),
+            )
         }
 
-        (snapshot["rating_events"] as? JsonArray)?.let { arr ->
-            val events = arr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val id = obj.str("event_id") ?: return@mapNotNull null
-                RatingEventEntity(
-                    eventId = id,
-                    dateStr = obj.str("date_str").orEmpty(),
-                    periodId = obj.str("period_id").orEmpty(),
-                    seasonId = obj.str("season_id").orEmpty(),
-                    eventType = obj.str("event_type").orEmpty(),
-                    delta = obj.dbl("delta") ?: 0.0,
-                    percentDelta = obj.dbl("percent_delta") ?: 0.0,
-                    ratingBefore = obj.dbl("rating_before") ?: 0.0,
-                    ratingAfter = obj.dbl("rating_after") ?: 0.0,
-                    tierBefore = obj.str("tier_before").orEmpty(),
-                    tierAfter = obj.str("tier_after").orEmpty(),
-                    sourceId = obj.str("source_id"),
-                    description = obj.str("description").orEmpty(),
-                    isOvernightSettlement = obj.boolVal("is_overnight_settlement") ?: false,
-                    acknowledgedAt = obj.str("acknowledged_at"),
-                    createdAt = obj.str("created_at").orEmpty(),
-                )
+        if (serverEvents != null) {
+            // Merge morning events (in case any are older than heatmap_start) while replacing all stale local events
+            val merged = LinkedHashMap<String, RatingEventEntity>()
+            serverEvents.forEach { merged[it.eventId] = it }
+            morningEvents.forEach { merged[it.eventId] = it }
+            db.ratingEventDao().clearAll()
+            if (merged.isNotEmpty()) {
+                db.ratingEventDao().upsertAll(merged.values.toList())
             }
-            if (events.isNotEmpty()) db.ratingEventDao().upsertAll(events)
+        } else if (morningEvents.isNotEmpty()) {
+            db.ratingEventDao().upsertAll(morningEvents)
         }
 
         (snapshot["daily_snapshots"] as? JsonArray)?.let { arr ->
+            db.dailySnapshotDao().clearAll()
             arr.forEach { el ->
                 val obj = el as? JsonObject ?: return@forEach
                 val ds = obj.str("date_str") ?: return@forEach
@@ -1095,7 +1197,7 @@ class CherryRepository(
             }
         }
 
-        // 9. App opens
+        // 9. App opens & client presence awareness
         (snapshot["app_opens"] as? JsonArray)?.let { arr ->
             val list = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
@@ -1112,5 +1214,41 @@ class CherryRepository(
             }
             if (list.isNotEmpty()) db.appOpenDao().upsertAll(list)
         }
+
+        (snapshot["client_presence"] as? JsonArray)?.let { arr ->
+            val todayStr = CherryCalendar.formatDate(CherryCalendar.todayLocal())
+            val parts = arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val label = obj.str("label") ?: obj.str("source") ?: return@mapNotNull null
+                val shortLabel = when {
+                    label.startsWith("Web", ignoreCase = true) -> "Web"
+                    label.startsWith("Android", ignoreCase = true) -> "Android"
+                    else -> label
+                }
+                val loginDate = obj.str("last_login_date")
+                val loginAt = obj.str("last_login_at")
+                val loginText = when {
+                    loginDate == null -> "never opened"
+                    loginDate == todayStr -> {
+                        val hm = formatLocalHm(loginAt)
+                        if (hm != null) "today $hm" else "today"
+                    }
+                    else -> loginDate.takeLast(5)
+                }
+                "$shortLabel: $loginText"
+            }
+            if (parts.isNotEmpty()) {
+                prefs.setClientPresenceSummary(parts.joinToString(" · "))
+            }
+        }
+    }
+
+    private fun formatLocalHm(iso: String?): String? {
+        if (iso.isNullOrBlank()) return null
+        return runCatching {
+            val normalized = if (iso.endsWith("Z") || iso.contains("+")) iso else "${iso}Z"
+            val zdt = Instant.parse(normalized).atZone(CherryCalendar.ZONE)
+            "%02d:%02d".format(zdt.hour, zdt.minute)
+        }.getOrNull()
     }
 }

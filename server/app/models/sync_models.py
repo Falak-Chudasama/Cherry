@@ -17,6 +17,7 @@ SyncEntity = Literal[
     "period_notes",
     "settings",
     "app_open",
+    "settlement_ack",
 ]
 
 SyncAction = Literal["create", "update", "delete"]
@@ -38,6 +39,7 @@ class SyncRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     client_id: str = Field(default="android", alias="clientId")
+    client_source: Optional[str] = Field(default=None, alias="clientSource")
     ops: List[SyncOperation] = Field(default_factory=list)
     include_snapshot: bool = Field(default=True, alias="includeSnapshot")
 

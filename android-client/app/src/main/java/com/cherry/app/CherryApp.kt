@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 class CherryGraph(context: Context) {
     val db: CherryDatabase = CherryDatabase.get(context)
@@ -48,12 +49,13 @@ class CherryApp : Application(), ImageLoaderFactory {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var debounceSyncJob: Job? = null
+    private val activeVpnNetworks = ConcurrentHashMap.newKeySet<Network>()
 
-    fun triggerInstantSync(delayMs: Long = 300L) {
+    fun triggerInstantSync(delayMs: Long = 300L, isBackground: Boolean = false) {
         debounceSyncJob?.cancel()
         debounceSyncJob = appScope.launch {
             if (delayMs > 0L) delay(delayMs)
-            graph.repository.syncNow()
+            graph.repository.syncNowWithStatus(isBackground = isBackground)
         }
     }
 
@@ -61,19 +63,40 @@ class CherryApp : Application(), ImageLoaderFactory {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                // Fire quickly when Wi-Fi, mobile data, or Tailscale VPN tunnel comes online
-                triggerInstantSync(delayMs = 900L)
+                val caps = cm.getNetworkCapabilities(network)
+                val isVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                if (isVpn) {
+                    val wasNew = activeVpnNetworks.add(network)
+                    if (wasNew) {
+                        // Fire once on VPN connect transition: both in-process & durable WorkManager sync
+                        triggerInstantSync(delayMs = 900L, isBackground = true)
+                        SyncWorker.enqueueImmediate(this@CherryApp, graph.prefs.serverUrl.value)
+                    }
+                } else if (!SyncWorker.isTailscaleUrl(graph.prefs.serverUrl.value)) {
+                    triggerInstantSync(delayMs = 900L, isBackground = true)
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    triggerInstantSync(delayMs = 700L)
+                    // Only sync ONCE when a network newly becomes a VPN (avoid capability-change spam!)
+                    val wasNew = activeVpnNetworks.add(network)
+                    if (wasNew) {
+                        triggerInstantSync(delayMs = 900L, isBackground = true)
+                        SyncWorker.enqueueImmediate(this@CherryApp, graph.prefs.serverUrl.value)
+                    }
+                } else {
+                    activeVpnNetworks.remove(network)
                 }
             }
 
             override fun onLost(network: Network) {
-                // Re-check reachability after interface switch/disconnect (zero polling loop)
-                triggerInstantSync(delayMs = 600L)
+                val removedVpn = activeVpnNetworks.remove(network)
+                if (removedVpn && activeVpnNetworks.isEmpty()) {
+                    graph.prefs.setSyncState(connected = false, status = "Tailscale disconnected")
+                    // Re-arm a durable VPN-constrained background sync for the next time Tailscale connects
+                    SyncWorker.enqueueWhenTailscaleConnected(this@CherryApp, graph.prefs.serverUrl.value)
+                }
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }
@@ -93,12 +116,18 @@ class CherryApp : Application(), ImageLoaderFactory {
         ReminderScheduler.ensureChannels(this)
         com.cherry.app.reminders.TaskAlarmStore.init(this)
         SyncWorker.schedulePeriodic(this)
+        SyncWorker.enqueueWhenTailscaleConnected(this, graph.prefs.serverUrl.value)
         registerNetworkCallbacks()
 
+        // Background-safe startup: NEVER fabricate a user login (app_open) from Application.onCreate(),
+        // because WorkManager, alarms, and boot receivers also instantiate CherryApp in the background.
         appScope.launch {
             graph.repository.purgeExpiredPeriodReminders()
-            graph.repository.recordAppOpenToday()
-            graph.repository.syncNow()
+            if (SyncWorker.isTailscaleConnected(this@CherryApp) ||
+                !SyncWorker.isTailscaleUrl(graph.prefs.serverUrl.value)
+            ) {
+                graph.repository.syncNowWithStatus(isBackground = true)
+            }
         }
     }
 

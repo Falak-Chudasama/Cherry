@@ -155,12 +155,112 @@ class AccountabilityService:
         return [ViolationRecordModel(**doc) async for doc in cursor]
 
     async def delete_violation(self, violation_id: str) -> bool:
+        existing = await self.db.violations.find_one({"violation_id": violation_id, "deleted_at": None})
+        if not existing:
+            return False
         now = datetime.utcnow()
         res = await self.db.violations.update_one(
             {"violation_id": violation_id, "deleted_at": None},
             {"$set": {"deleted_at": now, "updated_at": now, "field_timestamps.deleted_at": now}},
         )
-        return res.modified_count > 0
+        if res.modified_count <= 0:
+            return False
+
+        period_id = existing.get("period_id") or existing.get("quarter_id")
+        if period_id:
+            await rating_service._recompute_period_qk_balances([period_id])
+
+        # If this violation incurred a 0-QK rating penalty on an unsettled day (e.g. today),
+        # remove that event and recalculate current rating cleanly.
+        date_str = existing.get("date_str")
+        profile = await rating_service.get_or_init_profile()
+        is_settled = bool(profile.last_settled_date and date_str and date_str <= profile.last_settled_date)
+        if is_settled:
+            await rating_service.recompute_from_date(date_str)
+        else:
+            pen_ev = await self.db.rating_events.find_one(
+                {
+                    "source_id": violation_id,
+                    "event_type": {"$in": ["violation_no_qk", "jp_overage_no_qk"]},
+                }
+            )
+            if pen_ev:
+                await self.db.rating_events.delete_one({"event_id": pen_ev["event_id"]})
+                # Re-sync today's rating from last settled snapshot + surviving live events
+                await self._rebalance_unsettled_rating()
+        return True
+
+    async def _rebalance_unsettled_rating(self) -> None:
+        from app.core.config import settings as app_cfg
+        profile = await rating_service.get_or_init_profile()
+        scale_min, scale_max = profile.scale_min, profile.scale_max
+        if profile.last_settled_date:
+            snap = await self.db.daily_rating_snapshots.find_one({"date_str": profile.last_settled_date})
+            start_after = profile.last_settled_date
+            base_rating = float(snap["end_rating"]) if snap else max(scale_min, min(scale_max, app_cfg.RATING_INITIAL))
+            if snap:
+                scale_max = float(snap.get("scale_max", scale_max))
+                reset_ev = await self.db.rating_events.find_one(
+                    {"date_str": profile.last_settled_date, "event_type": "seasonal_reset"},
+                    sort=[("created_at", -1)],
+                )
+                if reset_ev:
+                    base_rating = float(reset_ev["rating_after"])
+            live_query: Dict[str, Any] = {"date_str": {"$gt": start_after}, "is_overnight_settlement": False}
+        else:
+            base_rating = max(scale_min, min(scale_max, app_cfg.RATING_INITIAL))
+            live_query = {"is_overnight_settlement": False}
+
+        from app.services.rating_service import (
+            GAIN_EVENT_TYPES,
+            LOSS_EVENT_TYPES,
+            clamp_rating,
+            compute_percent,
+            get_tier_for_rating,
+        )
+        live_cursor = self.db.rating_events.find(live_query).sort([("date_str", 1), ("created_at", 1), ("_id", 1)])
+        live_events = [doc async for doc in live_cursor]
+        if live_events:
+            by_date: Dict[str, List[Dict[str, Any]]] = {}
+            for ev in live_events:
+                by_date.setdefault(ev["date_str"], []).append(ev)
+            await self.db.rating_events.delete_many({"event_id": {"$in": [e["event_id"] for e in live_events]}})
+            await self.db.profile_state.update_one(
+                {"profile_id": "default"},
+                {
+                    "$set": {
+                        "current_rating": base_rating,
+                        "current_tier": get_tier_for_rating(base_rating, scale_max),
+                        "current_percent": compute_percent(base_rating, scale_max),
+                    }
+                },
+            )
+            for d_str in sorted(by_date.keys()):
+                _, s_max = await rating_service._get_season_scale(cal.get_season_for_day(cal.parse_date(d_str)))
+                replayed_done: Dict[str, float] = {}
+                gains = [e for e in by_date[d_str] if e.get("event_type") in GAIN_EVENT_TYPES]
+                losses = [e for e in by_date[d_str] if e.get("event_type") in LOSS_EVENT_TYPES]
+                for ev in gains:
+                    if ev.get("event_type") == "routine_all_done":
+                        continue
+                    await rating_service._replay_live_event(ev, d_str, s_max, replayed_done)
+                await rating_service.sync_daily_routine_bonus(d_str)
+                for ev in losses:
+                    if ev.get("event_type") == "routine_all_uncomplete":
+                        continue
+                    await rating_service._replay_live_event(ev, d_str, s_max, replayed_done)
+        else:
+            r = clamp_rating(base_rating, scale_min, scale_max)
+            await self.db.profile_state.update_one(
+                {"profile_id": "default"},
+                {
+                    "$set": {
+                        "current_rating": r,
+                        "current_tier": get_tier_for_rating(r, scale_max),
+                        "current_percent": compute_percent(r, scale_max),
+                    }
+                },
+            )
 
     async def update_violation(self, violation_id: str, updates: Dict[str, Any]) -> Optional[ViolationRecordModel]:
         now = datetime.utcnow()
@@ -251,6 +351,7 @@ class AccountabilityService:
                 ),
                 source="jp_overage",
                 jp_entry_id=entry.entry_id,
+                edited_at=edited_at,
             )
 
         return entry, period_summary

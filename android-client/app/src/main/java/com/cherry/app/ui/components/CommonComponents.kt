@@ -830,7 +830,7 @@ fun MorningSettlementCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (gain > 0) {
                         Text(
-                            "+${"%.1f".format(gain)}",
+                            "+${com.cherry.app.domain.LocalRatingEngine.stripTrailingZeros(gain)}",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontFeatureSettings = "tnum",
@@ -840,7 +840,7 @@ fun MorningSettlementCard(
                     }
                     if (loss < 0) {
                         Text(
-                            "%.1f".format(loss),
+                            com.cherry.app.domain.LocalRatingEngine.stripTrailingZeros(loss),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontFeatureSettings = "tnum",
@@ -868,7 +868,7 @@ fun MorningSettlementCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = (if (ev.delta >= 0) "+" else "") + "%.1f".format(ev.delta),
+                        text = (if (ev.delta >= 0) "+" else "") + com.cherry.app.domain.LocalRatingEngine.stripTrailingZeros(ev.delta),
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontFeatureSettings = "tnum",

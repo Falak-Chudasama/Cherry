@@ -22,6 +22,7 @@ from app.models.task_models import (
 from app.services.rating_service import (
     rating_service,
     get_task_last_scheduled_date,
+    get_task_scheduled_dates,
     get_task_status_for_date,
 )
 
@@ -123,7 +124,9 @@ class TaskService:
         task_id: Optional[str] = None,
         routine_carry_status: Optional[str] = None,
         source_routine_id: Optional[str] = None,
+        daily_statuses: Optional[Dict[str, KanbanStatus]] = None,
         edited_at: Optional[datetime] = None,
+        completion_date_str: Optional[str] = None,
     ) -> TaskModel:
         t_id = task_id or str(uuid.uuid4())
         now = edited_at or datetime.utcnow()
@@ -179,6 +182,13 @@ class TaskService:
             "order_index": now,
         }
 
+        clean_daily_statuses: Dict[str, KanbanStatus] = {}
+        if daily_statuses:
+            for ds_date, ds_status in daily_statuses.items():
+                if ds_status in ("Not started", "In progress", "Done"):
+                    clean_daily_statuses[str(ds_date)] = ds_status  # type: ignore[assignment]
+                    field_ts[f"daily_statuses:{ds_date}"] = now
+
         task = TaskModel(
             task_id=t_id,
             period_id=period_id,
@@ -197,11 +207,12 @@ class TaskService:
             subtasks=built_subtasks,
             routine_carry_status=routine_carry_status,  # type: ignore[arg-type]
             source_routine_id=source_routine_id,
+            daily_statuses=clean_daily_statuses,
             order_index=next_order_index,
             field_timestamps=field_ts,
             created_at=now,
             updated_at=now,
-            completed_at=now if status == "Done" else None,
+            completed_at=now if (status == "Done" or "Done" in clean_daily_statuses.values()) else None,
         )
 
         await self.db.tasks.insert_one(task.model_dump())
@@ -212,12 +223,23 @@ class TaskService:
                 {"$addToSet": {"todo_ids": t_id}},
             )
 
-        if status == "Done":
-            await rating_service.apply_task_status_change(task, was_done=False, is_done=True, date_str=target_date)
-        elif (task.tier or "").lower() == "routine":
-            # Adding an undone routine today can revert an already-earned +1% all-routines bonus
-            today_str = cal.format_date(cal.today_local())
-            await rating_service.sync_daily_routine_bonus(today_str)
+        is_routine = "routine" in (task.tier or "").lower()
+        today_d = cal.today_local()
+        today_str = cal.format_date(today_d)
+        if is_routine:
+            dates_to_sync = set(clean_daily_statuses.keys())
+            if today_d in get_task_scheduled_dates(task):
+                dates_to_sync.add(today_str)
+            for ds_date in sorted(dates_to_sync):
+                await rating_service.sync_daily_routine_bonus(ds_date)
+        elif status == "Done":
+            effective_done_date = completion_date_str or target_date or today_str
+            await rating_service.apply_task_status_change(
+                task,
+                was_done=False,
+                is_done=True,
+                date_str=effective_done_date,
+            )
 
         return task
 

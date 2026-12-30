@@ -189,6 +189,7 @@ private fun OverlayContent(
                     scope.launch {
                         val b = baseStr.toDoubleOrNull() ?: 5.0
                         val s = servingsStr.toDoubleOrNull() ?: 1.0
+                        graph.repository.recordAppOpenToday(syncFirst = false)
                         graph.repository.logJunkPoints(input.trim(), b, 0.0, s)
                         onDone("JP logged")
                     }
@@ -198,6 +199,7 @@ private fun OverlayContent(
                 val r = selectedRule
                 if (r != null) {
                     scope.launch {
+                        graph.repository.recordAppOpenToday(syncFirst = false)
                         graph.repository.logViolation(r.ruleId, r.name, input.trim())
                         onDone("Violation recorded")
                     }
@@ -206,6 +208,7 @@ private fun OverlayContent(
             else -> {
                 if (input.isNotBlank()) {
                     scope.launch {
+                        graph.repository.recordAppOpenToday(syncFirst = false)
                         val effectiveAlarm = manualOverrideMs ?: if (dismissedMatch) null else parsed.triggerAtMs
                         val taskTitle = if (effectiveAlarm != null && manualOverrideMs == null && !dismissedMatch && parsed.cleanTitle.isNotBlank()) {
                             parsed.cleanTitle

@@ -107,8 +107,14 @@ class SyncService:
         results: List[SyncOpResult] = []
         affected_dates: Set[str] = set()
 
+        # Record sync heartbeat WITHOUT fabricating a user login (app_open).
+        await rating_service.record_client_sync(
+            client_id=req.client_id,
+            source=req.client_source,
+        )
+
         for op in req.ops:
-            res = await self._process_single_op(req.client_id, op, affected_dates)
+            res = await self._process_single_op(req.client_id, req.client_source, op, affected_dates)
             results.append(res)
 
         recomputed_dates: List[str] = []
@@ -158,6 +164,7 @@ class SyncService:
     async def _process_single_op(
         self,
         client_id: str,
+        client_source: Optional[str],
         op: SyncOperation,
         affected_dates: Set[str],
     ) -> SyncOpResult:
@@ -176,7 +183,7 @@ class SyncService:
         edited_at = _to_naive_utc(op.edited_at)
 
         try:
-            status, reason = await self._dispatch_op(op, edited_at, affected_dates)
+            status, reason = await self._dispatch_op(client_id, client_source, op, edited_at, affected_dates)
         except ValueError as exc:
             status, reason = "rejected", str(exc)
         except Exception as exc:
@@ -205,13 +212,17 @@ class SyncService:
 
     async def _dispatch_op(
         self,
+        client_id: str,
+        client_source: Optional[str],
         op: SyncOperation,
         edited_at: datetime,
         affected_dates: Set[str],
     ) -> tuple[str, Optional[str]]:
         entity = op.entity
         if entity == "app_open":
-            return await self._apply_app_open(op, edited_at, affected_dates)
+            return await self._apply_app_open(client_id, client_source, op, edited_at, affected_dates)
+        if entity == "settlement_ack":
+            return await self._apply_settlement_ack(client_id, client_source, op)
         if entity == "task":
             return await self._apply_task(op, edited_at, affected_dates)
         if entity == "routine_definition":
@@ -234,6 +245,8 @@ class SyncService:
 
     async def _apply_app_open(
         self,
+        client_id: str,
+        client_source: Optional[str],
         op: SyncOperation,
         edited_at: datetime,
         affected_dates: Set[str],
@@ -242,10 +255,40 @@ class SyncService:
             return "rejected", "app_open records cannot be deleted."
         date_str = str(op.fields.get("date_str") or op.record_id)
         d = cal.parse_date(date_str)  # validates YYYY-MM-DD
-        source = str(op.fields.get("source") or "android")
+        source = str(op.fields.get("source") or client_source or "android")
+        resolved_client_id = str(op.fields.get("client_id") or client_id or source)
         await calendar_service.ensure_day_exists(d)
-        await rating_service.record_app_open(date_str=date_str, source=source)
+        await rating_service.record_app_open(
+            date_str=date_str,
+            source=source,
+            client_id=resolved_client_id,
+            opened_at=edited_at,
+        )
         affected_dates.add(date_str)
+        return "applied", None
+
+    async def _apply_settlement_ack(
+        self,
+        client_id: str,
+        client_source: Optional[str],
+        op: SyncOperation,
+    ) -> tuple[str, Optional[str]]:
+        if op.action == "delete":
+            return "rejected", "settlement_ack cannot be deleted."
+        raw_ids = op.fields.get("event_ids")
+        event_ids = [str(x) for x in raw_ids if x] if isinstance(raw_ids, list) else None
+        raw_dates = op.fields.get("dates")
+        dates = [str(x) for x in raw_dates if x] if isinstance(raw_dates, list) else None
+        if not event_ids and not dates and op.record_id and len(op.record_id) == 10 and op.record_id[4] == "-":
+            dates = [op.record_id]
+        source = str(op.fields.get("source") or client_source or "android")
+        resolved_client_id = str(op.fields.get("client_id") or client_id or source)
+        await rating_service.acknowledge_morning_settlement(
+            event_ids=event_ids,
+            dates=dates,
+            client_id=resolved_client_id,
+            source=source,
+        )
         return "applied", None
 
     async def _apply_task(
@@ -315,6 +358,9 @@ class SyncService:
                         f"Cannot mark '{temp_task.title}' Done after its final day ({cal.format_date(last_d)}).",
                     )
 
+            raw_daily_statuses = f.get("daily_statuses")
+            daily_statuses = raw_daily_statuses if isinstance(raw_daily_statuses, dict) else None
+
             created = await task_service.create_task(
                 task_id=op.record_id,
                 period_id=period_id,
@@ -333,11 +379,17 @@ class SyncService:
                 subtasks=f.get("subtasks"),
                 routine_carry_status=f.get("routine_carry_status"),
                 source_routine_id=f.get("source_routine_id"),
+                daily_statuses=daily_statuses,
                 edited_at=edited_at,
+                completion_date_str=edited_date_str,
             )
             # Mark scheduled dates and completion date for recomputation if past settled date
             if target_date:
                 affected_dates.add(target_date)
+            if status == "Done":
+                affected_dates.add(edited_date_str)
+            if daily_statuses:
+                affected_dates.update(str(ds) for ds in daily_statuses.keys())
             for d in get_task_scheduled_dates(created):
                 affected_dates.add(cal.format_date(d))
             return "applied", None
@@ -945,6 +997,8 @@ class SyncService:
         opens_cursor = self.db.app_opens.find({"date_str": {"$in": window_dates}})
         app_opens = [_serialize(doc) async for doc in opens_cursor]
 
+        client_presence = _serialize(await rating_service.get_client_presence())
+
         heatmap_start = max("2026-12-01", f"{today_d.year:04d}-01-01")
         ev_cursor = self.db.rating_events.find(
             {"date_str": {"$gte": heatmap_start}}
@@ -973,6 +1027,7 @@ class SyncService:
             "rating_events": rating_events,
             "daily_snapshots": daily_snapshots,
             "app_opens": app_opens,
+            "client_presence": client_presence,
         }
 
 

@@ -278,6 +278,8 @@ class LocalRatingEngine(private val db: CherryDatabase) {
     }
 
     private suspend fun settleDay(targetDate: LocalDate) {
+        // Never settle today or future dates — overnight settlement only runs after 12:00 AM.
+        if (!targetDate.isBefore(CherryCalendar.todayLocal())) return
         val targetStr = CherryCalendar.formatDate(targetDate)
         if (db.dailySnapshotDao().getByDate(targetStr) != null) return
 
@@ -294,8 +296,71 @@ class LocalRatingEngine(private val db: CherryDatabase) {
 
         db.periodDao().setStartRatingIfNull(periodId, startRating)
 
-        // 1. No-login penalty
+        // --- Read-only pre-scan ---
         val appOpened = db.appOpenDao().getByDate(targetStr) != null
+
+        val tasks = db.taskDao().getByPeriod(periodId)
+        var routineTotal = 0
+        var routineMissed = 0
+        val expiredTasks = mutableListOf<TaskEntity>()
+
+        for (t in tasks) {
+            val scheduled = isScheduledOnDay(t, dayNum, meta.totalDays)
+            if (t.tier.equals("Routine", ignoreCase = true)) {
+                if (scheduled) {
+                    routineTotal++
+                    if (getEffectiveStatus(t, targetStr) != "Done") routineMissed++
+                }
+            } else if (t.status != "Done" && t.settledMissedOn == null) {
+                val daysList = JsonCodecs.decodeIntList(t.scheduledDaysJson)
+                val lastDate = CherryCalendar.getTaskLastDate(
+                    periodId = periodId,
+                    scheduledDays = daysList,
+                    targetDate = t.targetDate,
+                    startDay = t.startDay,
+                    endDay = t.endDay,
+                )
+                if (!lastDate.isAfter(targetDate)) {
+                    expiredTasks.add(t)
+                }
+            }
+        }
+
+        val isBadDay = routineTotal > 0 && routineMissed == routineTotal
+        val isPeriodEnd = targetDate == meta.endDate
+        val isSeasonEnd = CherryCalendar.isSeasonClosingDay(targetDate)
+        val hasSurplusNext = periodType == "Q4" &&
+            CherryCalendar.getDaysInMonth(targetDate.year, targetDate.monthValue) > 28
+        val remainingKeys = if (isPeriodEnd) db.periodDao().getById(periodId)?.remainingKeys ?: 0 else 0
+
+        // =========================================
+        // PHASE 1: GAINS FIRST
+        // =========================================
+        if (routineMissed == 0 && routineTotal > 0 && syncDailyRoutineBonus(targetStr, isOvernight = true) != null) {
+            eventsCount++
+        }
+        if (isPeriodEnd && remainingKeys > 0) {
+            val p = getOrInitProfile()
+            val tier = Tier.forRating(p.currentRating, scaleMax)
+            val perKeyFrac = RatingConstants.QK_UNUSED_BONUS[tier] ?: 0.025
+            val bonus = RatingConstants.round2(perKeyFrac * remainingKeys * scaleMax)
+            applyDelta(
+                dateStr = targetStr,
+                periodId = periodId,
+                seasonId = seasonId,
+                eventType = "qk_bonus",
+                rawDelta = bonus,
+                description = "$remainingKeys unused Quarter Key(s) bonus (${tier.label}: +${stripTrailingZeros(remainingKeys * perKeyFrac * 100)}%)",
+                sourceId = periodId,
+                isOvernight = true,
+                emitHud = false,
+            )
+            eventsCount++
+        }
+
+        // =========================================
+        // PHASE 2: LOSSES AFTER
+        // =========================================
         if (!appOpened) {
             val cur = getOrInitProfile()
             val tier = Tier.forRating(cur.currentRating, scaleMax)
@@ -312,28 +377,6 @@ class LocalRatingEngine(private val db: CherryDatabase) {
                 emitHud = false,
             )
             eventsCount++
-        }
-
-        // 2. Routine misses & expired tasks
-        val tasks = db.taskDao().getByPeriod(periodId)
-        var routineTotal = 0
-        var routineMissed = 0
-        val expiredTasks = mutableListOf<TaskEntity>()
-
-        for (t in tasks) {
-            val scheduled = isScheduledOnDay(t, dayNum, meta.totalDays)
-            if (t.tier.equals("Routine", ignoreCase = true)) {
-                if (scheduled) {
-                    routineTotal++
-                    if (getEffectiveStatus(t, targetStr) != "Done") routineMissed++
-                }
-            } else if (t.status != "Done" && t.settledMissedOn == null) {
-                val daysList = JsonCodecs.decodeIntList(t.scheduledDaysJson)
-                val lastDate = CherryCalendar.getTaskLastDate(periodId, daysList, t.targetDate)
-                if (!lastDate.isAfter(targetDate)) {
-                    expiredTasks.add(t)
-                }
-            }
         }
 
         val curProf = getOrInitProfile()
@@ -359,15 +402,9 @@ class LocalRatingEngine(private val db: CherryDatabase) {
             eventsCount++
         } else {
             newStreak = 0
-            if (routineTotal > 0 && syncDailyRoutineBonus(targetStr, isOvernight = true) != null) {
-                eventsCount++
-            }
         }
         db.profileDao().upsert(getOrInitProfile().copy(activeRoutineMissStreak = newStreak))
 
-        val isBadDay = routineTotal > 0 && routineMissed == routineTotal
-
-        // 3. Expired Must/Should tasks
         for (t in expiredTasks) {
             val p = getOrInitProfile()
             val tier = Tier.forRating(p.currentRating, scaleMax)
@@ -393,65 +430,43 @@ class LocalRatingEngine(private val db: CherryDatabase) {
             eventsCount++
         }
 
-        // 4. Period closing transitions
-        val isPeriodEnd = targetDate == meta.endDate
-        val isSeasonEnd = CherryCalendar.isSeasonClosingDay(targetDate)
-        val hasSurplusNext = periodType == "Q4" &&
-            CherryCalendar.getDaysInMonth(targetDate.year, targetDate.monthValue) > 28
-
-        if (isPeriodEnd) {
-            val periodRow = db.periodDao().getById(periodId)
-            val remainingKeys = periodRow?.remainingKeys ?: 0
-            if (periodType in listOf("Q1", "Q2", "Q3", "Q4") && !isSeasonEnd && !hasSurplusNext) {
-                val p = getOrInitProfile()
-                val tier = Tier.forRating(p.currentRating, scaleMax)
-                val decayFrac = RatingConstants.QUARTERLY_DECAY[tier] ?: 0.08
-                val decay = RatingConstants.round2(decayFrac * scaleMax)
-                applyDelta(
-                    dateStr = targetStr,
-                    periodId = periodId,
-                    seasonId = seasonId,
-                    eventType = "quarterly_decay",
-                    rawDelta = -decay,
-                    description = "$periodId quarterly decay (${tier.label}: -${(decayFrac * 100).toInt()}%)",
-                    sourceId = periodId,
-                    isOvernight = true,
-                    emitHud = false,
-                )
-                eventsCount++
-            }
-            if (remainingKeys > 0) {
-                val p = getOrInitProfile()
-                val tier = Tier.forRating(p.currentRating, scaleMax)
-                val perKeyFrac = RatingConstants.QK_UNUSED_BONUS[tier] ?: 0.025
-                val bonus = RatingConstants.round2(perKeyFrac * remainingKeys * scaleMax)
-                applyDelta(
-                    dateStr = targetStr,
-                    periodId = periodId,
-                    seasonId = seasonId,
-                    eventType = "qk_bonus",
-                    rawDelta = bonus,
-                    description = "$remainingKeys unused Quarter Key(s) bonus (${tier.label}: +${stripTrailingZeros(remainingKeys * perKeyFrac * 100)}%)",
-                    sourceId = periodId,
-                    isOvernight = true,
-                    emitHud = false,
-                )
-                eventsCount++
-            }
-            val pEnd = getOrInitProfile()
-            db.periodDao().setEndRating(
+        // =========================================
+        // PHASE 3: DECAY AFTER
+        // =========================================
+        if (isPeriodEnd && periodType in listOf("Q1", "Q2", "Q3", "Q4") && !isSeasonEnd && !hasSurplusNext) {
+            val p = getOrInitProfile()
+            val tier = Tier.forRating(p.currentRating, scaleMax)
+            val decayFrac = RatingConstants.QUARTERLY_DECAY[tier] ?: 0.08
+            val decay = RatingConstants.round2(decayFrac * scaleMax)
+            applyDelta(
+                dateStr = targetStr,
                 periodId = periodId,
-                endRating = pEnd.currentRating,
-                endPercent = RatingConstants.computePercent(pEnd.currentRating, scaleMax),
-                endTier = Tier.forRating(pEnd.currentRating, scaleMax).label,
+                seasonId = seasonId,
+                eventType = "quarterly_decay",
+                rawDelta = -decay,
+                description = "$periodId quarterly decay (${tier.label}: -${(decayFrac * 100).toInt()}%)",
+                sourceId = periodId,
+                isOvernight = true,
+                emitHud = false,
             )
+            eventsCount++
         }
 
-        // Snapshot before seasonal reset
+        // Snapshot AFTER gains, losses, and quarterly decay (BEFORE next-season soft reset)
         val finalProf = getOrInitProfile()
         val endRating = finalProf.currentRating
         val endPercent = RatingConstants.computePercent(endRating, scaleMax)
         val endTier = Tier.forRating(endRating, scaleMax)
+
+        if (isPeriodEnd) {
+            db.periodDao().setEndRating(
+                periodId = periodId,
+                endRating = endRating,
+                endPercent = endPercent,
+                endTier = endTier.label,
+            )
+        }
+
         db.dailySnapshotDao().upsert(
             DailySnapshotEntity(
                 dateStr = targetStr,

@@ -120,10 +120,16 @@ object CherryCalendar {
         periodId: String,
         scheduledDays: List<Int>,
         targetDate: String?,
+        startDay: Int? = null,
+        endDay: Int? = null,
     ): LocalDate {
         val meta = parsePeriodMeta(periodId)
         if (scheduledDays.isNotEmpty()) {
             val maxDay = scheduledDays.max().coerceIn(1, meta.totalDays)
+            return meta.startDate.plusDays((maxDay - 1).toLong())
+        }
+        if (startDay != null && endDay != null && startDay <= endDay) {
+            val maxDay = endDay.coerceIn(1, meta.totalDays)
             return meta.startDate.plusDays((maxDay - 1).toLong())
         }
         if (!targetDate.isNullOrBlank()) {
@@ -137,7 +143,9 @@ object CherryCalendar {
         scheduledDays: List<Int>,
         targetDate: String?,
         today: LocalDate = todayLocal(),
-    ): Boolean = getTaskLastDate(periodId, scheduledDays, targetDate).isBefore(today)
+        startDay: Int? = null,
+        endDay: Int? = null,
+    ): Boolean = getTaskLastDate(periodId, scheduledDays, targetDate, startDay, endDay).isBefore(today)
 
     fun getDaysLeftBadge(
         tier: String,
@@ -146,10 +154,12 @@ object CherryCalendar {
         scheduledDays: List<Int>,
         targetDate: String?,
         today: LocalDate = todayLocal(),
+        startDay: Int? = null,
+        endDay: Int? = null,
     ): DaysLeftBadge? {
         if (status == "Done") return null
         if (tier.equals("Routine", ignoreCase = true)) return null
-        val last = getTaskLastDate(periodId, scheduledDays, targetDate)
+        val last = getTaskLastDate(periodId, scheduledDays, targetDate, startDay, endDay)
         val diff = ChronoUnit.DAYS.between(today, last)
         return when {
             diff < -1 -> DaysLeftBadge("${-diff} days late", isUrgent = true)

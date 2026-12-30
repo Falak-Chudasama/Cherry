@@ -48,6 +48,23 @@ class PreferencesStore(context: Context) {
     private val _syncConnected = MutableStateFlow(false)
     val syncConnected: StateFlow<Boolean> = _syncConnected.asStateFlow()
 
+    private val _clientPresenceSummary = MutableStateFlow(
+        prefs.getString(KEY_CLIENT_PRESENCE_SUMMARY, null)
+    )
+    val clientPresenceSummary: StateFlow<String?> = _clientPresenceSummary.asStateFlow()
+
+    val lastAppOpenSentDate: String?
+        get() = prefs.getString(KEY_LAST_APP_OPEN_SENT_DATE, null)
+
+    fun setLastAppOpenSentDate(dateStr: String) {
+        prefs.edit().putString(KEY_LAST_APP_OPEN_SENT_DATE, dateStr).apply()
+    }
+
+    fun setClientPresenceSummary(summary: String?) {
+        prefs.edit().putString(KEY_CLIENT_PRESENCE_SUMMARY, summary).apply()
+        _clientPresenceSummary.value = summary
+    }
+
     private val _biometricLockoutUntilMs = MutableStateFlow(
         prefs.getLong(KEY_BIOMETRIC_LOCKOUT_UNTIL_MS, 0L)
     )
@@ -151,5 +168,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_SURPLUS_JP_LIMIT = "surplus_jp_limit"
         private const val KEY_BIOMETRIC_LOCKOUT_UNTIL_MS = "biometric_lockout_until_ms"
         private const val KEY_BIOMETRIC_FAILED_ATTEMPTS = "biometric_failed_attempts"
+        private const val KEY_LAST_APP_OPEN_SENT_DATE = "last_app_open_sent_date"
+        private const val KEY_CLIENT_PRESENCE_SUMMARY = "client_presence_summary"
     }
 }

@@ -250,6 +250,7 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
   const closeSettings = () => setIsSettingsOpen(false);
 
   const lastAppOpenDateRef = useRef<string | null>(null);
+  const ackedMorningKeyRef = useRef<string | null>(null);
   const prevProfileRef = useRef<{ rating: number; tier: TierName } | null>(null);
   const initializedProfileRef = useRef<boolean>(false);
 
@@ -409,28 +410,39 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         api.getMorningSettlement(),
       ]).then(([profRes, morningRes]) => {
         const morning = morningRes.status === 'fulfilled' ? morningRes.value : null;
-        if (morning && morning.has_pending) {
-          setMorningPopup(morning);
-          if (morning.gain_total > 0) {
-            enqueueHudItem({
-              kind: 'gain',
-              delta: morning.gain_total,
-              tierBefore: morning.tier_before || 'Soldier',
-              tierAfter: morning.tier_after || 'Soldier',
-            });
+        if (morning && morning.has_pending && morning.events.length > 0) {
+          const morningKey = morning.events.map((e) => e.event_id).sort().join('|');
+          if (ackedMorningKeyRef.current !== morningKey) {
+            ackedMorningKeyRef.current = morningKey;
+            setMorningPopup(morning);
+            if (morning.gain_total > 0) {
+              enqueueHudItem({
+                kind: 'gain',
+                delta: morning.gain_total,
+                tierBefore: morning.tier_before || 'Soldier',
+                tierAfter: morning.tier_after || 'Soldier',
+              });
+            }
+            if (morning.loss_total < 0) {
+              enqueueHudItem({
+                kind: 'loss',
+                delta: morning.loss_total,
+                tierBefore: morning.tier_before || 'Soldier',
+                tierAfter: morning.tier_after || 'Soldier',
+                delayBeforeMs: morning.gain_total > 0 ? 2000 : 0,
+              });
+            }
+            const eventDates = Array.from(new Set(morning.events.map((e) => e.date_str)));
+            api
+              .ackMorningSettlement(
+                morning.events.map((e) => e.event_id),
+                eventDates,
+                'web'
+              )
+              .catch(() => {
+                ackedMorningKeyRef.current = null;
+              });
           }
-          if (morning.loss_total < 0) {
-            enqueueHudItem({
-              kind: 'loss',
-              delta: morning.loss_total,
-              tierBefore: morning.tier_before || 'Soldier',
-              tierAfter: morning.tier_after || 'Soldier',
-              delayBeforeMs: morning.gain_total > 0 ? 2000 : 0,
-            });
-          }
-          api
-            .ackMorningSettlement(morning.events.map((e) => e.event_id))
-            .catch(() => {});
         }
 
         if (profRes.status === 'fulfilled') {
@@ -503,7 +515,12 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
 
         if (lastAppOpenDateRef.current !== resolvedToday) {
           lastAppOpenDateRef.current = resolvedToday;
-          api.recordAppOpen({ date_str: resolvedToday, source: 'web' }).catch(() => {});
+          api.recordAppOpen({
+            date_str: resolvedToday,
+            source: 'web',
+            client_id: 'web',
+            opened_at: new Date().toISOString(),
+          }).catch(() => {});
         }
 
         try {

@@ -598,7 +598,7 @@ fun JpViolationModal(
                         .heightIn(min = 40.dp)
                         .clip(RoundedCornerShape(50))
                         .background(if (food.isNotBlank()) p.accent else p.iconButtonBg)
-                        .clickable(enabled = food.isNotBlank() && servings > 0) {
+                        .clickable(enabled = food.isNotBlank() && servings > 0 && base in 0.0..10.0) {
                             onLogJp(food.trim(), base, extra, servings, jpNotes.trim())
                             onDismiss()
                         }
@@ -713,6 +713,7 @@ fun SettingsModal(
     serverUrl: String,
     syncConnected: Boolean,
     lastSyncStatus: String,
+    clientPresenceSummary: String? = null,
     isSyncing: Boolean = false,
     pendingOutboxCount: Int,
     quarterJpLimit: Double,
@@ -744,7 +745,7 @@ fun SettingsModal(
         val transition = rememberInfiniteTransition(label = "syncSpin")
         transition.animateFloat(
             initialValue = 0f,
-            targetValue = 360f,
+            targetValue = -360f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 850, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
@@ -901,6 +902,14 @@ fun SettingsModal(
                     color = p.telemetryJp,
                 )
             }
+        }
+        if (!clientPresenceSummary.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = clientPresenceSummary,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = p.textMuted,
+            )
         }
 
         Spacer(Modifier.height(16.dp))

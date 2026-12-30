@@ -56,6 +56,9 @@ interface JpDao {
     @Query("SELECT COALESCE(SUM(jpValue), 0.0) FROM jp_entries WHERE deletedAt IS NULL AND periodId = :periodId")
     suspend fun sumByPeriod(periodId: String): Double
 
+    @Query("SELECT * FROM jp_entries WHERE entryId IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<JpEntryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: JpEntryEntity)
 
@@ -79,6 +82,9 @@ interface ViolationDao {
 
     @Query("SELECT COUNT(*) FROM violations WHERE deletedAt IS NULL AND periodId = :periodId")
     suspend fun countByPeriod(periodId: String): Int
+
+    @Query("SELECT * FROM violations WHERE violationId IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<ViolationEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(violation: ViolationEntity)
@@ -197,6 +203,15 @@ interface RatingEventDao {
     @Query("UPDATE rating_events SET acknowledgedAt = :ackedAt WHERE isOvernightSettlement = 1 AND acknowledgedAt IS NULL")
     suspend fun acknowledgeAllSettlement(ackedAt: String)
 
+    @Query("UPDATE rating_events SET acknowledgedAt = :ackedAt WHERE isOvernightSettlement = 1 AND eventId IN (:ids)")
+    suspend fun acknowledgeByIds(ids: List<String>, ackedAt: String)
+
+    @Query("UPDATE rating_events SET acknowledgedAt = :ackedAt WHERE isOvernightSettlement = 1 AND dateStr IN (:dates)")
+    suspend fun acknowledgeByDates(dates: List<String>, ackedAt: String)
+
+    @Query("DELETE FROM rating_events")
+    suspend fun clearAll()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: RatingEventEntity)
 
@@ -211,6 +226,9 @@ interface DailySnapshotDao {
 
     @Query("SELECT * FROM daily_snapshots WHERE dateStr LIKE :yearPrefix ORDER BY dateStr ASC")
     fun observeByYear(yearPrefix: String): Flow<List<DailySnapshotEntity>>
+
+    @Query("DELETE FROM daily_snapshots")
+    suspend fun clearAll()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(snapshot: DailySnapshotEntity)

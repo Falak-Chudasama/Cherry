@@ -23,6 +23,7 @@ Rules (initial scale 0-100, starting at 60 = Soldier):
   * Season->Season: Only Seasonal soft reset (no weekly decay):
       Pro -> 70% (Soldier mid), Soldier -> 45% (Reckless mid), Reckless -> 15% (Rogue mid), Rogue -> -7%
 """
+import re
 import uuid
 import logging
 from datetime import date, datetime, timedelta, timezone
@@ -38,6 +39,7 @@ from app.models.rating_models import (
     RatingEventModel,
     DailyRatingSnapshotModel,
     AppOpenModel,
+    ClientPresenceModel,
 )
 from app.models.task_models import TaskModel, RoutineOccurrenceModel
 
@@ -121,6 +123,59 @@ SEASONAL_RESET_TARGET_FRAC: Dict[TierName, float] = {
 ROGUE_SEASONAL_DECAY_FRAC = 0.070
 
 PERIOD_CLOSE_EVENT_TYPES = {"quarterly_decay", "seasonal_reset", "qk_bonus"}
+
+GAIN_EVENT_TYPES = {"task_done", "routine_all_done", "qk_bonus"}
+LOSS_EVENT_TYPES = {
+    "task_uncomplete",
+    "routine_all_uncomplete",
+    "violation_no_qk",
+    "jp_overage_no_qk",
+    "no_login",
+    "routine_missed",
+    "task_missed",
+}
+DECAY_EVENT_TYPES = {"quarterly_decay", "seasonal_reset"}
+
+
+def _phase_sort_key(event_type: str) -> int:
+    """Strict calculation order: GAINS (0) -> LOSSES (1) -> DECAY (2)."""
+    if event_type in GAIN_EVENT_TYPES:
+        return 0
+    if event_type in LOSS_EVENT_TYPES:
+        return 1
+    return 2
+
+
+def _to_naive_utc(dt: Optional[datetime]) -> datetime:
+    if dt is None:
+        return datetime.utcnow()
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _safe_mongo_key(raw: str) -> str:
+    return re.sub(r"[.$]", "_", raw.strip() or "unknown")
+
+
+def _infer_client_source(client_id: str, explicit_source: Optional[str] = None) -> str:
+    if explicit_source:
+        return explicit_source.strip().lower()
+    cid = (client_id or "").strip().lower()
+    if cid.startswith("android"):
+        return "android"
+    if cid.startswith("web") or cid.startswith("browser"):
+        return "web"
+    return cid or "unknown"
+
+
+def _client_label(client_id: str, source: str) -> str:
+    src = source.lower()
+    if src == "web":
+        return "Web App"
+    if src.startswith("android"):
+        return "Android App"
+    return client_id or source
 
 
 def clamp_rating(rating: float, scale_min: float = 0.0, scale_max: float = 100.0) -> float:
@@ -331,17 +386,40 @@ class RatingService:
         )
         return event
 
-    # --- App Open Tracking ---
+    # --- App Open & Multi-Client Presence Tracking ---
 
-    async def record_app_open(self, date_str: Optional[str] = None, source: str = "web") -> AppOpenModel:
+    async def record_app_open(
+        self,
+        date_str: Optional[str] = None,
+        source: str = "web",
+        client_id: Optional[str] = None,
+        opened_at: Optional[datetime] = None,
+    ) -> AppOpenModel:
         target_str = date_str or cal.format_date(cal.today_local())
+        ts = _to_naive_utc(opened_at)
         now = datetime.utcnow()
+        norm_source = (source or "web").strip().lower()
+        resolved_client_id = (client_id or norm_source).strip()
+        safe_key = _safe_mongo_key(resolved_client_id)
+        client_field = f"clients.{safe_key}"
+
         await self.db.app_opens.update_one(
             {"date_str": target_str},
             {
-                "$setOnInsert": {"date_str": target_str, "first_opened_at": now},
-                "$set": {"last_opened_at": now},
-                "$addToSet": {"sources": source},
+                "$min": {
+                    "first_opened_at": ts,
+                    f"{client_field}.first_opened_at": ts,
+                },
+                "$max": {
+                    "last_opened_at": ts,
+                    f"{client_field}.last_opened_at": ts,
+                },
+                "$set": {
+                    f"{client_field}.client_id": resolved_client_id,
+                    f"{client_field}.source": norm_source,
+                },
+                "$inc": {f"{client_field}.open_count": 1},
+                "$addToSet": {"sources": norm_source},
             },
             upsert=True,
         )
@@ -349,11 +427,73 @@ class RatingService:
             {"date_str": target_str},
             {
                 "$set": {"app_opened": True},
-                "$addToSet": {"app_opened_sources": source},
+                "$addToSet": {"app_opened_sources": norm_source},
             },
         )
+
+        # Update lifetime client presence without regressing last_login_date on late offline syncs
+        existing_presence = await self.db.client_presence.find_one({"client_id": resolved_client_id})
+        prev_login_date = existing_presence.get("last_login_date") if existing_presence else None
+        next_login_date = target_str if (not prev_login_date or target_str >= prev_login_date) else prev_login_date
+
+        await self.db.client_presence.update_one(
+            {"client_id": resolved_client_id},
+            {
+                "$min": {"first_seen_at": ts},
+                "$max": {"last_login_at": ts},
+                "$set": {
+                    "source": norm_source,
+                    "label": _client_label(resolved_client_id, norm_source),
+                    "last_login_date": next_login_date,
+                    "updated_at": now,
+                },
+                "$inc": {"login_count": 1},
+            },
+            upsert=True,
+        )
+
         doc = await self.db.app_opens.find_one({"date_str": target_str})
         return AppOpenModel(**doc)
+
+    async def record_client_sync(
+        self,
+        client_id: str,
+        source: Optional[str] = None,
+        synced_at: Optional[datetime] = None,
+    ) -> ClientPresenceModel:
+        """
+        Record that a client synced with the server.
+        IMPORTANT: Does NOT fabricate a user login (app_open).
+        """
+        resolved_client_id = (client_id or "android").strip()
+        norm_source = _infer_client_source(resolved_client_id, source)
+        ts = _to_naive_utc(synced_at)
+        now = datetime.utcnow()
+
+        await self.db.client_presence.update_one(
+            {"client_id": resolved_client_id},
+            {
+                "$min": {"first_seen_at": ts},
+                "$max": {"last_sync_at": ts},
+                "$set": {
+                    "source": norm_source,
+                    "label": _client_label(resolved_client_id, norm_source),
+                    "updated_at": now,
+                },
+                "$setOnInsert": {"login_count": 0},
+            },
+            upsert=True,
+        )
+        doc = await self.db.client_presence.find_one({"client_id": resolved_client_id})
+        return ClientPresenceModel(**doc)
+
+    async def get_client_presence(self) -> List[Dict[str, Any]]:
+        cursor = self.db.client_presence.find({}).sort("source", 1)
+        items: List[Dict[str, Any]] = []
+        async for doc in cursor:
+            doc.pop("_id", None)
+            items.append(ClientPresenceModel(**doc).model_dump())
+        return items
 
     # --- Live Task & Violation Rating Triggers ---
 
@@ -536,14 +676,111 @@ class RatingService:
 
     # --- 12:00 AM Daily & Period Settlement ---
 
-    async def settle_day(self, target_d: date) -> Optional[DailyRatingSnapshotModel]:
+    async def _replay_live_event(
+        self,
+        ev: Dict[str, Any],
+        d_str: str,
+        scale_max: float,
+        replayed_task_done_deltas: Dict[str, float],
+    ) -> Optional[RatingEventModel]:
         """
-        Deterministically settle a past calendar day at 12:00 AM next day (or during catch-up):
-        1. No-Login check (if neither web nor mobile opened on target_d)
-        2. Routine miss check + Never-Miss-Twice (2x on adjacent Day 2, 1x Day 3+)
-        3. Expired Must/Should task penalties (if final scheduled day == target_d and != Done)
-        4. Record DailyRatingSnapshot (end_rating, end_percent, end_tier)
-        5. Period/Season closing transitions (Decay, QK bonus, Seasonal reset)
+        Replay a live event using the current tier at replay time (never stale deltas).
+        """
+        ev_type: RatingEventType = ev["event_type"]
+        src_id = ev.get("source_id")
+        period_id = ev["period_id"]
+        season_id = ev["season_id"]
+        description = ev["description"]
+        profile = await self.get_or_init_profile(epoch_date=d_str)
+        cur_tier = get_tier_for_rating(profile.current_rating, scale_max)
+
+        if ev_type == "task_done":
+            t_doc = await self.db.tasks.find_one({"task_id": src_id}) if src_id else None
+            tier_l = ((t_doc.get("tier") if t_doc else None) or "Must Do").lower()
+            if "routine" in tier_l:
+                return None
+            frac = MUST_DONE_FRAC[cur_tier] if "must" in tier_l else SHOULD_DONE_FRAC[cur_tier]
+            raw_delta = round(frac * scale_max, 2)
+            applied = await self._apply_delta(
+                date_str=d_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type=ev_type,
+                raw_delta=raw_delta,
+                description=description,
+                source_id=src_id,
+                is_overnight=False,
+            )
+            if src_id:
+                replayed_task_done_deltas[src_id] = applied.delta
+            return applied
+
+        if ev_type == "task_uncomplete":
+            if src_id and src_id in replayed_task_done_deltas:
+                revert_amt = max(0.0, replayed_task_done_deltas.pop(src_id))
+            else:
+                revert_amt = abs(float(ev.get("delta", 0.0)))
+            if revert_amt <= 0.0:
+                return None
+            return await self._apply_delta(
+                date_str=d_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type=ev_type,
+                raw_delta=-revert_amt,
+                description=description,
+                source_id=src_id,
+                is_overnight=False,
+            )
+
+        if ev_type in ("violation_no_qk", "jp_overage_no_qk"):
+            penalty = round(QK_ZERO_VIOLATION_FRAC[cur_tier] * scale_max, 2)
+            return await self._apply_delta(
+                date_str=d_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type=ev_type,
+                raw_delta=-penalty,
+                description=description,
+                source_id=src_id,
+                is_overnight=False,
+            )
+
+        return await self._apply_delta(
+            date_str=d_str,
+            period_id=period_id,
+            season_id=season_id,
+            event_type=ev_type,
+            raw_delta=float(ev.get("delta", 0.0)),
+            description=description,
+            source_id=src_id,
+            is_overnight=False,
+        )
+
+    async def settle_day(
+        self,
+        target_d: date,
+        live_gains: Optional[List[Dict[str, Any]]] = None,
+        live_losses: Optional[List[Dict[str, Any]]] = None,
+        routine_bonus_overnight: bool = True,
+    ) -> Optional[DailyRatingSnapshotModel]:
+        """
+        Deterministically settle a past calendar day at 12:00 AM next day (or during catch-up).
+        STRICT CALCULATION ORDER: GAINS FIRST -> LOSSES AFTER -> DECAY AFTER.
+
+        Phase 1 (GAINS):
+          1. Live task gains (during recompute replay, recalculated at current tier)
+          2. Routine all-done daily bonus (if all scheduled routines on target_d are Done)
+          3. Unused Quarter Key bonus (if period closes on target_d and remaining_keys > 0)
+        Phase 2 (LOSSES):
+          1. Live losses (during recompute replay, recalculated at current tier)
+          2. No-login penalty (if neither web nor mobile opened on target_d)
+          3. Routine miss penalty + Never-Miss-Twice (2x on adjacent Day 2, 1x Day 3+)
+          4. Expired Must/Should task penalties (if final scheduled day <= target_d and != Done)
+        Phase 3 (DECAY):
+          1. Quarterly decay (Q1->Q2, Q2->Q3, Q3->Q4 within same season)
+          2. Snapshot DailyRatingSnapshot + Period/Season closing score
+          3. Seasonal soft reset (at month end, after snapshotting closing score)
         """
         target_str = cal.format_date(target_d)
         existing = await self.db.daily_rating_snapshots.find_one({"date_str": target_str})
@@ -556,10 +793,11 @@ class RatingService:
 
         period_type, period_id = cal.get_period_for_day(target_d)
         season_id = cal.get_season_for_day(target_d)
-        scale_min, scale_max = await self._get_season_scale(season_id)
+        _, scale_max = await self._get_season_scale(season_id)
 
         start_rating = profile.current_rating
         events_count = 0
+        replayed_task_done_deltas: Dict[str, float] = {}
 
         # Ensure period start_rating is recorded
         if period_type == "SURPLUS":
@@ -577,26 +815,10 @@ class RatingService:
             {"$set": {"start_rating": start_rating}},
         )
 
-        # 1. No-Login Check
+        # --- Read-only pre-scan ---
         open_doc = await self.db.app_opens.find_one({"date_str": target_str})
         app_opened = open_doc is not None
-        if not app_opened:
-            cur_profile = await self.get_or_init_profile()
-            cur_tier = get_tier_for_rating(cur_profile.current_rating, scale_max)
-            penalty = round(NO_LOGIN_FRAC[cur_tier] * scale_max, 2)
-            await self._apply_delta(
-                date_str=target_str,
-                period_id=period_id,
-                season_id=season_id,
-                event_type="no_login",
-                raw_delta=-penalty,
-                description=f"No app login recorded on {target_str}",
-                source_id=target_str,
-                is_overnight=True,
-            )
-            events_count += 1
 
-        # 2. Routine Adherence & Never-Miss-Twice
         day_tasks_cursor = self.db.tasks.find(
             {
                 "$or": [{"period_id": period_id}, {"quarter_id": period_id}],
@@ -631,6 +853,80 @@ class RatingService:
             if not occ.is_completed:
                 routine_missed += 1
 
+        is_bad_day = routine_total > 0 and routine_missed == routine_total
+
+        _, period_end_d = cal.get_period_date_range(period_id)
+        is_period_end = (target_d == period_end_d)
+        is_season_end = cal.is_season_closing_day(target_d)
+        has_surplus_next = (period_type == "Q4" and cal.get_days_in_month(target_d.year, target_d.month) > 28)
+
+        remaining_keys = 0
+        if is_period_end:
+            if period_type == "SURPLUS":
+                p_doc = await self.db.surplus_periods.find_one({"surplus_id": period_id})
+                remaining_keys = int(p_doc.get("remaining_keys", 0)) if p_doc else 0
+            else:
+                q_doc = await self.db.quarters.find_one({"quarter_id": period_id})
+                remaining_keys = int(q_doc.get("remaining_keys", 0)) if q_doc else 0
+
+        # =========================================
+        # PHASE 1: GAINS FIRST
+        # =========================================
+        for ev in live_gains or []:
+            applied = await self._replay_live_event(ev, target_str, scale_max, replayed_task_done_deltas)
+            if applied is not None:
+                events_count += 1
+
+        if routine_missed == 0 and routine_total > 0:
+            bonus_ev = await self.sync_daily_routine_bonus(
+                target_str,
+                is_overnight=routine_bonus_overnight,
+            )
+            if bonus_ev is not None:
+                events_count += 1
+
+        if is_period_end and remaining_keys > 0:
+            prof_bonus = await self.get_or_init_profile()
+            bonus_tier = get_tier_for_rating(prof_bonus.current_rating, scale_max)
+            per_key_frac = QK_UNUSED_BONUS_FRAC[bonus_tier]
+            bonus = round(per_key_frac * remaining_keys * scale_max, 2)
+            pct_label = f"{remaining_keys * per_key_frac * 100:g}"
+            await self._apply_delta(
+                date_str=target_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type="qk_bonus",
+                raw_delta=bonus,
+                description=f"{remaining_keys} unused Quarter Key(s) bonus ({bonus_tier}: +{pct_label}%)",
+                source_id=period_id,
+                is_overnight=True,
+            )
+            events_count += 1
+
+        # =========================================
+        # PHASE 2: LOSSES AFTER
+        # =========================================
+        for ev in live_losses or []:
+            applied = await self._replay_live_event(ev, target_str, scale_max, replayed_task_done_deltas)
+            if applied is not None:
+                events_count += 1
+
+        if not app_opened:
+            cur_profile = await self.get_or_init_profile()
+            cur_tier = get_tier_for_rating(cur_profile.current_rating, scale_max)
+            penalty = round(NO_LOGIN_FRAC[cur_tier] * scale_max, 2)
+            await self._apply_delta(
+                date_str=target_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type="no_login",
+                raw_delta=-penalty,
+                description=f"No app login recorded on {target_str}",
+                source_id=target_str,
+                is_overnight=True,
+            )
+            events_count += 1
+
         cur_profile = await self.get_or_init_profile()
         if routine_missed > 0:
             new_streak = cur_profile.active_routine_miss_streak + 1
@@ -652,19 +948,12 @@ class RatingService:
             events_count += 1
         else:
             new_streak = 0
-            if routine_total > 0:
-                bonus_ev = await self.sync_daily_routine_bonus(target_str, is_overnight=True)
-                if bonus_ev is not None:
-                    events_count += 1
 
         await self.db.profile_state.update_one(
             {"profile_id": "default"},
             {"$set": {"active_routine_miss_streak": new_streak}},
         )
 
-        is_bad_day = routine_total > 0 and routine_missed == routine_total
-
-        # 3. Expired Must Do / Should Do tasks
         for t in expired_tasks:
             cur_profile = await self.get_or_init_profile()
             cur_tier = get_tier_for_rating(cur_profile.current_rating, scale_max)
@@ -691,22 +980,48 @@ class RatingService:
             )
             events_count += 1
 
-        # Check if target_d is the final day of its period
-        _, period_end_d = cal.get_period_date_range(period_id)
-        is_period_end = (target_d == period_end_d)
-        is_season_end = cal.is_season_closing_day(target_d)
-
-        if is_period_end:
-            events_count += await self._settle_period_pre_reset(
-                target_d, period_type, period_id, season_id, scale_max
+        # =========================================
+        # PHASE 3: DECAY AFTER
+        # =========================================
+        if is_period_end and period_type in ("Q1", "Q2", "Q3", "Q4") and not is_season_end and not has_surplus_next:
+            prof_decay = await self.get_or_init_profile()
+            cur_tier = get_tier_for_rating(prof_decay.current_rating, scale_max)
+            decay = round(QUARTERLY_DECAY_FRAC[cur_tier] * scale_max, 2)
+            await self._apply_delta(
+                date_str=target_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type="quarterly_decay",
+                raw_delta=-decay,
+                description=f"{period_id} quarterly decay ({cur_tier}: -{int(QUARTERLY_DECAY_FRAC[cur_tier]*100)}%)",
+                source_id=period_id,
+                is_overnight=True,
             )
+            events_count += 1
 
-        # Snapshot end-of-day rating BEFORE any next-season soft reset so Day/Quarter/Season
-        # history records the true closing rating for that day/period/season.
+        # Snapshot end-of-day, period, and season rating AFTER gains, losses, and quarterly decay
+        # (and BEFORE next-season soft reset so closing history records the true closing rating).
         final_profile = await self.get_or_init_profile()
         end_rating = final_profile.current_rating
         end_percent = compute_percent(end_rating, scale_max)
         end_tier = get_tier_for_rating(end_rating, scale_max)
+
+        if is_period_end:
+            if period_type == "SURPLUS":
+                await self.db.surplus_periods.update_one(
+                    {"surplus_id": period_id},
+                    {"$set": {"end_rating": end_rating, "end_percent": end_percent, "end_tier": end_tier}},
+                )
+            else:
+                await self.db.quarters.update_one(
+                    {"quarter_id": period_id},
+                    {"$set": {"end_rating": end_rating, "end_percent": end_percent, "end_tier": end_tier}},
+                )
+            if is_season_end:
+                await self.db.seasons.update_one(
+                    {"season_id": season_id},
+                    {"$set": {"end_rating": end_rating, "end_percent": end_percent, "end_tier": end_tier}},
+                )
 
         snapshot = DailyRatingSnapshotModel(
             date_str=target_str,
@@ -750,88 +1065,6 @@ class RatingService:
         )
         return snapshot
 
-    async def _settle_period_pre_reset(
-        self,
-        target_d: date,
-        period_type: str,
-        period_id: str,
-        season_id: str,
-        scale_max: float,
-    ) -> int:
-        """Apply Quarter Decay (within same season) & Unused QK Bonus at period close."""
-        target_str = cal.format_date(target_d)
-        events_added = 0
-        is_season_end = cal.is_season_closing_day(target_d)
-        has_surplus_next = (period_type == "Q4" and cal.get_days_in_month(target_d.year, target_d.month) > 28)
-
-        if period_type == "SURPLUS":
-            p_doc = await self.db.surplus_periods.find_one({"surplus_id": period_id})
-            remaining_keys = int(p_doc.get("remaining_keys", 0)) if p_doc else 0
-        else:
-            q_doc = await self.db.quarters.find_one({"quarter_id": period_id})
-            remaining_keys = int(q_doc.get("remaining_keys", 0)) if q_doc else 0
-
-        # 1. Quarterly Decay (only on Q1->Q2, Q2->Q3, Q3->Q4 transitions within same season)
-        if period_type in ("Q1", "Q2", "Q3", "Q4") and not is_season_end and not has_surplus_next:
-            prof = await self.get_or_init_profile()
-            cur_tier = get_tier_for_rating(prof.current_rating, scale_max)
-            decay = round(QUARTERLY_DECAY_FRAC[cur_tier] * scale_max, 2)
-            await self._apply_delta(
-                date_str=target_str,
-                period_id=period_id,
-                season_id=season_id,
-                event_type="quarterly_decay",
-                raw_delta=-decay,
-                description=f"{period_id} quarterly decay ({cur_tier}: -{int(QUARTERLY_DECAY_FRAC[cur_tier]*100)}%)",
-                source_id=period_id,
-                is_overnight=True,
-            )
-            events_added += 1
-
-        # 2. Unused QK Bonus (higher reward at lower tiers: Pro 2.0%, Soldier 2.5%, Reckless 3.0%, Rogue 3.5%)
-        if remaining_keys > 0:
-            prof_bonus = await self.get_or_init_profile()
-            bonus_tier = get_tier_for_rating(prof_bonus.current_rating, scale_max)
-            per_key_frac = QK_UNUSED_BONUS_FRAC[bonus_tier]
-            bonus = round(per_key_frac * remaining_keys * scale_max, 2)
-            pct_label = f"{remaining_keys * per_key_frac * 100:g}"
-            await self._apply_delta(
-                date_str=target_str,
-                period_id=period_id,
-                season_id=season_id,
-                event_type="qk_bonus",
-                raw_delta=bonus,
-                description=f"{remaining_keys} unused Quarter Key(s) bonus ({bonus_tier}: +{pct_label}%)",
-                source_id=period_id,
-                is_overnight=True,
-            )
-            events_added += 1
-
-        # Snapshot Quarter / Surplus ending rating BEFORE seasonal reset
-        prof_end = await self.get_or_init_profile()
-        p_end_rating = prof_end.current_rating
-        p_end_pct = compute_percent(p_end_rating, scale_max)
-        p_end_tier = get_tier_for_rating(p_end_rating, scale_max)
-
-        if period_type == "SURPLUS":
-            await self.db.surplus_periods.update_one(
-                {"surplus_id": period_id},
-                {"$set": {"end_rating": p_end_rating, "end_percent": p_end_pct, "end_tier": p_end_tier}},
-            )
-        else:
-            await self.db.quarters.update_one(
-                {"quarter_id": period_id},
-                {"$set": {"end_rating": p_end_rating, "end_percent": p_end_pct, "end_tier": p_end_tier}},
-            )
-
-        if is_season_end:
-            await self.db.seasons.update_one(
-                {"season_id": season_id},
-                {"$set": {"end_rating": p_end_rating, "end_percent": p_end_pct, "end_tier": p_end_tier}},
-            )
-
-        return events_added
-
     async def _apply_seasonal_reset(
         self,
         target_d: date,
@@ -873,6 +1106,13 @@ class RatingService:
 
     async def get_profile_overview(self) -> Dict[str, Any]:
         profile = await self.get_or_init_profile()
+        today_str = cal.format_date(cal.today_local())
+        today_open = await self.db.app_opens.find_one({"date_str": today_str})
+        today_open_data = None
+        if today_open:
+            today_open.pop("_id", None)
+            today_open_data = AppOpenModel(**today_open).model_dump()
+        clients = await self.get_client_presence()
         return {
             **profile.model_dump(),
             "tier_color": TIER_COLORS[profile.current_tier],
@@ -883,13 +1123,38 @@ class RatingService:
                 "Soldier": {"min": 60, "max": 79},
                 "Professional": {"min": 80, "max": 100},
             },
+            "today_app_open": today_open_data,
+            "client_presence": clients,
         }
 
     async def get_morning_settlement(self) -> Dict[str, Any]:
+        """
+        Return pending overnight settlement events ONLY for strictly past days
+        (date_str < today, i.e. after 12:00 AM settlement) whose day has NOT already
+        been acknowledged on any client.
+        """
+        today_str = cal.format_date(cal.today_local())
+        profile = await self.get_or_init_profile()
+        acked_dates = set((profile.acked_settlement_dates or {}).keys())
+
         cursor = self.db.rating_events.find(
-            {"is_overnight_settlement": True, "acknowledged_at": None}
-        ).sort("created_at", 1)
-        events = [RatingEventModel(**doc) async for doc in cursor]
+            {
+                "is_overnight_settlement": True,
+                "acknowledged_at": None,
+                "date_str": {"$lt": today_str},
+            }
+        ).sort([("date_str", 1), ("created_at", 1)])
+        raw_events = [RatingEventModel(**doc) async for doc in cursor]
+
+        stale_ids = [e.event_id for e in raw_events if e.date_str in acked_dates]
+        if stale_ids:
+            now = datetime.utcnow()
+            await self.db.rating_events.update_many(
+                {"event_id": {"$in": stale_ids}, "acknowledged_at": None},
+                {"$set": {"acknowledged_at": now, "acknowledged_by": "system_dedup"}},
+            )
+
+        events = [e for e in raw_events if e.date_str not in acked_dates]
         if not events:
             return {
                 "has_pending": False,
@@ -898,11 +1163,15 @@ class RatingService:
                 "net_delta": 0.0,
                 "tier_before": None,
                 "tier_after": None,
+                "dates": [],
                 "events": [],
             }
 
+        # Sort strictly by date, then GAINS -> LOSSES -> DECAY
+        events.sort(key=lambda e: (e.date_str, _phase_sort_key(e.event_type), e.created_at))
         gain_total = round(sum(e.delta for e in events if e.delta > 0), 2)
         loss_total = round(sum(e.delta for e in events if e.delta < 0), 2)
+        pending_dates = sorted({e.date_str for e in events})
         return {
             "has_pending": True,
             "gain_total": gain_total,
@@ -910,17 +1179,74 @@ class RatingService:
             "net_delta": round(gain_total + loss_total, 2),
             "tier_before": events[0].tier_before,
             "tier_after": events[-1].tier_after,
+            "dates": pending_dates,
             "events": [e.model_dump() for e in events],
         }
 
-    async def acknowledge_morning_settlement(self, event_ids: Optional[List[str]] = None) -> int:
+    async def acknowledge_morning_settlement(
+        self,
+        event_ids: Optional[List[str]] = None,
+        dates: Optional[List[str]] = None,
+        client_id: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> int:
+        today_str = cal.format_date(cal.today_local())
+        now = datetime.utcnow()
+        acked_by = (client_id or source or "unknown").strip()
+
         query: Dict[str, Any] = {"is_overnight_settlement": True, "acknowledged_at": None}
-        if event_ids:
+        if event_ids and dates:
+            query["$or"] = [
+                {"event_id": {"$in": event_ids}},
+                {"date_str": {"$in": dates}},
+            ]
+        elif event_ids:
             query["event_id"] = {"$in": event_ids}
+        elif dates:
+            query["date_str"] = {"$in": dates}
+        else:
+            query["date_str"] = {"$lt": today_str}
+
+        matched_cursor = self.db.rating_events.find(query, {"event_id": 1, "date_str": 1})
+        matched_dates = {doc["date_str"] async for doc in matched_cursor if doc.get("date_str")}
+
         res = await self.db.rating_events.update_many(
             query,
-            {"$set": {"acknowledged_at": datetime.utcnow()}},
+            {"$set": {"acknowledged_at": now, "acknowledged_by": acked_by}},
         )
+
+        # Persist acknowledged settlement dates so recomputes or syncs never re-spam an already seen day
+        dates_to_record = set(matched_dates)
+        if dates:
+            dates_to_record.update(d for d in dates if d and d < today_str)
+        if dates_to_record:
+            set_map = {f"acked_settlement_dates.{d}": now for d in sorted(dates_to_record)}
+            await self.db.profile_state.update_one(
+                {"profile_id": "default"},
+                {"$set": set_map},
+            )
+            if client_id or source:
+                resolved_cid = (client_id or source or "unknown").strip()
+                norm_src = _infer_client_source(resolved_cid, source)
+                max_date = max(dates_to_record)
+                existing_p = await self.db.client_presence.find_one({"client_id": resolved_cid})
+                prev_ack = existing_p.get("last_acked_settlement_date") if existing_p else None
+                next_ack = max_date if (not prev_ack or max_date >= prev_ack) else prev_ack
+                await self.db.client_presence.update_one(
+                    {"client_id": resolved_cid},
+                    {
+                        "$min": {"first_seen_at": now},
+                        "$set": {
+                            "source": norm_src,
+                            "label": _client_label(resolved_cid, norm_src),
+                            "last_acked_settlement_date": next_ack,
+                            "updated_at": now,
+                        },
+                        "$setOnInsert": {"login_count": 0},
+                    },
+                    upsert=True,
+                )
+
         return res.modified_count
 
     async def get_rating_history(self) -> Dict[str, Any]:
@@ -1131,11 +1457,14 @@ class RatingService:
             "is_overnight_settlement": False,
         }).sort([("date_str", 1), ("created_at", 1), ("_id", 1)])
         live_by_date: Dict[str, List[Dict[str, Any]]] = {}
+        live_routine_bonus_dates: set[str] = set()
         async for ev in live_cursor:
             ev_type = ev.get("event_type")
             src_id = ev.get("source_id")
             d_str = ev["date_str"]
             if ev_type in ("routine_all_done", "routine_all_uncomplete") and d_str <= cal.format_date(end_d):
+                if ev_type == "routine_all_done":
+                    live_routine_bonus_dates.add(d_str)
                 continue
             # Skip events whose source record was soft-deleted
             if ev_type in ("task_done", "task_uncomplete") and src_id:
@@ -1154,19 +1483,21 @@ class RatingService:
         affected_periods = list({cal.get_period_for_day(d)[1] for d in affected_dates})
         affected_seasons = list({cal.get_season_for_day(d) for d in affected_dates})
 
-        # Preserve acknowledged_at for unchanged overnight events (avoids re-popping dismissed alerts)
+        # Preserve acknowledged_at for unchanged overnight events AND any date already acknowledged
         acked_cursor = self.db.rating_events.find(
             {
                 "date_str": {"$gte": start_str},
                 "is_overnight_settlement": True,
                 "acknowledged_at": {"$ne": None},
             },
-            {"date_str": 1, "event_type": 1, "source_id": 1, "acknowledged_at": 1},
+            {"date_str": 1, "event_type": 1, "source_id": 1, "acknowledged_at": 1, "acknowledged_by": 1},
         )
-        acked_map: Dict[Tuple[str, str, Optional[str]], datetime] = {}
+        acked_map: Dict[Tuple[str, str, Optional[str]], Tuple[datetime, Optional[str]]] = {}
+        acked_dates_map: Dict[str, datetime] = dict(profile.acked_settlement_dates or {})
         async for a_ev in acked_cursor:
             key = (a_ev["date_str"], a_ev["event_type"], a_ev.get("source_id"))
-            acked_map[key] = a_ev["acknowledged_at"]
+            acked_map[key] = (a_ev["acknowledged_at"], a_ev.get("acknowledged_by"))
+            acked_dates_map.setdefault(a_ev["date_str"], a_ev["acknowledged_at"])
 
         await self.db.daily_rating_snapshots.delete_many({"date_str": {"$gte": start_str}})
         await self.db.rating_events.delete_many({"date_str": {"$gte": start_str}})
@@ -1215,38 +1546,39 @@ class RatingService:
             },
         )
 
-        # 5. Replay each settled day chronologically: live events first, then settle_day
+        # 5. Replay each settled day chronologically with STRICT order: GAINS -> LOSSES -> DECAY
         for d in affected_dates:
             d_str = cal.format_date(d)
-            for ev in live_by_date.get(d_str, []):
-                await self._apply_delta(
-                    date_str=d_str,
-                    period_id=ev["period_id"],
-                    season_id=ev["season_id"],
-                    event_type=ev["event_type"],
-                    raw_delta=float(ev["delta"]),
-                    description=ev["description"],
-                    source_id=ev.get("source_id"),
-                    is_overnight=False,
-                )
-            await self.settle_day(d)
+            day_live = live_by_date.get(d_str, [])
+            live_gains = [e for e in day_live if e.get("event_type") in GAIN_EVENT_TYPES]
+            live_losses = [e for e in day_live if e.get("event_type") in LOSS_EVENT_TYPES]
+            await self.settle_day(
+                d,
+                live_gains=live_gains,
+                live_losses=live_losses,
+                routine_bonus_overnight=(d_str not in live_routine_bonus_dates),
+            )
 
-        # 6. Replay any surviving live events on dates AFTER end_d (e.g. today)
+        # 6. Replay any surviving live events on dates AFTER end_d (e.g. today), GAINS FIRST -> LOSSES AFTER
         future_live_dates = sorted(d_str for d_str in live_by_date.keys() if d_str > cal.format_date(end_d))
         for d_str in future_live_dates:
-            for ev in live_by_date[d_str]:
-                await self._apply_delta(
-                    date_str=d_str,
-                    period_id=ev["period_id"],
-                    season_id=ev["season_id"],
-                    event_type=ev["event_type"],
-                    raw_delta=float(ev["delta"]),
-                    description=ev["description"],
-                    source_id=ev.get("source_id"),
-                    is_overnight=False,
-                )
-        # Ensure today's all-routines bonus stays consistent if today is unsettled
-        if today_str not in affected_strs:
+            season_id = cal.get_season_for_day(cal.parse_date(d_str))
+            _, f_scale_max = await self._get_season_scale(season_id)
+            replayed_done: Dict[str, float] = {}
+            day_live = live_by_date[d_str]
+            f_gains = [e for e in day_live if e.get("event_type") in GAIN_EVENT_TYPES]
+            f_losses = [e for e in day_live if e.get("event_type") in LOSS_EVENT_TYPES]
+            for ev in f_gains:
+                if ev.get("event_type") == "routine_all_done":
+                    continue
+                await self._replay_live_event(ev, d_str, f_scale_max, replayed_done)
+            await self.sync_daily_routine_bonus(d_str)
+            for ev in f_losses:
+                if ev.get("event_type") == "routine_all_uncomplete":
+                    continue
+                await self._replay_live_event(ev, d_str, f_scale_max, replayed_done)
+        # Ensure today's all-routines bonus stays consistent if today is unsettled and had no live events
+        if today_str not in affected_strs and today_str not in future_live_dates:
             await self.sync_daily_routine_bonus(today_str)
 
         # 7. Recompute permanent peak from all surviving events + initial rating
@@ -1271,7 +1603,11 @@ class RatingService:
         )
 
         # Restore acknowledged_at timestamps on matching re-created overnight events
-        for (d_str, ev_type, src_id), acked_at in acked_map.items():
+        # AND on all overnight events belonging to any date that was already acknowledged.
+        for (d_str, ev_type, src_id), (acked_at, acked_by) in acked_map.items():
+            update_fields: Dict[str, Any] = {"acknowledged_at": acked_at}
+            if acked_by:
+                update_fields["acknowledged_by"] = acked_by
             await self.db.rating_events.update_many(
                 {
                     "date_str": d_str,
@@ -1279,8 +1615,18 @@ class RatingService:
                     "source_id": src_id,
                     "is_overnight_settlement": True,
                 },
-                {"$set": {"acknowledged_at": acked_at}},
+                {"$set": update_fields},
             )
+        for d_str, acked_at in acked_dates_map.items():
+            if d_str >= start_str:
+                await self.db.rating_events.update_many(
+                    {
+                        "date_str": d_str,
+                        "is_overnight_settlement": True,
+                        "acknowledged_at": None,
+                    },
+                    {"$set": {"acknowledged_at": acked_at, "acknowledged_by": "prior_ack"}},
+                )
 
         logger.info("Recomputed rating history across %d day(s): %s -> %s", len(affected_strs), start_str, affected_strs[-1])
         return affected_strs

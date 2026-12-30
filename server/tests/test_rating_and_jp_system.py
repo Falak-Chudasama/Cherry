@@ -198,14 +198,16 @@ async def test_quarter_decay_surplus_no_decay_and_seasonal_reset():
     )
     await calendar_service.ensure_season_exists(2026, 11)  # 30 days -> Q1..Q4 + SURPLUS
 
-    # Settle Q1 (Nov 1..7) with app opens and no misses -> Day 7 applies Pro decay (-10) + 3 unused QK (+7.5) = 82.5
+    # Settle Q1 (Nov 1..7) with app opens and no misses.
+    # STRICT ORDER (GAINS FIRST -> LOSSES AFTER -> DECAY AFTER):
+    #   Day 7 at 85.0 (Pro): 3 unused QKs (+2.0% each = +6.0 Pro -> 91.0 Pro) -> decay (-10.0 Pro) = 81.0 (Pro)
     for day_num in range(1, 8):
         d = date(2026, 11, day_num)
         await rating_service.record_app_open(cal.format_date(d), "web")
         await rating_service.settle_day(d)
 
     q1_doc = await calendar_service.db.quarters.find_one({"quarter_id": "2026-11-Q1"})
-    assert q1_doc["end_rating"] == 82.5
+    assert q1_doc["end_rating"] == 81.0
     assert q1_doc["end_tier"] == "Professional"
 
     # Jump rating to 80 and test Q4 -> Surplus (NO weekly decay) and Surplus -> Dec Season Reset (Pro -> 70.0!)
@@ -217,12 +219,17 @@ async def test_quarter_decay_surplus_no_decay_and_seasonal_reset():
     # Set exact 82.0 before Nov 28 closes Q4 so we check Q4->Surplus has NO weekly decay (only +9 QK -> 91.0)
     # Wait: Nov 28 already settled in loop; check Nov 29..30 (Surplus)
     # Instead verify Surplus end -> Season end snapshot vs post-reset state:
+    # Nov 29 & 30 (Surplus): both opened so Nov 30 ends in Professional (82.0 + 2.0 QK = 84.0)
+    # and seasonal soft reset drops Pro -> Soldier midpoint (70.0).
+    await rating_service.record_app_open("2026-11-29", "web")
     surplus_snap = await rating_service.settle_day(date(2026, 11, 29))
+    assert surplus_snap.end_rating == 82.0
     await rating_service.record_app_open("2026-11-30", "web")
     nov30_snap = await rating_service.settle_day(date(2026, 11, 30))
 
     nov_season = await calendar_service.db.seasons.find_one({"season_id": "2026-11"})
-    # Nov 30 snapshot & Nov season record the pre-reset closing rating (Pro ~85)
+    # Nov 30 snapshot & Nov season record the pre-reset closing rating (Pro 84.0)
+    assert nov30_snap.end_rating == 84.0
     assert nov_season["end_rating"] == nov30_snap.end_rating
     assert nov_season["end_tier"] == "Professional"
     # Profile after Nov 30 seasonal reset dropped 1 tier to Soldier midpoint = 70.0!
@@ -463,4 +470,86 @@ async def test_global_notes_migration_picks_latest_and_scopes_insights_summary()
     assert q4["summary_notes"] == "Q4 summary"
     assert sp["insight_items"] == []
     assert sp["summary_notes"] == ""
+
+
+@pytest.mark.asyncio
+async def test_strict_gains_losses_decay_order_tier_boundary():
+    """
+    Verify GAINS FIRST -> LOSSES AFTER -> DECAY AFTER when every phase crosses a tier boundary.
+    On 2026-11-07 (Q1 close), start at 60.0 (Soldier) with:
+      - 1 Routine scheduled & Done (+0.25 Soldier)
+      - 3 unused QKs (+7.5 Soldier)
+      - No app login (-4.0 Soldier)
+      - 1 expired Must Do task missed (-2.0 Soldier)
+      - Q1 quarterly decay (-8.0 Soldier)
+    Gains first:  60.0 + 0.25 (routine_all_done) = 60.25 -> + 7.5 (qk_bonus) = 67.75 (Soldier)
+    Losses after: 67.75 - 4.0 (no_login) = 63.75 -> - 2.0 (task_missed) = 61.75 (Soldier)
+    Decay after:  61.75 - 8.0 (quarterly_decay) = 53.75 (Reckless)
+    """
+    await rating_service.get_or_init_profile(epoch_date="2026-11-07")
+    await calendar_service.ensure_season_exists(2026, 11)
+
+    r_task = await task_service.create_task(
+        period_id="2026-11-Q1",
+        period_type="Q1",
+        title="Hydrate",
+        tier="Routine",
+        scheduled_days=[7],
+    )
+    await task_service.update_task_status(r_task.task_id, "Done", date_str="2026-11-07")
+    # Remove live routine_all_done so settle_day executes ALL 3 phases itself
+    await rating_service.db.rating_events.delete_many({"source_id": "routine_day:2026-11-07"})
+    await rating_service.db.profile_state.update_one(
+        {"profile_id": "default"},
+        {"$set": {"current_rating": 60.0, "current_tier": "Soldier", "current_percent": 60.0}},
+    )
+
+    await task_service.create_task(
+        period_id="2026-11-Q1",
+        period_type="Q1",
+        title="Unfinished Must",
+        tier="Must Do",
+        scheduled_days=[7],
+    )
+
+    snap = await rating_service.settle_day(date(2026, 11, 7))
+    assert snap is not None
+    assert snap.end_rating == 53.75
+    assert snap.end_tier == "Reckless"
+
+    events = await rating_service.db.rating_events.find(
+        {"date_str": "2026-11-07"}
+    ).sort("created_at", 1).to_list(length=20)
+    event_types = [e["event_type"] for e in events]
+    assert event_types == [
+        "routine_all_done",
+        "qk_bonus",
+        "no_login",
+        "task_missed",
+        "quarterly_decay",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delete_violation_restores_qk_and_rating_on_today(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 24))
+    await calendar_service.ensure_season_exists(2026, 12)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-24")  # 60.0 Soldier
+
+    v1 = await accountability_service.record_violation("no_games", "2026-12-24", "2026-12-Q4", "1")
+    v2 = await accountability_service.record_violation("no_games", "2026-12-24", "2026-12-Q4", "2")
+    v3 = await accountability_service.record_violation("no_games", "2026-12-24", "2026-12-Q4", "3")
+    v4 = await accountability_service.record_violation("no_games", "2026-12-24", "2026-12-Q4", "4")
+    assert await accountability_service.get_quarter_keys_balance("2026-12-Q4") == 0
+    assert (await rating_service.get_or_init_profile()).current_rating == 54.0
+
+    # Delete the 0-QK penalty violation -> rating bounces back to 60.0
+    assert await accountability_service.delete_violation(v4.violation_id) is True
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # Delete one QK-consuming violation -> 1 QK restored
+    assert await accountability_service.delete_violation(v3.violation_id) is True
+    assert await accountability_service.get_quarter_keys_balance("2026-12-Q4") == 1
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
 
