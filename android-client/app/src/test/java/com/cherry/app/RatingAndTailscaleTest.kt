@@ -190,4 +190,19 @@ class RatingAndTailscaleTest {
         assertTrue(CherryRepository.shouldFlushReminder(currentDone, periodStartMs, isPeriodRollover = true))
         assertTrue(CherryRepository.shouldFlushReminder(farFutureDone, periodStartMs, isPeriodRollover = true))
     }
+
+    @Test
+    fun tierChangeRankAndCopyCoverAllTransitions() {
+        assertTrue(Tier.PROFESSIONAL.rank > Tier.HARDENED.rank)
+        assertTrue(Tier.HARDENED.rank > Tier.VIOLENT.rank)
+        assertTrue(Tier.VIOLENT.rank > Tier.PSYCHO.rank)
+
+        assertTrue(Tier.transitionCopy(Tier.PSYCHO, Tier.VIOLENT).contains("Climbed to Violent"))
+        assertTrue(Tier.transitionCopy(Tier.VIOLENT, Tier.HARDENED).contains("Climbed to Hardened"))
+        assertTrue(Tier.transitionCopy(Tier.HARDENED, Tier.PROFESSIONAL).contains("Promoted to Professional"))
+
+        assertTrue(Tier.transitionCopy(Tier.PROFESSIONAL, Tier.HARDENED).contains("Dropped to Hardened"))
+        assertTrue(Tier.transitionCopy(Tier.HARDENED, Tier.VIOLENT).contains("Dropped to Violent"))
+        assertTrue(Tier.transitionCopy(Tier.VIOLENT, Tier.PSYCHO).contains("fallen to Psycho"))
+    }
 }

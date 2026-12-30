@@ -24,6 +24,19 @@ function formatDelta(delta: number): string {
   return `${rounded > 0 ? '+' : ''}${rounded}`;
 }
 
+function getTierTransitionCopy(to: TierName, isPromotion: boolean): string {
+  if (isPromotion) {
+    if (to === 'Professional') return 'Promoted to Professional — stay sharp at the top.';
+    if (to === 'Hardened') return 'Climbed to Hardened — momentum is building.';
+    if (to === 'Violent') return 'Climbed to Violent — keep pushing back up.';
+    return `Moved to ${to}.`;
+  }
+  if (to === 'Hardened') return 'Dropped to Hardened — tighten up to reclaim Professional.';
+  if (to === 'Violent') return 'Dropped to Violent — lock in before you slip further.';
+  if (to === 'Psycho') return "You've fallen to Psycho — rebuild your routine to climb back.";
+  return `Moved to ${to}.`;
+}
+
 export const TemperamentHud: React.FC = () => {
   const { hudActiveItem, morningPopup, dismissMorningPopup } = useEcosystem();
   const { isDark } = useTheme();
@@ -103,12 +116,12 @@ export const TemperamentHud: React.FC = () => {
         </aside>
       )}
 
-      {/* Special Notification Banner — ONLY on Violent -> Psycho transition */}
-      {hudActiveItem && hudActiveItem.isPsychoDrop && (
+      {/* Special In-App Tier Change Banner — ALL promotions & demotions */}
+      {hudActiveItem && hudActiveItem.tierChanged && (
         <div
-          className="box-panel fixed left-1/2 top-16 z-50 pointer-events-none select-none flex items-center gap-2.5 px-4 py-2.5 rounded-[20px] shadow-overlay max-w-[90vw]"
+          className="box-panel fixed left-1/2 top-16 z-50 pointer-events-none select-none flex items-center gap-3 px-4 py-2.5 rounded-[20px] shadow-overlay max-w-[92vw]"
           style={{
-            borderColor: TIER_COLORS.Psycho,
+            borderColor: TIER_COLORS[hudActiveItem.tierAfter],
             opacity: hudActiveItem.isVisible ? 1 : 0,
             transform: `translate3d(-50%, ${hudActiveItem.isVisible ? '0px' : '-10px'}, 0)`,
             transition: hudActiveItem.isVisible
@@ -120,18 +133,30 @@ export const TemperamentHud: React.FC = () => {
           aria-live="assertive"
         >
           <img
-            src={`/gifs/psycho-gif.gif?banner=${hudActiveItem.id}`}
-            alt="Psycho"
-            className="h-6 w-6 object-contain shrink-0"
+            src={`/gifs/${hudActiveItem.tierAfter.toLowerCase()}-gif.gif?banner=${hudActiveItem.id}`}
+            alt={hudActiveItem.tierAfter}
+            className="h-7 w-7 object-contain shrink-0"
           />
-          <span className="text-xs font-medium text-stone-800 dark:text-stone-100 leading-snug">
-            You&apos;ve fallen to <strong className="font-display font-bold">Psycho</strong>. Rebuild your routine to climb back up.
-          </span>
+          <div className="min-w-0 leading-snug">
+            <div
+              className="text-[11px] font-semibold"
+              style={{
+                color: isDark
+                  ? TIER_COLORS[hudActiveItem.tierAfter]
+                  : TIER_TEXT_LIGHT[hudActiveItem.tierAfter],
+              }}
+            >
+              {hudActiveItem.tierBefore} → {hudActiveItem.tierAfter}
+            </div>
+            <div className="text-xs font-medium text-stone-800 dark:text-stone-100">
+              {getTierTransitionCopy(hudActiveItem.tierAfter, hudActiveItem.isPromotion)}
+            </div>
+          </div>
         </div>
       )}
 
       {/* Middle-Right Floating Temperament Emote + Outlined Host Grotesk Delta (no bg, no circle) */}
-      {hudActiveItem && (
+      {hudActiveItem && Math.abs(hudActiveItem.delta) >= 0.01 && (
         <div
           className="fixed right-3 sm:right-5 top-1/2 z-50 pointer-events-none select-none flex items-center gap-1"
           style={{

@@ -36,9 +36,19 @@ export interface HudActiveItem {
   delta: number;
   gifTier: TierName;
   sfxKind: TemperamentSoundKind;
-  isPsychoDrop: boolean;
+  tierChanged: boolean;
+  tierBefore: TierName;
+  tierAfter: TierName;
+  isPromotion: boolean;
   isVisible: boolean;
 }
+
+const TIER_RANK: Record<TierName, number> = {
+  Psycho: 0,
+  Violent: 1,
+  Hardened: 2,
+  Professional: 3,
+};
 
 interface QueuedHudEvent {
   id: string;
@@ -274,18 +284,23 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
     hudPlayingRef.current = true;
 
     const startPlayback = () => {
-      const gifTier: TierName =
-        next.kind === 'gain'
-          ? 'Professional'
-          : resolveLossGifTier(next.tierBefore, next.tierAfter);
-
+      const tierChanged = next.tierBefore !== next.tierAfter;
+      const isPromotion =
+        tierChanged && TIER_RANK[next.tierAfter] > TIER_RANK[next.tierBefore];
       const isPsychoDrop =
-        next.kind === 'loss' &&
-        next.tierBefore === 'Violent' &&
-        next.tierAfter === 'Psycho';
+        tierChanged && next.tierBefore === 'Violent' && next.tierAfter === 'Psycho';
 
-      const sfxKind: TemperamentSoundKind =
-        next.kind === 'gain' ? 'high' : isPsychoDrop ? 'psycho' : 'low';
+      const gifTier: TierName = tierChanged
+        ? next.tierAfter
+        : next.kind === 'gain'
+        ? 'Professional'
+        : resolveLossGifTier(next.tierBefore, next.tierAfter);
+
+      const sfxKind: TemperamentSoundKind = isPsychoDrop
+        ? 'psycho'
+        : isPromotion || (!tierChanged && next.kind === 'gain')
+        ? 'high'
+        : 'low';
 
       setHudActiveItem({
         id: next.id,
@@ -293,7 +308,10 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
         delta: next.delta,
         gifTier,
         sfxKind,
-        isPsychoDrop,
+        tierChanged,
+        tierBefore: next.tierBefore,
+        tierAfter: next.tierAfter,
+        isPromotion,
         isVisible: false,
       });
       playTemperamentSound(sfxKind);
@@ -415,21 +433,31 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
           if (ackedMorningKeyRef.current !== morningKey) {
             ackedMorningKeyRef.current = morningKey;
             setMorningPopup(morning);
+            const mBefore = morning.tier_before || 'Hardened';
+            const mAfter = morning.tier_after || 'Hardened';
             if (morning.gain_total > 0) {
               enqueueHudItem({
                 kind: 'gain',
                 delta: morning.gain_total,
-                tierBefore: morning.tier_before || 'Hardened',
-                tierAfter: morning.tier_after || 'Hardened',
+                tierBefore: mBefore,
+                tierAfter: morning.loss_total < 0 ? mBefore : mAfter,
               });
             }
             if (morning.loss_total < 0) {
               enqueueHudItem({
                 kind: 'loss',
                 delta: morning.loss_total,
-                tierBefore: morning.tier_before || 'Hardened',
-                tierAfter: morning.tier_after || 'Hardened',
+                tierBefore: mBefore,
+                tierAfter: mAfter,
                 delayBeforeMs: morning.gain_total > 0 ? 2000 : 0,
+              });
+            }
+            if (morning.gain_total === 0 && morning.loss_total === 0 && mBefore !== mAfter) {
+              enqueueHudItem({
+                kind: TIER_RANK[mAfter] > TIER_RANK[mBefore] ? 'gain' : 'loss',
+                delta: 0,
+                tierBefore: mBefore,
+                tierAfter: mAfter,
               });
             }
             const eventDates = Array.from(new Set(morning.events.map((e) => e.date_str)));
@@ -455,6 +483,13 @@ export const EcosystemProvider: React.FC<{ children: ReactNode }> = ({ children 
             const diff = Math.round((prof.current_rating - prev.rating) * 100) / 100;
             if (Math.abs(diff) >= 0.01) {
               scheduleDebouncedDelta(diff, prev.tier, prof.current_tier);
+            } else if (prev.tier !== prof.current_tier) {
+              enqueueHudItem({
+                kind: TIER_RANK[prof.current_tier] > TIER_RANK[prev.tier] ? 'gain' : 'loss',
+                delta: 0,
+                tierBefore: prev.tier,
+                tierAfter: prof.current_tier,
+              });
             }
           }
           prevProfileRef.current = { rating: prof.current_rating, tier: prof.current_tier };

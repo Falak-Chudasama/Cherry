@@ -3,11 +3,11 @@ package com.cherry.app.domain
 import androidx.compose.ui.graphics.Color
 import kotlin.math.round
 
-enum class Tier(val label: String, val darkColor: Color, val lightTextColor: Color) {
-    PROFESSIONAL("Professional", Color(0xFFFFE7AE), Color(0xFFD9A726)),
-    HARDENED("Hardened", Color(0xFFFFAF5D), Color(0xFFF07F14)),
-    VIOLENT("Violent", Color(0xFFA662D4), Color(0xFF9333EA)),
-    PSYCHO("Psycho", Color(0xFF79788D), Color(0xFF63627A));
+enum class Tier(val label: String, val darkColor: Color, val lightTextColor: Color, val rank: Int) {
+    PROFESSIONAL("Professional", Color(0xFFFFE7AE), Color(0xFFD9A726), 3),
+    HARDENED("Hardened", Color(0xFFFFAF5D), Color(0xFFF07F14), 2),
+    VIOLENT("Violent", Color(0xFFA662D4), Color(0xFF9333EA), 1),
+    PSYCHO("Psycho", Color(0xFF79788D), Color(0xFF63627A), 0);
 
     companion object {
         fun fromLabel(raw: String?): Tier = when (raw?.trim()?.lowercase()) {
@@ -26,6 +26,22 @@ enum class Tier(val label: String, val darkColor: Color, val lightTextColor: Col
 
         fun forRating(rating: Double, scaleMax: Double = 100.0): Tier =
             forPercent(RatingConstants.computePercent(rating, scaleMax))
+
+        fun transitionCopy(from: Tier, to: Tier): String = if (to.rank > from.rank) {
+            when (to) {
+                PROFESSIONAL -> "Promoted to Professional — stay sharp at the top."
+                HARDENED -> "Climbed to Hardened — momentum is building."
+                VIOLENT -> "Climbed to Violent — keep pushing back up."
+                PSYCHO -> "Moved to Psycho."
+            }
+        } else {
+            when (to) {
+                HARDENED -> "Dropped to Hardened — tighten up to reclaim Professional."
+                VIOLENT -> "Dropped to Violent — lock in before you slip further."
+                PSYCHO -> "You've fallen to Psycho — rebuild your routine to climb back."
+                PROFESSIONAL -> "Moved to Professional."
+            }
+        }
     }
 }
 

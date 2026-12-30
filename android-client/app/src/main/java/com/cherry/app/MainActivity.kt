@@ -106,6 +106,9 @@ import com.cherry.app.reminders.TaskAlarmStore
 import com.cherry.app.ui.components.MorningSettlementCard
 import com.cherry.app.ui.components.TemperamentHudOverlay
 import com.cherry.app.ui.components.TierAvatar
+import com.cherry.app.ui.components.tierGifRes
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.cherry.app.ui.screens.JpViolationModal
 import com.cherry.app.ui.screens.ProfileScreen
 import com.cherry.app.ui.screens.QuarterScreen
@@ -645,7 +648,7 @@ private fun CherryMainShell(
 
     var showJpViolModal by remember { mutableStateOf<String?>(null) }
     var showSettingsModal by remember { mutableStateOf(false) }
-    var psychoBanner by remember { mutableStateOf<String?>(null) }
+    var tierBanner by remember { mutableStateOf<HudFeedbackEvent?>(null) }
     var activeHud by remember { mutableStateOf<HudFeedbackEvent?>(null) }
 
     // Surface repository / sync rejection messages to the user (never fail silently!)
@@ -655,25 +658,32 @@ private fun CherryMainShell(
         }
     }
 
-    // Temperament HUD queue (immediate 2s subtle display, gain before loss if simultaneous)
+    // Temperament HUD & all-tier change banner queue
     LaunchedEffect(Unit) {
         graph.ratingEngine.hudEvents.collect { ev ->
-            if (ev.becamePsychoFromViolent && ev.label != null) {
-                psychoBanner = ev.label
-                graph.sfx.playTemperament(TemperamentSfx.PSYCHO)
+            if (ev.isTierChange) {
+                tierBanner = ev
+                val sfx = when {
+                    ev.becamePsychoFromViolent -> TemperamentSfx.PSYCHO
+                    ev.isPromotion -> TemperamentSfx.HIGH
+                    else -> TemperamentSfx.LOW
+                }
+                graph.sfx.playTemperament(sfx)
             } else {
                 graph.sfx.playTemperament(if (ev.isGain) TemperamentSfx.HIGH else TemperamentSfx.LOW)
             }
-            activeHud = ev
-            delay(4500L)
-            if (activeHud?.id == ev.id) activeHud = null
+            if (kotlin.math.abs(ev.delta) > 0.001) {
+                activeHud = ev
+                delay(4500L)
+                if (activeHud?.id == ev.id) activeHud = null
+            }
         }
     }
 
-    LaunchedEffect(psychoBanner) {
-        if (psychoBanner != null) {
-            delay(6500)
-            psychoBanner = null
+    LaunchedEffect(tierBanner?.id) {
+        if (tierBanner != null) {
+            delay(6000)
+            tierBanner = null
         }
     }
 
@@ -979,10 +989,14 @@ private fun CherryMainShell(
             )
         }
 
-        // Special Violent -> Psycho transition banner
-        psychoBanner?.let { msg ->
+        // Special in-app tier change notification banner (ALL promotions & demotions)
+        tierBanner?.let { ev ->
+            val fromTier = ev.tierChangeFrom ?: return@let
+            val toTier = ev.tierChangeTo ?: return@let
+            val bannerColor = if (p.isDark) toTier.darkColor else toTier.lightTextColor
             val bannerShape = RoundedCornerShape(20.dp)
-            Box(
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBars)
@@ -994,16 +1008,37 @@ private fun CherryMainShell(
                         spotColor = p.spotShadow,
                         clip = false,
                     )
+                    .clip(bannerShape)
                     .background(p.surface, bannerShape)
-                    .border(1.dp, p.accent.copy(alpha = 0.35f), bannerShape),
+                    .border(1.dp, bannerColor.copy(alpha = 0.55f), bannerShape)
+                    .clickable { tierBanner = null }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = msg,
-                    fontFamily = HostGrotesk,
-                    fontSize = 13.sp,
-                    color = p.textPrimary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(tierGifRes(toTier))
+                        .build(),
+                    contentDescription = toTier.label,
+                    modifier = Modifier.size(30.dp),
+                    contentScale = ContentScale.Fit,
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "${fromTier.label} → ${toTier.label}",
+                        fontFamily = HostGrotesk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = bannerColor,
+                    )
+                    Text(
+                        text = ev.label ?: Tier.transitionCopy(fromTier, toTier),
+                        fontFamily = HostGrotesk,
+                        fontSize = 13.sp,
+                        color = p.textPrimary,
+                    )
+                }
             }
         }
     }

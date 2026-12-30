@@ -19,8 +19,16 @@ data class HudFeedbackEvent(
     val displayTier: Tier,
     val delta: Double,
     val label: String? = null,
-    val becamePsychoFromViolent: Boolean = false,
-)
+    val tierChangeFrom: Tier? = null,
+    val tierChangeTo: Tier? = null,
+) {
+    val isTierChange: Boolean
+        get() = tierChangeFrom != null && tierChangeTo != null && tierChangeFrom != tierChangeTo
+    val isPromotion: Boolean
+        get() = isTierChange && tierChangeTo!!.rank > tierChangeFrom!!.rank
+    val becamePsychoFromViolent: Boolean
+        get() = tierChangeFrom == Tier.VIOLENT && tierChangeTo == Tier.PSYCHO
+}
 
 /**
  * Deterministic offline mirror of server/app/services/rating_service.py.
@@ -33,6 +41,22 @@ class LocalRatingEngine(private val db: CherryDatabase) {
 
     fun emitPreview(event: HudFeedbackEvent) {
         _hudEvents.tryEmit(event)
+    }
+
+    /** Emit a special in-app tier change notification when a sync update moves tiers. */
+    fun emitTierChangeIfNeeded(fromTier: Tier, toTier: Tier, delta: Double) {
+        if (fromTier == toTier) return
+        val isPromo = toTier.rank > fromTier.rank
+        _hudEvents.tryEmit(
+            HudFeedbackEvent(
+                isGain = isPromo,
+                displayTier = toTier,
+                delta = RatingConstants.round2(delta),
+                label = Tier.transitionCopy(fromTier, toTier),
+                tierChangeFrom = fromTier,
+                tierChangeTo = toTier,
+            )
+        )
     }
 
     suspend fun getOrInitProfile(epochDate: String? = null): ProfileEntity {
@@ -122,26 +146,22 @@ class LocalRatingEngine(private val db: CherryDatabase) {
 
         if (emitHud && !isOvernight && abs(actualDelta) > 0.001) {
             val isGain = actualDelta > 0
-            val becamePsycho = !isGain && tierBefore == Tier.VIOLENT && tierAfter == Tier.PSYCHO
-            val displayTier = if (isGain) {
-                Tier.PROFESSIONAL
-            } else if (becamePsycho) {
-                Tier.PSYCHO
-            } else {
-                when (tierBefore) {
-                    Tier.PROFESSIONAL -> Tier.HARDENED
-                    Tier.HARDENED -> Tier.VIOLENT
-                    Tier.VIOLENT -> Tier.PSYCHO
-                    Tier.PSYCHO -> Tier.PSYCHO
-                }
+            val changedTier = tierBefore != tierAfter
+            val displayTier = when {
+                changedTier -> tierAfter
+                isGain -> Tier.PROFESSIONAL
+                tierBefore == Tier.PROFESSIONAL -> Tier.HARDENED
+                tierBefore == Tier.HARDENED -> Tier.VIOLENT
+                else -> Tier.PSYCHO
             }
             _hudEvents.tryEmit(
                 HudFeedbackEvent(
                     isGain = isGain,
                     displayTier = displayTier,
                     delta = actualDelta,
-                    label = if (becamePsycho) "You are now Psycho — stay disciplined to climb back." else null,
-                    becamePsychoFromViolent = becamePsycho,
+                    label = if (changedTier) Tier.transitionCopy(tierBefore, tierAfter) else null,
+                    tierChangeFrom = if (changedTier) tierBefore else null,
+                    tierChangeTo = if (changedTier) tierAfter else null,
                 )
             )
         }

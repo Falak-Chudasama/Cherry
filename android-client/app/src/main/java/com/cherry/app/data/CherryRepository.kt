@@ -1223,16 +1223,25 @@ class CherryRepository(
             db.ruleDao().upsertAll(list + pendingRules)
         }
 
-        // 7. Profile
+        // 7. Profile (also emit in-app tier change notification when remote sync shifts tiers)
+        var syncedTierShift: Triple<Tier, Tier, Double>? = null
         (snapshot["profile"] as? JsonObject)?.let { p ->
+            val prevProfile = db.profileDao().getProfile()
             val curR = p.dbl("current_rating") ?: RatingConstants.INITIAL_RATING
             val sMax = p.dbl("scale_max") ?: RatingConstants.SCALE_MAX
             val peakR = p.dbl("peak_rating") ?: curR
+            val nextTier = Tier.fromLabel(p.str("current_tier") ?: Tier.forRating(curR, sMax).label)
+            if (prevProfile != null) {
+                val prevTier = Tier.fromLabel(prevProfile.currentTier)
+                if (prevTier != nextTier) {
+                    syncedTierShift = Triple(prevTier, nextTier, curR - prevProfile.currentRating)
+                }
+            }
             db.profileDao().upsert(
                 ProfileEntity(
                     profileId = "default",
                     currentRating = curR,
-                    currentTier = Tier.fromLabel(p.str("current_tier") ?: Tier.forRating(curR, sMax).label).label,
+                    currentTier = nextTier.label,
                     currentPercent = p.dbl("current_percent") ?: RatingConstants.computePercent(curR, sMax),
                     scaleMin = p.dbl("scale_min") ?: 0.0,
                     scaleMax = sMax,
@@ -1392,6 +1401,9 @@ class CherryRepository(
             if (parts.isNotEmpty()) {
                 prefs.setClientPresenceSummary(parts.joinToString(" · "))
             }
+        }
+        syncedTierShift?.let { (fromT, toT, diff) ->
+            ratingEngine.emitTierChangeIfNeeded(fromT, toT, diff)
         }
     }
 
