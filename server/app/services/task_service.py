@@ -231,7 +231,7 @@ class TaskService:
             if today_d in get_task_scheduled_dates(task):
                 dates_to_sync.add(today_str)
             for ds_date in sorted(dates_to_sync):
-                await rating_service.sync_daily_routine_bonus(ds_date)
+                await rating_service.sync_daily_routine_bonus(ds_date, occurred_at=now)
         elif status == "Done":
             effective_done_date = completion_date_str or target_date or today_str
             await rating_service.apply_task_status_change(
@@ -239,6 +239,7 @@ class TaskService:
                 was_done=False,
                 is_done=True,
                 date_str=effective_done_date,
+                occurred_at=now,
             )
 
         return task
@@ -426,6 +427,7 @@ class TaskService:
             was_done=was_done,
             is_done=(new_status == "Done"),
             date_str=effective_date,
+            occurred_at=now,
         )
         return updated
 
@@ -499,6 +501,7 @@ class TaskService:
             was_done=was_done,
             is_done=(next_status == "Done"),
             date_str=today_str,
+            occurred_at=now,
         )
         return task
 
@@ -555,12 +558,13 @@ class TaskService:
         schedule_changed = any(k in clean_updates for k in ("scheduled_days", "start_day", "end_day"))
         if isinstance(daily_statuses_update, dict):
             for ds_date in daily_statuses_update.keys():
-                await rating_service.sync_daily_routine_bonus(str(ds_date))
+                await rating_service.sync_daily_routine_bonus(str(ds_date), occurred_at=now)
         elif "status" in clean_updates:
             await rating_service.apply_task_status_change(
                 updated,
                 was_done=(existing_task.status == "Done"),
                 is_done=(updated.status == "Done"),
+                occurred_at=now,
             )
         elif (
             (tier_changed or schedule_changed)

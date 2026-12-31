@@ -549,20 +549,36 @@ async def test_overnight_settlement_ignores_today_before_midnight(monkeypatch):
     assert (await rating_service.get_morning_settlement())["has_pending"] is False
 
 
-async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
+async def test_sync_recompute_preserves_live_chronological_order(monkeypatch):
     """
     Start Dec 20 at 60.0 (Hardened), no login on Dec 20.
-    Create a live violation_no_qk (-6.0) and a live task_done (+0.6) on Dec 20.
-    Then trigger delayed recompute with a late app_open on Dec 20.
-    Recompute must apply GAINS FIRST (task_done +0.6 -> 60.6 Hardened) and LOSSES AFTER
-    (violation_no_qk -6.0 -> 54.6 Violent), recalculating deltas at the replay tier!
+    Consume Q3's 3 keys via 3 prior violations, then record a live violation_no_qk at 09:00
+    (drops 60.0 -> 54.0 Violent) and a live task_done at 15:00 (with stale delta).
+    Delayed recompute with a late app_open on Dec 20 must preserve live chronological order:
+      violation_no_qk at 09:00 (Hardened 60.0): -6.00 -> 54.00 (Violent)
+      task_done at 15:00 (Violent 54.0): +0.80 -> 54.80 (Violent)
     """
     _patch_today(monkeypatch, 2026, 12, 22)
     await rating_service.get_or_init_profile(epoch_date="2026-12-20")
     await calendar_service.ensure_period_exists("2026-12-Q3")
 
-    # Intentionally record the violation FIRST (simulating live daytime order where violation dropped tier to Violent)
-    await db_manager.db.quarters.update_one({"quarter_id": "2026-12-Q3"}, {"$set": {"remaining_keys": 0}})
+    # Spend all 3 Q3 keys legitimately via 3 prior violations so viol-dec20 hits 0 QK
+    for idx in range(1, 4):
+        await db_manager.db.violations.insert_one(
+            {
+                "violation_id": f"viol-seed-{idx}",
+                "rule_id": "r1",
+                "rule_name": "Prior Rule",
+                "date_str": "2026-12-20",
+                "period_id": "2026-12-Q3",
+                "evidence": f"seed {idx}",
+                "qk_spent": 1,
+                "rating_penalty": 0.0,
+                "deleted_at": None,
+                "timestamp": datetime(2026, 12, 20, 7, idx, 0),
+            }
+        )
+    await db_manager.db.quarters.update_one({"quarter_id": "2026-12-Q3"}, {"$set": {"remaining_keys": 0, "total_violations": 3}})
     t_must = await task_service.create_task(
         period_id="2026-12-Q3",
         period_type="Q3",
@@ -584,8 +600,9 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
             "tier_before": "Hardened",
             "tier_after": "Violent",
             "source_id": "viol-dec20",
-            "description": "0 QK penalty",
+            "description": "0 QK penalty (Hardened: No Drift)",
             "is_overnight_settlement": False,
+            "occurred_at": datetime(2026, 12, 20, 9, 0, 0),
             "created_at": datetime(2026, 12, 20, 9, 0, 0),
         }
     )
@@ -603,7 +620,7 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
             "timestamp": datetime(2026, 12, 20, 9, 0, 0),
         }
     )
-    # Mark task done with stale Violent delta (+0.80)
+    # Mark task done with stale Hardened delta (+0.60); replay at Violent (54.0) must recalculate +0.80
     await db_manager.db.tasks.update_one({"task_id": t_must.task_id}, {"$set": {"status": "Done"}})
     await db_manager.db.rating_events.insert_one(
         {
@@ -612,23 +629,24 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
             "period_id": "2026-12-Q3",
             "season_id": "2026-12",
             "event_type": "task_done",
-            "delta": 0.80,
-            "percent_delta": 0.80,
-            "rating_before": 54.0,
-            "rating_after": 54.8,
-            "tier_before": "Violent",
-            "tier_after": "Violent",
+            "delta": 0.60,
+            "percent_delta": 0.60,
+            "rating_before": 60.0,
+            "rating_after": 60.6,
+            "tier_before": "Hardened",
+            "tier_after": "Hardened",
             "source_id": t_must.task_id,
             "description": "Completed Must Do: Finish audit",
             "is_overnight_settlement": False,
+            "occurred_at": datetime(2026, 12, 20, 15, 0, 0),
             "created_at": datetime(2026, 12, 20, 15, 0, 0),
         }
     )
     await rating_service.settle_day(date(2026, 12, 20))
 
-    # Sync late app_open for Dec 20 -> recomputes strictly GAINS FIRST -> LOSSES AFTER:
-    #   task_done at Hardened (60.0): +0.60 -> 60.60
-    #   violation_no_qk at Hardened (60.60): -6.00 -> 54.60
+    # Sync late app_open for Dec 20 -> preserves causal chronological order:
+    #   violation_no_qk at Hardened (60.0): -6.00 -> 54.00 (Violent)
+    #   task_done at Violent (54.0): +0.80 -> 54.80 (Violent)
     res = await sync_service.process_sync(
         SyncRequest(
             clientId="android",
@@ -647,11 +665,11 @@ async def test_sync_recompute_recalculates_live_deltas_gains_first(monkeypatch):
     )
     assert res.recomputed_dates == ["2026-12-20"]
     prof = await rating_service.get_or_init_profile()
-    assert prof.current_rating == 54.6
-    evs = await db_manager.db.rating_events.find({"date_str": "2026-12-20"}).sort("created_at", 1).to_list(10)
-    assert [e["event_type"] for e in evs] == ["task_done", "violation_no_qk"]
-    assert evs[0]["delta"] == 0.6
-    assert evs[1]["delta"] == -6.0
+    assert prof.current_rating == 54.8
+    evs = await db_manager.db.rating_events.find({"date_str": "2026-12-20"}).sort("occurred_at", 1).to_list(10)
+    assert [e["event_type"] for e in evs] == ["violation_no_qk", "task_done"]
+    assert evs[0]["delta"] == -6.0
+    assert evs[1]["delta"] == 0.8
 
 
 async def test_sync_create_routine_done_preserves_daily_statuses_and_bonus(monkeypatch):
@@ -850,5 +868,64 @@ async def test_sync_jp_overage_violation_and_delete_cleanup(monkeypatch):
     assert sp3["jp_total"] == 0.0
     assert sp3["remaining_keys"] == 1
     assert sp3["violations_count"] == 0
+
+
+async def test_sync_snapshot_preserves_2026_rating_events_in_2027(monkeypatch):
+    _patch_today(monkeypatch, 2026, 12, 30)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-30")
+    await calendar_service.ensure_period_exists("2026-12-SURPLUS")
+
+    await db_manager.db.rating_events.insert_one(
+        {
+            "event_id": "ev-dec30-keep",
+            "date_str": "2026-12-30",
+            "period_id": "2026-12-SURPLUS",
+            "season_id": "2026-12",
+            "event_type": "task_done",
+            "delta": 0.6,
+            "percent_delta": 0.6,
+            "rating_before": 60.0,
+            "rating_after": 60.6,
+            "tier_before": "Hardened",
+            "tier_after": "Hardened",
+            "description": "Completed Must Do on Dec 30",
+            "is_overnight_settlement": False,
+            "created_at": datetime(2026, 12, 30, 10, 0, 0),
+        }
+    )
+
+    _patch_today(monkeypatch, 2027, 1, 2)
+    res = await sync_service.process_sync(
+        SyncRequest(clientId="android-test", ops=[], includeSnapshot=True)
+    )
+    event_ids = [e["event_id"] for e in res.snapshot["rating_events"]]
+    assert "ev-dec30-keep" in event_ids
+
+
+async def test_settle_day_skips_unreviewed_day1_pending_routines(monkeypatch):
+    _patch_today(monkeypatch, 2027, 1, 2)
+    await rating_service.get_or_init_profile(epoch_date="2027-01-01")
+    await calendar_service.ensure_period_exists("2027-01-Q1")
+    await calendar_service.ensure_day_exists(date(2027, 1, 1))
+    await rating_service.record_app_open("2027-01-01", source="android", client_id="android")
+
+    await task_service.create_task(
+        period_id="2027-01-Q1",
+        period_type="Q1",
+        title="Morning Walk",
+        tier="Routine",
+        scheduled_days=[1],
+        routine_carry_status="day1_pending",
+    )
+
+    snap = await rating_service.settle_day(date(2027, 1, 1))
+    assert snap is not None
+    assert snap.end_rating == 60.0
+    assert snap.is_bad_day is False
+    miss_evs = await db_manager.db.rating_events.find(
+        {"date_str": "2027-01-01", "event_type": "routine_missed"}
+    ).to_list(10)
+    assert miss_evs == []
+
 
 

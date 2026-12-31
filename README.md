@@ -94,7 +94,7 @@ Tier labels (`Psycho`, `Violent`, `Hardened`, `Professional`) are personal inter
 | Quarterly Decay (`Q1→Q2`, `Q2→Q3`, `Q3→Q4`) | `-3.00%` | `-5.00%` | `-8.00%` | `-10.00%` |
 | Seasonal Soft Reset (month end, post-snapshot) | `-7.00%` | `→ 15.0%` | `→ 45.0%` | `→ 70.0%` |
 
-Settlement runs strictly in order: **Phase 1: Gains → Phase 2: Losses → Phase 3: Decay → Snapshot → Seasonal Reset** (only at month end, *after* the closing snapshot is written). Surplus periods have no weekly decay.
+Intraday live events (task completions and `0 QK` violations) replay strictly in chronological order (`occurred_at`), so a later gain never pushes an earlier violation into a higher penalty tier. Overnight batch settlement then runs in order: **Phase 1: Gains → Phase 2: Losses → Phase 3: Decay → Snapshot → Seasonal Reset** (only at month end, *after* the closing snapshot is written). Surplus periods have no weekly decay.
 
 ---
 
@@ -185,7 +185,7 @@ Environment variables (or `server/.env`):
 ## Testing
 
 ```powershell
-# Backend (56 tests across 13 files in server/tests/, uses cherry_test DB)
+# Backend (60 tests across 13 files in server/tests/, uses cherry_test DB)
 cd server
 .\.venv\Scripts\pytest.exe -v
 

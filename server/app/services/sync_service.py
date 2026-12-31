@@ -499,7 +499,7 @@ class SyncService:
         updated_task = TaskModel(**res)
         if daily_dates_changed:
             for ds_date in daily_dates_changed:
-                await rating_service.sync_daily_routine_bonus(ds_date)
+                await rating_service.sync_daily_routine_bonus(ds_date, occurred_at=edited_at)
                 affected_dates.add(ds_date)
         if "status" in set_updates:
             await rating_service.apply_task_status_change(
@@ -507,11 +507,12 @@ class SyncService:
                 was_done=(existing_task.status == "Done"),
                 is_done=(updated_task.status == "Done"),
                 date_str=edited_date_str,
+                occurred_at=edited_at,
             )
             affected_dates.add(edited_date_str)
         elif any(k in set_updates for k in ("tier", "scheduled_days", "start_day", "end_day")):
             if (existing_task.tier or "").lower() == "routine" or (updated_task.tier or "").lower() == "routine":
-                await rating_service.sync_daily_routine_bonus(edited_date_str)
+                await rating_service.sync_daily_routine_bonus(edited_date_str, occurred_at=edited_at)
                 affected_dates.add(edited_date_str)
 
         for d in set(get_task_scheduled_dates(existing_task)) | set(get_task_scheduled_dates(updated_task)):
@@ -648,7 +649,7 @@ class SyncService:
                             }
                         },
                     )
-                    await rating_service.sync_daily_routine_bonus(date_str)
+                    await rating_service.sync_daily_routine_bonus(date_str, occurred_at=edited_at)
                     affected_dates.add(date_str)
                 return "applied", None
 
@@ -670,7 +671,7 @@ class SyncService:
                 {"date_str": date_str},
                 {"$addToSet": {"routine_ids": op.record_id}},
             )
-            await rating_service.sync_daily_routine_bonus(date_str)
+            await rating_service.sync_daily_routine_bonus(date_str, occurred_at=edited_at)
             affected_dates.add(date_str)
             return "applied", None
 
@@ -702,7 +703,7 @@ class SyncService:
                 {"$set": updates},
             )
             d_str = existing["date_str"]
-            await rating_service.sync_daily_routine_bonus(d_str)
+            await rating_service.sync_daily_routine_bonus(d_str, occurred_at=edited_at)
             affected_dates.add(d_str)
         return "applied", None
 
@@ -945,7 +946,9 @@ class SyncService:
         prev_pid = cal.get_previous_period_id(current_pid)
         window_pids = [current_pid, next_pid]
 
-        heatmap_start = max("2026-12-01", f"{today_d.year:04d}-01-01")
+        # Keep full history from 2026-12-01 onward (matching daily_snapshots) so year
+        # rollovers like 2026-12 -> 2027-01 never wipe prior-year heatmap events on Android.
+        heatmap_start = "2026-12-01"
         # Include all periods from heatmap_start through next_pid (plus prev_pid) so rolling
         # from e.g. Q4 -> Surplus never wipes the previous quarter's JP log, violations, or keys.
         all_existing_pids = await calendar_service.get_existing_periods()

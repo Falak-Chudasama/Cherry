@@ -726,5 +726,173 @@ async def test_surplus_violations_past_zero_qk_and_idempotent_retry_and_tier_mig
         assert prof["current_tier"] == "Violent"
 
 
+@pytest.mark.asyncio
+async def test_live_replay_preserves_chronological_order_and_tier_descriptions(monkeypatch):
+    """
+    Regression test for the Dec 30 bug:
+    - Start Dec 30 at 76.55 (Hardened), 1 Surplus key.
+    - 08:48Z & 09:54Z: complete 2 Should Dos (+0.85 each -> 78.25 Hardened).
+    - 11:55:02Z: violation #1 spends the 1 Surplus key (0 rating loss).
+    - 11:55:05Z: violation #2 hits 0 QK at 78.25 (Hardened) -> MUST deduct -6.00 (72.25 Hardened),
+      NOT retroactively hoist evening tasks ahead to deduct -10.00 (Professional)!
+    - 14:49Z, 16:09Z, 16:09Z: complete 3 Should Dos (+0.85 each -> 74.80 Hardened)
+      + routine_all_done (+0.25 Hardened -> 75.05 Hardened).
+    - Dec 31 05:20Z: complete 1 Should Do (+0.85 -> 75.90 Hardened).
+    - Recompute MUST keep peak_rating=78.25 (Hardened), violation penalty=6.0, and description="(Hardened: ...)".
+    - Also verify that if a backdated task pushes the user >= 80 BEFORE the violation,
+      recompute updates penalty to 10.0 AND description to "(Professional: ...)".
+    """
+    from datetime import timezone
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 31))
+    await calendar_service.ensure_season_exists(2026, 12)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-29")
+    await rating_service.record_app_open("2026-12-29", "web")
+    await rating_service.record_app_open("2026-12-30", "web")
+    await rating_service.db.profile_state.update_one(
+        {"profile_id": "default"},
+        {"$set": {"current_rating": 76.55, "current_tier": "Hardened", "current_percent": 76.55, "peak_rating": 76.55, "peak_percent": 76.55, "peak_tier": "Hardened"}},
+    )
+    await rating_service.settle_day(date(2026, 12, 29))
+
+    created_early = datetime(2026, 12, 30, 5, 0, 0)
+    r_task = await task_service.create_task("2026-12-SURPLUS", "Routine 1", "SURPLUS", tier="Routine", scheduled_days=[2], edited_at=created_early)
+    t1 = await task_service.create_task("2026-12-SURPLUS", "Morning 1", "SURPLUS", tier="Should Do", scheduled_days=[2], edited_at=created_early)
+    t2 = await task_service.create_task("2026-12-SURPLUS", "Morning 2", "SURPLUS", tier="Should Do", scheduled_days=[2], edited_at=created_early)
+    t3 = await task_service.create_task("2026-12-SURPLUS", "Evening 1", "SURPLUS", tier="Should Do", scheduled_days=[2], edited_at=created_early)
+    t4 = await task_service.create_task("2026-12-SURPLUS", "Evening 2", "SURPLUS", tier="Should Do", scheduled_days=[2], edited_at=created_early)
+    t5 = await task_service.create_task("2026-12-SURPLUS", "Evening 3", "SURPLUS", tier="Should Do", scheduled_days=[2], edited_at=created_early)
+    t_today = await task_service.create_task("2026-12-SURPLUS", "Today 1", "SURPLUS", tier="Should Do", scheduled_days=[3], edited_at=created_early)
+
+    # Apply events in exact chronological order via /api/sync
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        ops = [
+            {"opId": "c1", "entity": "task", "recordId": t1.task_id, "action": "update", "fields": {"status": "Done"}, "editedAt": "2026-12-30T08:48:16Z"},
+            {"opId": "c2", "entity": "task", "recordId": t2.task_id, "action": "update", "fields": {"status": "Done"}, "editedAt": "2026-12-30T09:54:12Z"},
+            {"opId": "v1", "entity": "violation", "recordId": "v-dec30-1", "action": "create", "fields": {"rule_id": "r1", "rule_name": "No Games", "date_str": "2026-12-30", "period_id": "2026-12-SURPLUS", "evidence": "1"}, "editedAt": "2026-12-30T11:55:02Z"},
+            {"opId": "v2", "entity": "violation", "recordId": "v-dec30-2", "action": "create", "fields": {"rule_id": "r1", "rule_name": "No Games", "date_str": "2026-12-30", "period_id": "2026-12-SURPLUS", "evidence": "2"}, "editedAt": "2026-12-30T11:55:05Z"},
+            {"opId": "c3", "entity": "task", "recordId": t3.task_id, "action": "update", "fields": {"status": "Done"}, "editedAt": "2026-12-30T14:49:22Z"},
+            {"opId": "cr", "entity": "task", "recordId": r_task.task_id, "action": "update", "fields": {"daily_statuses": {"2026-12-30": "Done"}}, "editedAt": "2026-12-30T16:08:52Z"},
+            {"opId": "c4", "entity": "task", "recordId": t4.task_id, "action": "update", "fields": {"status": "Done"}, "editedAt": "2026-12-30T16:09:25Z"},
+            {"opId": "c5", "entity": "task", "recordId": t5.task_id, "action": "update", "fields": {"status": "Done"}, "editedAt": "2026-12-30T16:09:28Z"},
+        ]
+        await rating_service.settle_day(date(2026, 12, 30))
+        res = await client.post("/api/sync", json={"clientId": "android", "ops": ops, "includeSnapshot": False})
+        assert res.status_code == 200
+        assert all(r["status"] == "applied" for r in res.json()["results"])
+
+        # Complete today's Should Do (triggers recompute path indirectly too)
+        res2 = await client.post("/api/sync", json={
+            "clientId": "android",
+            "ops": [{"opId": "ct", "entity": "task", "recordId": t_today.task_id, "action": "update", "fields": {"status": "Done"}, "editedAt": "2026-12-31T05:20:36Z"}],
+            "includeSnapshot": False,
+        })
+        assert res2.status_code == 200
+
+    # Explicit repeated recomputes must remain 100% deterministic & preserve Hardened -6.0
+    await rating_service.recompute_from_date("2026-12-30")
+    await rating_service.recompute_from_date("2026-12-30")
+
+    snap30 = await rating_service.db.daily_rating_snapshots.find_one({"date_str": "2026-12-30"})
+    assert snap30["end_rating"] == 75.05
+    assert snap30["end_tier"] == "Hardened"
+
+    prof = await rating_service.get_or_init_profile()
+    assert prof.current_rating == 75.90
+    assert prof.current_tier == "Hardened"
+    assert prof.peak_rating == 78.25
+    assert prof.peak_tier == "Hardened"
+
+    v2_doc = await rating_service.db.violations.find_one({"violation_id": "v-dec30-2"})
+    assert v2_doc["rating_penalty"] == 6.0
+    v2_ev = await rating_service.db.rating_events.find_one({"source_id": "v-dec30-2", "event_type": "violation_no_qk"})
+    assert v2_ev["delta"] == -6.0
+    assert v2_ev["tier_before"] == "Hardened"
+    assert v2_ev["description"] == "0 QK penalty (Hardened: No Games)"
+    assert v2_ev["occurred_at"] == datetime(2026, 12, 30, 11, 55, 5)
+
+    # Now verify that completing 3 earlier tasks BEFORE 11:55Z legitimately pushes into Pro,
+    # and recompute THEN applies -10.0 AND updates description + violations.rating_penalty to 10.0!
+    early_tasks = []
+    for idx, ts in enumerate(["2026-12-30T06:00:00Z", "2026-12-30T06:10:00Z", "2026-12-30T06:20:00Z"]):
+        et = await task_service.create_task("2026-12-SURPLUS", f"Early {idx}", "SURPLUS", tier="Should Do", scheduled_days=[2], edited_at=created_early)
+        early_tasks.append((et.task_id, ts))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res_e = await client.post("/api/sync", json={
+            "clientId": "android",
+            "ops": [
+                {"opId": f"e-{i}", "entity": "task", "recordId": tid, "action": "update", "fields": {"status": "Done"}, "editedAt": ts}
+                for i, (tid, ts) in enumerate(early_tasks)
+            ],
+            "includeSnapshot": False,
+        })
+        assert res_e.status_code == 200
+
+    # Before 11:55Z: 76.55 + 5*0.85 = 80.80 (Professional!) -> violation #2 MUST be -10.00 Pro -> 70.80 (Hardened)
+    v2_pro_doc = await rating_service.db.violations.find_one({"violation_id": "v-dec30-2"})
+    assert v2_pro_doc["rating_penalty"] == 10.0
+    v2_pro_ev = await rating_service.db.rating_events.find_one({"source_id": "v-dec30-2", "event_type": "violation_no_qk"})
+    assert v2_pro_ev["delta"] == -10.0
+    assert v2_pro_ev["tier_before"] == "Professional"
+    assert v2_pro_ev["description"] == "0 QK penalty (Professional: No Games)"
+
+
+@pytest.mark.asyncio
+async def test_deleting_earlier_violation_and_backdated_violation_reassign_qk_chronologically(monkeypatch):
+    monkeypatch.setattr("app.core.calendar.today_local", lambda: date(2026, 12, 31))
+    await calendar_service.ensure_season_exists(2026, 12)
+    await rating_service.get_or_init_profile(epoch_date="2026-12-29")  # 60.0 Hardened
+    await rating_service.record_app_open("2026-12-29", "web")
+    await rating_service.record_app_open("2026-12-30", "web")
+    await rating_service.settle_day(date(2026, 12, 29))
+
+    # Case 1 (unsettled today): v1 takes the 1 Surplus key, v2 pays -6.0.
+    # Deleting v1 MUST promote v2 to qk_spent=1 and refund the 6.0 points!
+    v1 = await accountability_service.record_violation("r1", "2026-12-31", "2026-12-SURPLUS", "first", edited_at=datetime(2026, 12, 31, 4, 0, 0))
+    v2 = await accountability_service.record_violation("r1", "2026-12-31", "2026-12-SURPLUS", "second", edited_at=datetime(2026, 12, 31, 5, 0, 0))
+    assert v1.qk_spent == 1 and v2.qk_spent == 0
+    assert (await rating_service.get_or_init_profile()).current_rating == 54.0
+
+    await accountability_service.delete_violation(v1.violation_id)
+    v2_after = await rating_service.db.violations.find_one({"violation_id": v2.violation_id})
+    assert v2_after["qk_spent"] == 1
+    assert v2_after["rating_penalty"] == 0.0
+    assert await accountability_service.get_quarter_keys_balance("2026-12-SURPLUS") == 0
+    assert (await rating_service.get_or_init_profile()).current_rating == 60.0
+
+    # Case 2 (backdated violation on settled Dec 30): takes the 1 key chronologically,
+    # pushing v2 (on Dec 31) to 0 QK (-6.0 at Hardened -> 54.0)!
+    await rating_service.settle_day(date(2026, 12, 30))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post("/api/sync", json={
+            "clientId": "android",
+            "ops": [{
+                "opId": "backdated-v0",
+                "entity": "violation",
+                "recordId": "v-dec30-early",
+                "action": "create",
+                "fields": {"rule_id": "r1", "rule_name": "No Games", "date_str": "2026-12-30", "period_id": "2026-12-SURPLUS", "evidence": "early"},
+                "editedAt": "2026-12-30T10:00:00Z",
+            }],
+            "includeSnapshot": False,
+        })
+        assert res.status_code == 200
+
+    v0_doc = await rating_service.db.violations.find_one({"violation_id": "v-dec30-early"})
+    v2_pushed = await rating_service.db.violations.find_one({"violation_id": v2.violation_id})
+    assert v0_doc["qk_spent"] == 1 and v0_doc["rating_penalty"] == 0.0
+    assert v2_pushed["qk_spent"] == 0 and v2_pushed["rating_penalty"] == 6.0
+    assert (await rating_service.get_or_init_profile()).current_rating == 54.0
+    assert await accountability_service.get_quarter_keys_balance("2026-12-SURPLUS") == 0
+
+    # Verify quarter_key_ledger holds exactly 1 active tx pointing to v-dec30-early with balance_after=0
+    txs = await rating_service.db.quarter_key_ledger.find({"quarter_id": "2026-12-SURPLUS"}).to_list(length=10)
+    assert len(txs) == 1
+    assert txs[0]["violation_id"] == "v-dec30-early"
+    assert txs[0]["balance_after"] == 0
+
+
+
 
 

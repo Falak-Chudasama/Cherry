@@ -68,6 +68,7 @@ class RatingEventModel(BaseModel):
     is_overnight_settlement: bool = False
     acknowledged_at: Optional[datetime] = None
     acknowledged_by: Optional[str] = None
+    occurred_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 

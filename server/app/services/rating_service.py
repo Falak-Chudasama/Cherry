@@ -332,6 +332,7 @@ class RatingService:
         source_id: Optional[str] = None,
         is_overnight: bool = False,
         override_rating: Optional[float] = None,
+        occurred_at: Optional[datetime] = None,
     ) -> RatingEventModel:
         profile = await self.get_or_init_profile(epoch_date=date_str)
         scale_min, scale_max = await self._get_season_scale(season_id)
@@ -345,6 +346,7 @@ class RatingService:
         pct_delta = round((actual_delta / scale_max) * 100.0, 2) if scale_max > 0 else 0.0
         tier_after = get_tier_for_rating(rating_after, scale_max)
         pct_after = compute_percent(rating_after, scale_max)
+        resolved_occurred_at = _to_naive_utc(occurred_at)
 
         event = RatingEventModel(
             event_id=str(uuid.uuid4()),
@@ -361,6 +363,7 @@ class RatingService:
             source_id=source_id,
             description=description,
             is_overnight_settlement=is_overnight,
+            occurred_at=resolved_occurred_at,
         )
         await self.db.rating_events.insert_one(event.model_dump())
 
@@ -503,15 +506,16 @@ class RatingService:
         was_done: bool,
         is_done: bool,
         date_str: Optional[str] = None,
+        occurred_at: Optional[datetime] = None,
     ) -> Optional[RatingEventModel]:
         if was_done == is_done:
             return None
 
         tier_l = (task.tier or "Must Do").lower()
         if "routine" in tier_l:
-            # Routine points are evaluated as a single +1% daily bonus when ALL scheduled routines are Done.
+            # Routine points are evaluated as a single daily bonus when ALL scheduled routines are Done.
             target_str = date_str or cal.format_date(cal.today_local())
-            return await self.sync_daily_routine_bonus(target_str)
+            return await self.sync_daily_routine_bonus(target_str, occurred_at=occurred_at)
 
         target_str = date_str or cal.format_date(cal.today_local())
         d = cal.parse_date(target_str)
@@ -537,12 +541,13 @@ class RatingService:
                 description=f"Completed {label}: {task.title}",
                 source_id=task.task_id,
                 is_overnight=False,
+                occurred_at=occurred_at,
             )
 
         # Uncompleting a previously completed task reverses the exact gain earned (including 0 at ceiling)
         last_done = await self.db.rating_events.find_one(
             {"source_id": task.task_id, "event_type": "task_done"},
-            sort=[("created_at", -1), ("_id", -1)],
+            sort=[("occurred_at", -1), ("created_at", -1), ("_id", -1)],
         )
         if last_done is not None:
             revert_amount = max(0.0, float(last_done.get("delta", 0.0)))
@@ -559,12 +564,14 @@ class RatingService:
             description=f"Reverted {label}: {task.title}",
             source_id=task.task_id,
             is_overnight=False,
+            occurred_at=occurred_at,
         )
 
     async def sync_daily_routine_bonus(
         self,
         date_str: str,
         is_overnight: bool = False,
+        occurred_at: Optional[datetime] = None,
     ) -> Optional[RatingEventModel]:
         """
         Award +1% of scale once per day when ALL scheduled routine tasks/occurrences
@@ -629,6 +636,7 @@ class RatingService:
                 description=f"All {routine_total} routine task(s) completed (+{bonus_frac * 100:g}%)",
                 source_id=source_id,
                 is_overnight=is_overnight,
+                occurred_at=occurred_at,
             )
 
         if not all_done and has_active_bonus:
@@ -643,6 +651,7 @@ class RatingService:
                 description=f"Reverted all-routines daily bonus (-{revert_pct:g}%)",
                 source_id=source_id,
                 is_overnight=is_overnight,
+                occurred_at=occurred_at,
             )
 
         return None
@@ -654,6 +663,7 @@ class RatingService:
         period_id: str,
         reason: str,
         is_jp_overage: bool = False,
+        occurred_at: Optional[datetime] = None,
     ) -> RatingEventModel:
         d = cal.parse_date(date_str)
         season_id = cal.get_season_for_day(d)
@@ -672,9 +682,93 @@ class RatingService:
             description=f"0 QK penalty ({cur_tier}: {reason})",
             source_id=violation_id,
             is_overnight=False,
+            occurred_at=occurred_at,
         )
 
     # --- 12:00 AM Daily & Period Settlement ---
+
+    def _event_local_date_str(self, dt: Any) -> Optional[str]:
+        if not isinstance(dt, datetime):
+            return None
+        aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        return cal.format_date(aware.astimezone(cal.get_timezone()).date())
+
+    async def _sort_live_events_chronologically(
+        self,
+        raw_events: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """
+        Resolve each live event's causal timestamp (`occurred_at`, with safe legacy
+        fallbacks to `violations.timestamp` or unambiguous `tasks.completed_at`)
+        and return events sorted strictly in chronological order.
+        """
+        if not raw_events:
+            return []
+
+        task_ids = list({
+            e.get("source_id") for e in raw_events
+            if e.get("event_type") in ("task_done", "task_uncomplete") and e.get("source_id")
+        })
+        viol_ids = list({
+            e.get("source_id") for e in raw_events
+            if e.get("event_type") in ("violation_no_qk", "jp_overage_no_qk") and e.get("source_id")
+        })
+
+        task_docs: Dict[str, Dict[str, Any]] = {}
+        if task_ids:
+            async for t in self.db.tasks.find({"task_id": {"$in": task_ids}}):
+                task_docs[t["task_id"]] = t
+        viol_docs: Dict[str, Dict[str, Any]] = {}
+        if viol_ids:
+            async for v in self.db.violations.find({"violation_id": {"$in": viol_ids}}):
+                viol_docs[v["violation_id"]] = v
+
+        # Only use tasks.completed_at as a legacy fallback when a task has a single
+        # unambiguous task_done event (no uncomplete/re-complete toggle) on that day.
+        task_event_counts: Dict[Tuple[str, str], int] = {}
+        for ev in raw_events:
+            et = ev.get("event_type")
+            sid = ev.get("source_id")
+            if et in ("task_done", "task_uncomplete") and sid:
+                key = (ev["date_str"], sid)
+                task_event_counts[key] = task_event_counts.get(key, 0) + 1
+
+        decorated: List[Tuple[datetime, datetime, str, Dict[str, Any]]] = []
+        for ev in raw_events:
+            d_str = ev["date_str"]
+            et = ev.get("event_type")
+            sid = ev.get("source_id")
+            fallback_created = _to_naive_utc(ev.get("created_at"))
+            resolved_ts: Optional[datetime] = None
+
+            if isinstance(ev.get("occurred_at"), datetime):
+                resolved_ts = _to_naive_utc(ev["occurred_at"])
+            elif et in ("violation_no_qk", "jp_overage_no_qk") and sid in viol_docs:
+                v_ts = viol_docs[sid].get("timestamp")
+                if self._event_local_date_str(v_ts) == d_str:
+                    resolved_ts = _to_naive_utc(v_ts)
+            elif (
+                et == "task_done"
+                and sid in task_docs
+                and task_event_counts.get((d_str, sid), 0) == 1
+            ):
+                t_ts = task_docs[sid].get("completed_at")
+                if self._event_local_date_str(t_ts) == d_str:
+                    resolved_ts = _to_naive_utc(t_ts)
+
+            final_ts = resolved_ts or fallback_created
+            ev_copy = dict(ev)
+            ev_copy["_resolved_occurred_at"] = final_ts
+            decorated.append((final_ts, fallback_created, str(ev.get("_id", "")), ev_copy))
+
+        decorated.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [item[3] for item in decorated]
+
+    def _extract_violation_reason(self, description: str) -> str:
+        m = re.search(r"^0 QK penalty \([^:]+:\s*(.+)\)$", description or "")
+        if m:
+            return m.group(1).strip()
+        return (description or "Rule violation").strip()
 
     async def _replay_live_event(
         self,
@@ -682,34 +776,43 @@ class RatingService:
         d_str: str,
         scale_max: float,
         replayed_task_done_deltas: Dict[str, float],
+        routine_total: int = 0,
+        routine_missed: int = 0,
     ) -> Optional[RatingEventModel]:
         """
-        Replay a live event using the current tier at replay time (never stale deltas).
+        Replay a live intraday event using the current tier at its chronological time,
+        preserving its original `occurred_at` and keeping descriptions + violation penalties in sync.
         """
         ev_type: RatingEventType = ev["event_type"]
         src_id = ev.get("source_id")
         period_id = ev["period_id"]
         season_id = ev["season_id"]
         description = ev["description"]
+        occurred_at = ev.get("_resolved_occurred_at") or ev.get("occurred_at") or ev.get("created_at")
         profile = await self.get_or_init_profile(epoch_date=d_str)
         cur_tier = get_tier_for_rating(profile.current_rating, scale_max)
 
         if ev_type == "task_done":
             t_doc = await self.db.tasks.find_one({"task_id": src_id}) if src_id else None
+            if t_doc and t_doc.get("deleted_at") is not None:
+                return None
             tier_l = ((t_doc.get("tier") if t_doc else None) or "Must Do").lower()
             if "routine" in tier_l:
                 return None
             frac = MUST_DONE_FRAC[cur_tier] if "must" in tier_l else SHOULD_DONE_FRAC[cur_tier]
             raw_delta = round(frac * scale_max, 2)
+            label = "Must Do" if "must" in tier_l else "Should Do"
+            fresh_desc = f"Completed {label}: {t_doc['title']}" if (t_doc and t_doc.get("title")) else description
             applied = await self._apply_delta(
                 date_str=d_str,
                 period_id=period_id,
                 season_id=season_id,
                 event_type=ev_type,
                 raw_delta=raw_delta,
-                description=description,
+                description=fresh_desc,
                 source_id=src_id,
                 is_overnight=False,
+                occurred_at=occurred_at,
             )
             if src_id:
                 replayed_task_done_deltas[src_id] = applied.delta
@@ -731,20 +834,54 @@ class RatingService:
                 description=description,
                 source_id=src_id,
                 is_overnight=False,
+                occurred_at=occurred_at,
+            )
+
+        if ev_type == "routine_all_done":
+            if routine_total <= 0 or routine_missed > 0:
+                return None
+            bonus_frac = ROUTINE_ALL_DONE_FRAC[cur_tier]
+            bonus_amt = round(bonus_frac * scale_max, 2)
+            return await self._apply_delta(
+                date_str=d_str,
+                period_id=period_id,
+                season_id=season_id,
+                event_type="routine_all_done",
+                raw_delta=bonus_amt,
+                description=f"All {routine_total} routine task(s) completed (+{bonus_frac * 100:g}%)",
+                source_id=src_id or f"routine_day:{d_str}",
+                is_overnight=False,
+                occurred_at=occurred_at,
             )
 
         if ev_type in ("violation_no_qk", "jp_overage_no_qk"):
+            v_doc = await self.db.violations.find_one({"violation_id": src_id}) if src_id else None
+            if v_doc and (v_doc.get("deleted_at") is not None or int(v_doc.get("qk_spent", 0)) > 0):
+                return None
             penalty = round(QK_ZERO_VIOLATION_FRAC[cur_tier] * scale_max, 2)
-            return await self._apply_delta(
+            reason = (
+                (v_doc.get("rule_name") or v_doc.get("rule_id"))
+                if v_doc
+                else self._extract_violation_reason(description)
+            )
+            fresh_desc = f"0 QK penalty ({cur_tier}: {reason})"
+            applied = await self._apply_delta(
                 date_str=d_str,
                 period_id=period_id,
                 season_id=season_id,
                 event_type=ev_type,
                 raw_delta=-penalty,
-                description=description,
+                description=fresh_desc,
                 source_id=src_id,
                 is_overnight=False,
+                occurred_at=occurred_at,
             )
+            if v_doc and src_id:
+                await self.db.violations.update_one(
+                    {"violation_id": src_id},
+                    {"$set": {"qk_spent": 0, "rating_penalty": abs(applied.delta)}},
+                )
+            return applied
 
         return await self._apply_delta(
             date_str=d_str,
@@ -755,6 +892,7 @@ class RatingService:
             description=description,
             source_id=src_id,
             is_overnight=False,
+            occurred_at=occurred_at,
         )
 
     async def settle_day(
@@ -763,20 +901,25 @@ class RatingService:
         live_gains: Optional[List[Dict[str, Any]]] = None,
         live_losses: Optional[List[Dict[str, Any]]] = None,
         routine_bonus_overnight: bool = True,
+        live_events: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[DailyRatingSnapshotModel]:
         """
         Deterministically settle a past calendar day at 12:00 AM next day (or during catch-up).
-        STRICT CALCULATION ORDER: GAINS FIRST -> LOSSES AFTER -> DECAY AFTER.
 
-        Phase 1 (GAINS):
-          1. Live task gains (during recompute replay, recalculated at current tier)
-          2. Routine all-done daily bonus (if all scheduled routines on target_d are Done)
-          3. Unused Quarter Key bonus (if period closes on target_d and remaining_keys > 0)
-        Phase 2 (LOSSES):
-          1. Live losses (during recompute replay, recalculated at current tier)
-          2. No-login penalty (if neither web nor mobile opened on target_d)
-          3. Routine miss penalty + Never-Miss-Twice (2x on adjacent Day 2, 1x Day 3+)
-          4. Expired Must/Should task penalties (if final scheduled day <= target_d and != Done)
+        Intraday live events (`live_events`) ALWAYS replay first in STRICT CHRONOLOGICAL order
+        so a later task completion can never retroactively push an earlier violation into a
+        higher penalty tier (and vice versa).
+
+        Overnight batch settlement then runs in STRICT ORDER:
+          GAINS FIRST -> LOSSES AFTER -> DECAY AFTER.
+
+        Phase 1 (OVERNIGHT GAINS):
+          1. Routine all-done daily bonus (if all scheduled routines on target_d are Done and not already awarded live)
+          2. Unused Quarter Key bonus (if period closes on target_d and remaining_keys > 0)
+        Phase 2 (OVERNIGHT LOSSES):
+          1. No-login penalty (if neither web nor mobile opened on target_d)
+          2. Routine miss penalty + Never-Miss-Twice (2x on adjacent Day 2, 1x Day 3+)
+          3. Expired Must/Should task penalties (if final scheduled day <= target_d and != Done)
         Phase 3 (DECAY):
           1. Quarterly decay (Q1->Q2, Q2->Q3, Q3->Q4 within same season)
           2. Snapshot DailyRatingSnapshot + Period/Season closing score
@@ -836,8 +979,13 @@ class RatingService:
 
             if "routine" in tier_l:
                 if target_d in scheduled:
+                    t_status = get_task_status_for_date(t, target_str)
+                    # Unreviewed Day-1 carry-over routines must not incur phantom miss penalties
+                    # (e.g. when the server starts offline after a period/year rollover).
+                    if t.routine_carry_status == "day1_pending" and t_status != "Done":
+                        continue
                     routine_total += 1
-                    if get_task_status_for_date(t, target_str) != "Done":
+                    if t_status != "Done":
                         routine_missed += 1
             else:
                 if t.status != "Done" and t.settled_missed_on is None:
@@ -870,14 +1018,41 @@ class RatingService:
                 remaining_keys = int(q_doc.get("remaining_keys", 0)) if q_doc else 0
 
         # =========================================
-        # PHASE 1: GAINS FIRST
+        # STEP 0: LIVE INTRADAY EVENTS (STRICT CHRONOLOGICAL ORDER)
         # =========================================
-        for ev in live_gains or []:
-            applied = await self._replay_live_event(ev, target_str, scale_max, replayed_task_done_deltas)
+        has_live_routine_bonus = False
+        for ev in live_events or []:
+            applied = await self._replay_live_event(
+                ev,
+                target_str,
+                scale_max,
+                replayed_task_done_deltas,
+                routine_total=routine_total,
+                routine_missed=routine_missed,
+            )
             if applied is not None:
                 events_count += 1
+                if applied.event_type == "routine_all_done":
+                    has_live_routine_bonus = True
 
-        if routine_missed == 0 and routine_total > 0:
+        # =========================================
+        # PHASE 1: OVERNIGHT GAINS FIRST
+        # =========================================
+        for ev in live_gains or []:
+            applied = await self._replay_live_event(
+                ev,
+                target_str,
+                scale_max,
+                replayed_task_done_deltas,
+                routine_total=routine_total,
+                routine_missed=routine_missed,
+            )
+            if applied is not None:
+                events_count += 1
+                if applied.event_type == "routine_all_done":
+                    has_live_routine_bonus = True
+
+        if routine_missed == 0 and routine_total > 0 and not has_live_routine_bonus:
             bonus_ev = await self.sync_daily_routine_bonus(
                 target_str,
                 is_overnight=routine_bonus_overnight,
@@ -1445,8 +1620,16 @@ class RatingService:
         daily_net: Dict[str, float] = {}
         daily_period_delta: Dict[str, float] = {}
         daily_last_ev: Dict[str, Dict[str, Any]] = {}
-        ev_cursor = self.db.rating_events.find(query).sort([("date_str", 1), ("created_at", 1), ("_id", 1)])
-        async for ev in ev_cursor:
+        raw_evs = [ev async for ev in self.db.rating_events.find(query)]
+        raw_evs.sort(
+            key=lambda ev: (
+                ev["date_str"],
+                _to_naive_utc(ev.get("occurred_at") or ev.get("created_at")),
+                _to_naive_utc(ev.get("created_at")),
+                str(ev.get("_id", "")),
+            )
+        )
+        for ev in raw_evs:
             d_str = ev["date_str"]
             delta = float(ev.get("delta", 0.0))
             if ev.get("event_type") in PERIOD_CLOSE_EVENT_TYPES:
@@ -1516,7 +1699,15 @@ class RatingService:
         return streak
 
     async def _recompute_period_qk_balances(self, period_ids: List[str]) -> None:
-        """Reconcile remaining_keys and total_violations from non-deleted violations."""
+        """
+        Reconcile violations' `qk_spent`, `rating_penalty` (reset to 0 when shielded),
+        `quarter_key_ledger` entries, `remaining_keys`, and `total_violations` in strict
+        chronological order across each affected period.
+
+        Deleting an earlier QK-consuming violation (or receiving a backdated offline
+        violation) shifts available keys to the earliest violations chronologically so
+        users never pay a 0-QK penalty while a key sits unused in the same period.
+        """
         for pid in sorted(set(period_ids)):
             try:
                 _, _, p_type = cal.parse_period_id(pid)
@@ -1530,20 +1721,85 @@ class RatingService:
                 continue
 
             initial_keys = int(doc.get("initial_keys", 1 if is_surplus else 3))
-            v_cursor = self.db.violations.find({
-                "$or": [{"period_id": pid}, {"quarter_id": pid}],
-                "deleted_at": None,
+
+            # Count any legacy non-violation ledger deductions (violation_id is None)
+            orphan_tx_cursor = self.db.quarter_key_ledger.find({
+                "quarter_id": pid,
+                "violation_id": None,
             })
-            total_violations = 0
-            qk_spent_total = 0
-            async for v in v_cursor:
-                total_violations += 1
-                qk_spent_total += int(v.get("qk_spent", 0))
+            orphan_spent = 0
+            async for otx in orphan_tx_cursor:
+                orphan_spent += max(0, -int(otx.get("delta", 0)))
+
+            violations = [
+                v async for v in self.db.violations.find({
+                    "$or": [{"period_id": pid}, {"quarter_id": pid}],
+                    "deleted_at": None,
+                })
+            ]
+            violations.sort(
+                key=lambda v: (
+                    v.get("date_str") or "",
+                    _to_naive_utc(v.get("timestamp")),
+                    str(v.get("_id", "")),
+                )
+            )
+
+            existing_txs: Dict[str, Dict[str, Any]] = {}
+            async for tx in self.db.quarter_key_ledger.find({"quarter_id": pid, "violation_id": {"$ne": None}}):
+                existing_txs[tx["violation_id"]] = tx
+
+            keys_left = max(0, initial_keys - orphan_spent)
+            qk_spent_total = orphan_spent
+            kept_tx_vids: set[str] = set()
+
+            for v in violations:
+                vid = v["violation_id"]
+                if keys_left > 0:
+                    keys_left -= 1
+                    qk_spent_total += 1
+                    kept_tx_vids.add(vid)
+                    if int(v.get("qk_spent", 0)) != 1 or float(v.get("rating_penalty", 0.0)) != 0.0:
+                        await self.db.violations.update_one(
+                            {"violation_id": vid},
+                            {"$set": {"qk_spent": 1, "rating_penalty": 0.0}},
+                        )
+                    rule_name = v.get("rule_name") or v.get("rule_id") or "Rule violation"
+                    evidence = v.get("evidence") or rule_name
+                    if vid in existing_txs:
+                        await self.db.quarter_key_ledger.update_one(
+                            {"tx_id": existing_txs[vid]["tx_id"]},
+                            {"$set": {"balance_after": keys_left, "delta": -1}},
+                        )
+                    else:
+                        await self.db.quarter_key_ledger.insert_one({
+                            "tx_id": str(uuid.uuid4()),
+                            "quarter_id": pid,
+                            "date_str": v.get("date_str") or "",
+                            "delta": -1,
+                            "balance_after": keys_left,
+                            "reason": f"Violation: {rule_name} ({evidence})",
+                            "violation_id": vid,
+                            "timestamp": _to_naive_utc(v.get("timestamp")),
+                        })
+                else:
+                    if int(v.get("qk_spent", 0)) != 0:
+                        await self.db.violations.update_one(
+                            {"violation_id": vid},
+                            {"$set": {"qk_spent": 0}},
+                        )
+
+            stale_tx_vids = [vid for vid in existing_txs.keys() if vid not in kept_tx_vids]
+            if stale_tx_vids:
+                await self.db.quarter_key_ledger.delete_many({
+                    "quarter_id": pid,
+                    "violation_id": {"$in": stale_tx_vids},
+                })
 
             remaining_keys = max(0, initial_keys - qk_spent_total)
             await col.update_one(
                 {id_field: pid},
-                {"$set": {"remaining_keys": remaining_keys, "total_violations": total_violations}},
+                {"$set": {"remaining_keys": remaining_keys, "total_violations": len(violations)}},
             )
 
     async def recompute_from_date(self, start_date_str: str) -> List[str]:
@@ -1551,8 +1807,9 @@ class RatingService:
         Deterministically rewind and replay daily settlements from start_date_str
         through the previously last settled date (at most yesterday).
 
-        Used when backlogged offline sync operations (app_open, task completions,
-        routines, JP entries, violations) arrive for already-settled past days.
+        Live intraday events replay strictly in chronological order (`occurred_at`) so
+        later gains never retroactively push earlier violations into higher penalty tiers.
+        Overnight settlement events still run in strict order: GAINS -> LOSSES -> DECAY.
         """
         profile = await self.get_or_init_profile()
         if not profile.last_settled_date:
@@ -1572,6 +1829,7 @@ class RatingService:
             return []
 
         start_str = cal.format_date(start_d)
+        end_str = cal.format_date(end_d)
         today_str = cal.format_date(cal.today_local())
 
         # 1. Determine baseline rating & streak right BEFORE start_d
@@ -1600,21 +1858,38 @@ class RatingService:
             base_streak = 0
             new_last_settled = None
 
+        affected_dates = cal.get_date_sequence(start_d, end_d)
+        affected_strs = [cal.format_date(d) for d in affected_dates]
+
+        # Reconcile period QK balances chronologically BEFORE filtering/synthesizing violation events
+        periods_to_reconcile = {cal.get_period_for_day(d)[1] for d in affected_dates}
+        async for v_p in self.db.violations.find({"date_str": {"$gte": start_str}}, {"period_id": 1, "date_str": 1}):
+            pid_v = v_p.get("period_id")
+            if pid_v:
+                periods_to_reconcile.add(pid_v)
+            elif v_p.get("date_str"):
+                periods_to_reconcile.add(cal.get_period_for_day(cal.parse_date(v_p["date_str"]))[1])
+        await self._recompute_period_qk_balances(list(periods_to_reconcile))
+
+        # Build map of reconciled non-deleted violations >= start_str
+        reconciled_violations: Dict[str, Dict[str, Any]] = {}
+        async for v_doc in self.db.violations.find({"date_str": {"$gte": start_str}, "deleted_at": None}):
+            reconciled_violations[v_doc["violation_id"]] = v_doc
+
         # 2. Collect surviving live (non-overnight) events >= start_str
-        #    Routine all-done bonuses are excluded for settled past days because settle_day re-syncs them.
         live_cursor = self.db.rating_events.find({
             "date_str": {"$gte": start_str},
             "is_overnight_settlement": False,
-        }).sort([("date_str", 1), ("created_at", 1), ("_id", 1)])
-        live_by_date: Dict[str, List[Dict[str, Any]]] = {}
-        live_routine_bonus_dates: set[str] = set()
+        }).sort([("date_str", 1), ("occurred_at", 1), ("created_at", 1), ("_id", 1)])
+        raw_live_by_date: Dict[str, List[Dict[str, Any]]] = {}
+        routine_ev_by_date: Dict[str, List[Dict[str, Any]]] = {}
+        seen_no_qk_vids: set[str] = set()
         async for ev in live_cursor:
             ev_type = ev.get("event_type")
             src_id = ev.get("source_id")
             d_str = ev["date_str"]
-            if ev_type in ("routine_all_done", "routine_all_uncomplete") and d_str <= cal.format_date(end_d):
-                if ev_type == "routine_all_done":
-                    live_routine_bonus_dates.add(d_str)
+            if ev_type in ("routine_all_done", "routine_all_uncomplete"):
+                routine_ev_by_date.setdefault(d_str, []).append(ev)
                 continue
             # Skip events whose source record was soft-deleted
             if ev_type in ("task_done", "task_uncomplete") and src_id:
@@ -1622,14 +1897,54 @@ class RatingService:
                 if t_doc and t_doc.get("deleted_at") is not None:
                     continue
             if ev_type in ("violation_no_qk", "jp_overage_no_qk") and src_id:
-                v_doc = await self.db.violations.find_one({"violation_id": src_id})
-                if v_doc and v_doc.get("deleted_at") is not None:
+                v_doc = reconciled_violations.get(src_id)
+                if not v_doc:
+                    # Either soft-deleted or outside >= start_str; check DB explicitly
+                    db_v = await self.db.violations.find_one({"violation_id": src_id})
+                    if db_v and (db_v.get("deleted_at") is not None or int(db_v.get("qk_spent", 0)) > 0):
+                        continue
+                elif int(v_doc.get("qk_spent", 0)) > 0:
+                    # Key freed up by earlier deletion -> this violation is now shielded
                     continue
-            live_by_date.setdefault(d_str, []).append(ev)
+                seen_no_qk_vids.add(src_id)
+            raw_live_by_date.setdefault(d_str, []).append(ev)
+
+        # Synthesize missing penalty event if a backdated violation shifted a later one past 0 QK
+        for vid, v_doc in reconciled_violations.items():
+            if int(v_doc.get("qk_spent", 0)) == 0 and vid not in seen_no_qk_vids:
+                d_str = v_doc["date_str"]
+                v_date = cal.parse_date(d_str)
+                pid = v_doc.get("period_id") or cal.get_period_for_day(v_date)[1]
+                sid = cal.get_season_for_day(v_date)
+                is_jp = (v_doc.get("source") == "jp_overage")
+                rule_lbl = v_doc.get("rule_name") or v_doc.get("rule_id") or "Rule violation"
+                raw_live_by_date.setdefault(d_str, []).append({
+                    "date_str": d_str,
+                    "period_id": pid,
+                    "season_id": sid,
+                    "event_type": "jp_overage_no_qk" if is_jp else "violation_no_qk",
+                    "delta": -float(v_doc.get("rating_penalty", 0.0)),
+                    "source_id": vid,
+                    "description": f"0 QK penalty (Hardened: {rule_lbl})",
+                    "occurred_at": _to_naive_utc(v_doc.get("timestamp")),
+                    "created_at": _to_naive_utc(v_doc.get("timestamp")),
+                })
+
+        # Keep latest active live `routine_all_done` on settled past days in chronological position
+        live_routine_bonus_dates: set[str] = set()
+        for d_str, r_evs in routine_ev_by_date.items():
+            if d_str <= end_str:
+                r_evs.sort(key=lambda e: (_to_naive_utc(e.get("occurred_at") or e.get("created_at")), str(e.get("_id", ""))))
+                if r_evs and r_evs[-1].get("event_type") == "routine_all_done":
+                    live_routine_bonus_dates.add(d_str)
+                    raw_live_by_date.setdefault(d_str, []).append(r_evs[-1])
+
+        # Sort every date's live events strictly chronologically
+        live_by_date: Dict[str, List[Dict[str, Any]]] = {}
+        for d_str, evs in raw_live_by_date.items():
+            live_by_date[d_str] = await self._sort_live_events_chronologically(evs)
 
         # 3. Clear old snapshots, events, task expiration flags, and period closing snapshots >= start_str
-        affected_dates = cal.get_date_sequence(start_d, end_d)
-        affected_strs = [cal.format_date(d) for d in affected_dates]
         affected_periods = list({cal.get_period_for_day(d)[1] for d in affected_dates})
         affected_seasons = list({cal.get_season_for_day(d) for d in affected_dates})
 
@@ -1674,9 +1989,6 @@ class RatingService:
                 {"$set": {"end_rating": None, "end_percent": None, "end_tier": None}},
             )
 
-        # Reconcile period QK balances from non-deleted violations
-        await self._recompute_period_qk_balances(affected_periods)
-
         # 4. Rewind profile_state to baseline before start_d
         base_tier = get_tier_for_rating(base_rating, prev_scale_max)
         base_pct = compute_percent(base_rating, prev_scale_max)
@@ -1696,37 +2008,27 @@ class RatingService:
             },
         )
 
-        # 5. Replay each settled day chronologically with STRICT order: GAINS -> LOSSES -> DECAY
+        # 5. Replay each settled day: chronological live events first, then overnight GAINS -> LOSSES -> DECAY
         for d in affected_dates:
             d_str = cal.format_date(d)
             day_live = live_by_date.get(d_str, [])
-            live_gains = [e for e in day_live if e.get("event_type") in GAIN_EVENT_TYPES]
-            live_losses = [e for e in day_live if e.get("event_type") in LOSS_EVENT_TYPES]
             await self.settle_day(
                 d,
-                live_gains=live_gains,
-                live_losses=live_losses,
+                live_events=day_live,
                 routine_bonus_overnight=(d_str not in live_routine_bonus_dates),
             )
 
-        # 6. Replay any surviving live events on dates AFTER end_d (e.g. today), GAINS FIRST -> LOSSES AFTER
-        future_live_dates = sorted(d_str for d_str in live_by_date.keys() if d_str > cal.format_date(end_d))
+        # 6. Replay any surviving live events on dates AFTER end_d (e.g. today) strictly chronologically
+        future_live_dates = sorted(d_str for d_str in live_by_date.keys() if d_str > end_str)
         for d_str in future_live_dates:
             season_id = cal.get_season_for_day(cal.parse_date(d_str))
             _, f_scale_max = await self._get_season_scale(season_id)
             replayed_done: Dict[str, float] = {}
-            day_live = live_by_date[d_str]
-            f_gains = [e for e in day_live if e.get("event_type") in GAIN_EVENT_TYPES]
-            f_losses = [e for e in day_live if e.get("event_type") in LOSS_EVENT_TYPES]
-            for ev in f_gains:
-                if ev.get("event_type") == "routine_all_done":
+            for ev in live_by_date[d_str]:
+                if ev.get("event_type") in ("routine_all_done", "routine_all_uncomplete"):
                     continue
                 await self._replay_live_event(ev, d_str, f_scale_max, replayed_done)
             await self.sync_daily_routine_bonus(d_str)
-            for ev in f_losses:
-                if ev.get("event_type") == "routine_all_uncomplete":
-                    continue
-                await self._replay_live_event(ev, d_str, f_scale_max, replayed_done)
         # Ensure today's all-routines bonus stays consistent if today is unsettled and had no live events
         if today_str not in affected_strs and today_str not in future_live_dates:
             await self.sync_daily_routine_bonus(today_str)
